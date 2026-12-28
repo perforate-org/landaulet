@@ -4,7 +4,7 @@ use crate::cost::Cost;
 use crate::declared::formula::Formula;
 use crate::measured::point::Point;
 use crate::measured::solve::least_squares;
-use crate::monomial::{MissingSize, Sizes};
+use crate::sizes::{MissingSize, Sizes};
 
 /// A function's cost, split into what it calls and what it does itself.
 #[derive(Clone, Debug, PartialEq)]

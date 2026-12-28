@@ -1,13 +1,14 @@
 //! Where to measure next.
 
-use super::line::Line;
+use super::line::{Line, peaks};
 use super::piece::{Piece, pieces, settled};
 use super::point::Point;
-use crate::monomial::{MissingSize, Sizes};
+use crate::sizes::{MissingSize, Sizes};
 
 /// Where to measure next to learn where the growth changes and how the cost grows between: sizes
 /// halfway between two of those measured, and first those right beside a size that costs more than
-/// the ones around it. None once each part has a formula and the parts meet.
+/// the ones around it. None once each part has a formula and the parts meet. The [`peaks`] do not
+/// count for the formulas.
 ///
 /// Only an input with one size that differs, always a whole number, can be measured between.
 ///
@@ -15,14 +16,16 @@ use crate::monomial::{MissingSize, Sizes};
 ///
 /// When a measurement lacks a size that another has.
 pub fn between(points: &[Point]) -> Result<Vec<Sizes>, MissingSize> {
-    let Some(line) = Line::of(points) else {
+    let (usual, _) = peaks(points);
+    let (Some(line), Some(all)) = (Line::of(&usual), Line::of(points)) else {
         return Ok(Vec::new());
     };
-    let bumps = line.beside_bumps();
+    let mut bumps = line.beside_bumps();
+    bumps.retain(|sizes| !all.has(sizes));
     if !bumps.is_empty() {
         return Ok(bumps);
     }
-    let pieces = pieces(points)?;
+    let pieces = pieces(&usual)?;
     if settled(&pieces) {
         return Ok(Vec::new());
     }
@@ -41,6 +44,7 @@ pub fn between(points: &[Point]) -> Result<Vec<Sizes>, MissingSize> {
             wanted.push(line.at(middle));
         }
     }
+    wanted.retain(|sizes| !all.has(sizes));
     Ok(wanted)
 }
 

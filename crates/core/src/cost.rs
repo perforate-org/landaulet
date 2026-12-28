@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::monomial::{MissingSize, Monomial, Sizes};
+use crate::monomial::Monomial;
 use crate::notation::three_digits;
 use crate::order::Order;
+use crate::sizes::{MissingSize, Sizes};
 
 /// A sum of terms, each with a coefficient: `9 * n * log2(n) + 14`.
 #[derive(Clone, Debug, Default, PartialEq)]

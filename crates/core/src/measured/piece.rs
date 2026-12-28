@@ -3,7 +3,7 @@
 use super::fit::{Fit, Shape, explore};
 use super::line::Line;
 use super::point::{Point, varying};
-use crate::monomial::{MissingSize, Sizes};
+use crate::sizes::{MissingSize, Sizes};
 
 /// How the cost grows over a part of the range measured.
 #[derive(Clone, Debug, PartialEq)]

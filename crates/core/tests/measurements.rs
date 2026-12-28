@@ -6,6 +6,7 @@ use landaulet_core::{
     Bound, Cost, Fit, Formula, Order, Point, Shape, Sizes, apart, beside, between, explain,
     explore, peaks, pieces, split,
 };
+use proptest::prelude::*;
 
 fn cost(text: &str) -> Cost {
     text.parse::<Formula>().unwrap().own().clone()
@@ -113,6 +114,21 @@ fn splits_a_caller_into_its_calls_and_itself() {
     assert!(explained.share() > 0.9 && explained.share() < 1.0);
 }
 
+#[test]
+fn says_how_much_the_functions_called_leave_unexplained() {
+    let formula: Formula = "f(n)".parse().unwrap();
+    let point = |n: f64| Point::new(Sizes::from_iter([("n", n)]), 10.0);
+    // What is left, 2 and 4 of 10, is 3 on average.
+    let called = |sizes: &Sizes| cost("10 - 2 * n").eval(sizes);
+    let points = [point(1.0), point(2.0)];
+    let explained = explain(&formula, cost("n"), called, &points).unwrap();
+    assert_eq!(explained.calls().to_string(), "n");
+    assert_eq!(explained.own().to_string(), "3");
+    assert_eq!(explained.cost().to_string(), "n + 3");
+    assert!((explained.share() - 0.7).abs() < 1e-9);
+    assert!((explained.error() - 0.1).abs() < 1e-9);
+}
+
 /// Measures `cost` wherever it says the most.
 fn refined(cost: impl Fn(f64) -> f64, to: i32) -> Vec<Point> {
     let point = |n: f64| Point::new(Sizes::from_iter([("n", n)]), cost(n));
@@ -121,12 +137,14 @@ fn refined(cost: impl Fn(f64) -> f64, to: i32) -> Vec<Point> {
     loop {
         let mut wanted = look(&points);
         if wanted.is_empty() {
-            look = |points| between(&peaks(points).0).unwrap();
+            look = |points| between(points).unwrap();
             wanted = look(&points);
         }
         if wanted.is_empty() {
             return points;
         }
+        let again = |sizes: &Sizes| points.iter().any(|point| point.sizes() == sizes);
+        assert!(!wanted.iter().any(again), "measured twice");
         points.extend(wanted.iter().map(|sizes| point(sizes.get("n").unwrap())));
         assert!(points.len() < 80, "does not end");
     }
@@ -201,18 +219,89 @@ fn noise_is_no_growth() {
 }
 
 #[test]
+fn too_few_measurements_show_no_formula() {
+    let is_known = |points: &[Point]| matches!(explore(points).unwrap(), Shape::Known(_));
+    let steady = [40.0; 3];
+    assert!(is_known(&doubling(&steady)));
+    assert!(!is_known(&doubling(&steady[1..])));
+    let fewest = (3..20).find(|last| is_known(&along("9 * n + 40", 3, *last)));
+    assert_eq!(fewest, Some(7));
+}
+
+#[test]
+fn no_formula_has_a_term_that_takes_off_more_the_larger_the_input() {
+    let falls = explore(&along("4000 - 3 * n", 0, 10)).unwrap();
+    assert!(matches!(falls, Shape::Unfit(_)), "{falls:?}");
+}
+
+#[test]
+fn a_term_that_adds_next_to_nothing_is_no_growth() {
+    let costs = |text: &str| {
+        let powers = (4..9).flat_map(|m| (4..9).map(move |n| (2f64.powi(m), 2f64.powi(n))));
+        let sizes = powers.map(|(m, n)| Sizes::from_iter([("m", m), ("n", n)]));
+        let cost = cost(text);
+        sizes
+            .map(|sizes| Point::new(sizes.clone(), cost.eval(&sizes).unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let order = |text: &str| match explore(&costs(text)).unwrap() {
+        Shape::Known(fit) => fit.cost().order().to_string(),
+        other @ (Shape::Unclear(_) | Shape::Unfit(_) | _) => format!("{other:?}"),
+    };
+    assert_eq!(order("10 * m + 0.004 * n + 2000"), "O(m)");
+    assert_eq!(order("10 * m + 4 * n + 2000"), "O(n + m)");
+}
+
+/// The costs at 1, 2, 4 and so on.
+fn doubling(costs: &[f64]) -> Vec<Point> {
+    let sizes = (0..).map(|by| Sizes::from_iter([("n", 2f64.powi(by))]));
+    let points = sizes.zip(costs);
+    points
+        .map(|(sizes, cost)| Point::new(sizes, *cost))
+        .collect()
+}
+
+#[test]
+fn a_cost_has_a_bound_if_its_last_quarter_is_no_dearer_than_the_one_before() {
+    let one = Order::from_iter([]);
+    let bound = |first: f64, third: f64, last: f64| {
+        let quarters = [(first, 6), (third, 3), (last, 3)];
+        let costs = quarters.map(|(cost, times)| vec![cost; times]).concat();
+        Bound::find(&doubling(&costs), &one).unwrap()
+    };
+    assert!(bound(1000.0, 1000.0, 1020.0).is_some());
+    assert!(bound(1000.0, 1000.0, 1040.0).is_none());
+    // What the small inputs cost says nothing of whether the large ones still get dearer.
+    assert!(bound(2000.0, 1000.0, 1040.0).is_none());
+    assert!(bound(500.0, 1000.0, 1020.0).is_some());
+    let bound = bound(1000.0, 1300.0, 1000.0).unwrap();
+    assert_eq!(bound.mean().to_string(), "1075");
+    // The last quarter by doubling sizes, wherever they start.
+    let mut costs = [1000.0; 20];
+    costs[16] = 1200.0;
+    assert!(Bound::find(&doubling(&costs)[4..], &one).unwrap().is_none());
+    costs[16] = 1100.0;
+    assert!(Bound::find(&doubling(&costs)[4..], &one).unwrap().is_some());
+    // Of the growths that fit under n, the one that says the most: that it does not grow.
+    let n = "n".parse::<Formula>().unwrap().own().order();
+    let level = Bound::find(&doubling(&[900.0; 12]), &n).unwrap().unwrap();
+    let at = |cost: Cost| cost.eval(&Sizes::from_iter([("n", 1.0)])).unwrap();
+    assert!(
+        (at(level.least()) - at(level.most())).abs() < 1e-6,
+        "{level:?}"
+    );
+    // Three to compare, and three to compare them with.
+    assert!(Bound::find(&doubling(&[9.0; 6]), &one).unwrap().is_some());
+    assert!(Bound::find(&doubling(&[9.0; 5]), &one).unwrap().is_none());
+}
+
+#[test]
 fn a_cost_that_rises_and_falls_has_a_bound() {
     let one = Order::from_iter([]);
     let teeth = [
         1181.0, 1146.0, 1056.0, 1042.0, 1515.0, 1753.0, 1941.0, 1700.0, 1243.0, 1299.0,
     ];
-    let points = |costs: &[f64]| -> Vec<Point> {
-        let sizes = (0..).map(|by| Sizes::from_iter([("n", 2f64.powi(by))]));
-        sizes
-            .zip(costs)
-            .map(|(sizes, cost)| Point::new(sizes, *cost))
-            .collect()
-    };
+    let points = doubling;
     let bound = Bound::find(&points(&teeth), &one).unwrap().unwrap();
     assert_eq!(bound.least().to_string(), "1042");
     assert_eq!(bound.most().to_string(), "1941");
@@ -310,4 +399,141 @@ fn even_and_odd_sizes_are_told_apart_only_where_that_is_what_matters() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(wanted.join(" "), "");
+}
+
+/// Every way to grow with one size that landaulet tells from the others.
+const GROWTHS: [&str; 7] = [
+    "log2(n)",
+    "sqrt(n)",
+    "n",
+    "n * log2(n)",
+    "n^2",
+    "n^2 * log2(n)",
+    "n^3",
+];
+
+fn at(n: f64) -> Sizes {
+    Sizes::from_iter([("n", n)])
+}
+
+/// A fixed cost and one that grows, which shows: it adds at least a tenth from the least size that
+/// is measured to the largest.
+#[derive(Clone, Debug)]
+struct Grown {
+    cost: Cost,
+    from: i32,
+    to: i32,
+}
+
+impl Grown {
+    fn of(&self, n: f64) -> f64 {
+        self.cost.eval(&at(n)).unwrap()
+    }
+
+    fn points(&self) -> Vec<Point> {
+        let sizes = (self.from..=self.to).map(|power| 2f64.powi(power));
+        sizes.map(|n| Point::new(at(n), self.of(n))).collect()
+    }
+}
+
+fn grown(count: std::ops::Range<i32>) -> impl Strategy<Value = Grown> {
+    let numbers = (1..300u32, 0..5000u32, 0..6i32, count);
+    let all = (prop::sample::select(&GROWTHS[..]), numbers);
+    let grown = all.prop_map(|(growth, (by, fixed, from, count))| Grown {
+        cost: cost(&format!("{by} * {growth} + {fixed}")),
+        from,
+        to: from + count,
+    });
+    grown.prop_filter("it grows too little to show", |it| {
+        it.of(2f64.powi(it.to)) > 1.1 * it.of(2f64.powi(it.from))
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, max_shrink_iters: 200, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Whatever it is a multiple of, no measurement is outside, and one is at each end.
+    #[test]
+    fn a_bound_holds_all_measurements(
+        grown in grown(5..12), off in prop::collection::vec(0.5..2.0, 12),
+    ) {
+        let points: Vec<_> = grown.points().iter().zip(off.iter().cycle())
+            .map(|(point, off)| Point::new(point.sizes().clone(), point.cost() * off))
+            .collect();
+        if let Some(bound) = Bound::find(&points, &grown.cost.order()).unwrap() {
+            let share = |of: &Cost, point: &Point| point.cost() / of.eval(point.sizes()).unwrap();
+            let least = points.iter().map(|point| share(&bound.least(), point));
+            let most = points.iter().map(|point| share(&bound.most(), point));
+            prop_assert!((least.fold(f64::INFINITY, f64::min) - 1.0).abs() < 1e-9, "{bound:?}");
+            prop_assert!((most.fold(0.0, f64::max) - 1.0).abs() < 1e-9, "{bound:?}");
+        }
+    }
+
+    #[test]
+    fn a_cost_is_found_or_said_to_be_unclear(grown in grown(5..12)) {
+        let shape = explore(&grown.points()).unwrap();
+        let order = grown.cost.order();
+        prop_assert!(shape.allowed().iter().any(|fit| fit.cost().order() == order), "{shape:?}");
+        if let Shape::Known(fit) = &shape {
+            let far = grown.of(1e6);
+            let told = fit.cost().eval(&at(1e6)).unwrap();
+            prop_assert!((told - far).abs() < 1e-6 * far, "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn a_cost_is_found_over_a_long_range(grown in grown(9..14)) {
+        let shape = explore(&grown.points()).unwrap();
+        prop_assert!(matches!(shape, Shape::Known(_)), "{shape:?}");
+    }
+
+    #[test]
+    fn noise_does_not_make_a_cost_grow_otherwise(
+        grown in grown(7..14), noise in prop::collection::vec(-1.0..1.0f64, 14),
+    ) {
+        let points: Vec<_> = grown.points().iter().zip(noise)
+            .map(|(point, by)| Point::new(point.sizes().clone(), point.cost() * (1.0 + 0.01 * by)))
+            .collect();
+        let shape = explore(&points).unwrap();
+        let order = grown.cost.order();
+        let allowed = shape.allowed();
+        prop_assert!(allowed.is_empty() || allowed.iter().any(|fit| fit.cost().order() == order), "{shape:?}");
+    }
+
+    #[test]
+    fn a_remainder_is_found(even in grown(5..6), odd in grown(5..6)) {
+        let sizes = [16, 17, 22, 23, 32, 33, 45, 46, 64, 65, 90, 91, 128, 129, 181, 182];
+        let (one, other) = (even.of(64.0), odd.of(64.0));
+        prop_assume!((one - other).abs() > 0.3 * one.max(other));
+        let points = sizes.iter().map(|n| {
+            let cost = if n % 2 == 0 { &even } else { &odd };
+            Point::new(at(f64::from(*n)), cost.of(f64::from(*n)))
+        });
+        let classes = split(&points.collect::<Vec<_>>()).unwrap();
+        prop_assert_eq!(classes.len(), 2);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 12, max_shrink_iters: 60, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn a_change_is_found_at_its_size(
+        before in grown(5..6), after in grown(5..6), change in 40..250u32,
+    ) {
+        let change = f64::from(change);
+        let cost = |n: f64| if n <= change { before.of(n) } else { after.of(n) };
+        let (one, other) = (before.of(change), after.of(change));
+        prop_assume!((one - other).abs() > 0.2 * one.max(other));
+        let parts = pieces(&peaks(&refined(cost, 10)).0).unwrap();
+        let ends = parts.iter().map(|part| part.to().get("n").unwrap());
+        prop_assert!(ends.clone().any(|end| end.total_cmp(&change).is_eq()), "{:?}", ends.collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn measuring_ends_whatever_a_cost_is(costs in prop::collection::vec(1..10_000u32, 70)) {
+        let cost = |n: f64| f64::from(costs[(0..70u8).find(|at| f64::from(*at) >= n).map_or(0, usize::from)]);
+        // No size is measured twice, and there are only so many.
+        refined(cost, 5);
+    }
 }

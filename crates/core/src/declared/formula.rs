@@ -7,8 +7,9 @@ use std::str::FromStr;
 use super::reader::{ParseError, Reader, is_constant, is_name};
 use crate::cost::{Cost, SubstituteError};
 use crate::math::Math;
-use crate::monomial::{MissingSize, Monomial, Sizes};
+use crate::monomial::Monomial;
 use crate::order::Order;
+use crate::sizes::{MissingSize, Sizes};
 
 /// A function that a formula calls.
 #[derive(Clone, Debug, PartialEq)]

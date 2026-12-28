@@ -37,7 +37,7 @@ use super::formula::{Call, ExpandError, Formula};
 use super::ranged::Ranged;
 use super::reader::{ParseError, Reader};
 use crate::cost::Cost;
-use crate::monomial::Sizes;
+use crate::sizes::Sizes;
 
 /// Which of a function's costs is meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

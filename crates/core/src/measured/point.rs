@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::monomial::Sizes;
+use crate::sizes::Sizes;
 
 /// What one input cost.
 #[derive(Clone, Debug, PartialEq)]

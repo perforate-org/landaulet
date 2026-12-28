@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use super::point::{Point, varying};
 use super::solve::least_squares;
 use crate::cost::Cost;
-use crate::monomial::{MissingSize, Monomial};
+use crate::monomial::Monomial;
 use crate::order::Order;
+use crate::sizes::MissingSize;
 
 /// How far, as a share of the cost, a formula may be from the measurements on average.
 pub const TOLERANCE: f64 = 0.03;

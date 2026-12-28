@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use super::reader::{ParseError, Reader};
-use crate::monomial::Sizes;
+use crate::sizes::Sizes;
 
 /// The largest divisor: a larger one leaves too few of the inputs in a class to measure.
 const MOST: f64 = 4096.0;

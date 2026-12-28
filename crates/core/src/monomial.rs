@@ -1,50 +1,13 @@
 //! One term of a cost without its coefficient: `n * log2(n)`, `m * n`, `1`.
 
+mod mean;
+
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The sizes of one input, by name.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Sizes(BTreeMap<String, f64>);
+use mean::{Growing, reaches};
 
-impl Sizes {
-    /// The size called `name`, if the input has one.
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<f64> {
-        self.0.get(name).copied()
-    }
-
-    /// Every size and its name, by name.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, f64)> {
-        self.0.iter().map(|(name, &size)| (name.as_str(), size))
-    }
-}
-
-impl<N: Into<String>> FromIterator<(N, f64)> for Sizes {
-    fn from_iter<I: IntoIterator<Item = (N, f64)>>(sizes: I) -> Self {
-        Self(
-            sizes
-                .into_iter()
-                .map(|(name, size)| (name.into(), size))
-                .collect(),
-        )
-    }
-}
-
-impl fmt::Display for Sizes {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (at, (name, size)) in self.iter().enumerate() {
-            let comma = if at == 0 { "" } else { ", " };
-            write!(out, "{comma}{name} = {size}")?;
-        }
-        Ok(())
-    }
-}
-
-/// A formula names a size that the input does not have.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the input has no size `{0}`")]
-pub struct MissingSize(String);
+use crate::sizes::{MissingSize, Sizes};
 
 /// How fast a term grows with one size: `n^(halves / 2) * log2(n)^logs`.
 ///
@@ -127,11 +90,23 @@ impl Monomial {
         self.0.is_empty()
     }
 
-    /// Whether this grows at least as fast as `other` in every size.
+    fn power_of(&self, name: &str) -> Power {
+        self.0.get(name).copied().unwrap_or_default()
+    }
+
+    /// Whether the sum of two terms grows at least as fast as this, though neither may do alone:
+    /// `n * m` is at most `n^2 + m^2`.
+    ///
+    /// It does if a mean of the two does, `one^share * other^(1 - share)`, as the larger of two is at
+    /// least each of their means.
     #[must_use]
-    pub fn dominates(&self, other: &Self) -> bool {
-        let of = |name| self.0.get(name).copied().unwrap_or_default();
-        other.0.iter().all(|(name, &power)| of(name) >= power)
+    pub(crate) fn is_within_both(&self, one: &Self, other: &Self) -> bool {
+        let sizes = self.0.iter().map(|(name, &term)| Growing {
+            term,
+            one: one.power_of(name),
+            other: other.power_of(name),
+        });
+        reaches(&sizes.collect::<Vec<_>>())
     }
 
     /// The term's value at the sizes given.
@@ -141,7 +116,7 @@ impl Monomial {
     /// When the term names a size that `sizes` lacks.
     pub fn eval(&self, sizes: &Sizes) -> Result<f64, MissingSize> {
         self.0.iter().try_fold(1.0, |product, (name, power)| {
-            let size = sizes.get(name).ok_or_else(|| MissingSize(name.clone()))?;
+            let size = sizes.of(name)?;
             Ok(product * power.eval(size))
         })
     }

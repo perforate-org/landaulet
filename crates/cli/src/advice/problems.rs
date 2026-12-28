@@ -156,7 +156,8 @@ mod tests {
             let declaration = Declaration::read(name, &declared, &|_| None).unwrap();
             let (Problem::Said(call) | Problem::Named(call)) = declaration.problem();
             let mut before = None;
-            for WrittenWay { cost, .. } in &problem.ways {
+            for WrittenWay { cost, way } in &problem.ways {
+                assert!(way.source.is_some(), "{cost} of {name} has no source");
                 let rule = Rule::read(&problem.problem, cost).unwrap();
                 let way = rule.instead_of(&call).unwrap().unwrap();
                 let sizes: BTreeSet<_> = way.sizes().into_iter().collect();

@@ -116,7 +116,7 @@ fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
     let said = said(&output);
     let count = said_of("count", &said);
     let place = |what: &str| count.find(what);
-    let hashed = place("O(n) in place of O(n²) for n · T_slice::contains(n)");
+    let hashed = place("O(n) expected in place of O(n²) for n · T_slice::contains(n)");
     assert!(hashed.is_some(), "{said}");
     assert!(
         place("put the elements in a hash set once").is_some(),

@@ -3,7 +3,8 @@
     "many": "m * slice::contains(n)",
     "instead": "n * HashMap::insert(n) + m * HashMap::get(n)",
     "how": "put the elements in a hash set once and look each up there",
-    "if": "all the calls search the same elements"
+    "if": "all the calls search the same elements",
+    "bound": "expected"
   },
   {
     "many": "m * slice::contains(n)",

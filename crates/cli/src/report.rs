@@ -9,7 +9,7 @@ use landaulet_core::{
 };
 
 use crate::advice::advisor::Advised;
-use crate::advice::way::Advice;
+use crate::advice::way::{Advice, Bound};
 use crate::finding::{Finding, Part, Verdict};
 use crate::limits::{Limit, Stands, What};
 
@@ -80,8 +80,12 @@ fn faster(advice: &Advice) -> Vec<String> {
     };
     let condition = way.only_if.as_ref();
     let condition = condition.map_or_else(String::new, |it| format!(", if {it}"));
+    let bound = match way.bound {
+        Bound::Worst => "",
+        Bound::Expected => " expected",
+    };
     let mut lines = vec![
-        format!("{to} in place of {from} {what}:"),
+        format!("{to}{bound} in place of {from} {what}:"),
         format!("{}{condition}", way.how),
     ];
     let less = saves.iter().filter(|(_, by)| *by > 0.0).count();
@@ -92,6 +96,7 @@ fn faster(advice: &Advice) -> Vec<String> {
             saves.len()
         )
     }));
+    lines.extend(way.source.iter().map(|it| format!("see {it}")));
     lines
 }
 

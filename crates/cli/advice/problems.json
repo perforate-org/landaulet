@@ -10,11 +10,13 @@
       {
         "cost": "n + q",
         "how": "add up every prefix once, and subtract two of those for each range",
-        "if": "the numbers do not change in between"
+        "if": "the numbers do not change in between",
+        "source": "https://cp-algorithms.com/data_structures/segment_tree.html"
       },
       {
         "cost": "n + q * log(n)",
-        "how": "keep the numbers in a Fenwick tree"
+        "how": "keep the numbers in a Fenwick tree",
+        "source": "https://cp-algorithms.com/data_structures/fenwick.html"
       }
     ]
   },
@@ -28,7 +30,8 @@
     "ways": [
       {
         "cost": "n + q",
-        "how": "note each addition at both ends of its range, and add up once"
+        "how": "note each addition at both ends of its range, and add up once",
+        "source": "https://codeforces.com/blog/entry/129542"
       }
     ]
   },
@@ -45,11 +48,13 @@
       {
         "cost": "n * log(n) + q",
         "how": "build a sparse table of the ranges whose length is a power of two",
-        "if": "the elements do not change in between"
+        "if": "the elements do not change in between",
+        "source": "https://cp-algorithms.com/data_structures/sparse-table.html"
       },
       {
         "cost": "n + q * log(n)",
-        "how": "keep the elements in a segment tree"
+        "how": "keep the elements in a segment tree",
+        "source": "https://cp-algorithms.com/data_structures/segment_tree.html"
       }
     ]
   },
@@ -63,7 +68,8 @@
       {
         "cost": "n * log(n) + q * log(n)",
         "how": "sort the ranges by their end and count last occurrences in a Fenwick tree",
-        "if": "all the ranges are known beforehand"
+        "if": "all the ranges are known beforehand",
+        "source": "https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/"
       }
     ]
   },
@@ -78,7 +84,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "keep the elements that can still be the least in a deque, in order"
+        "how": "keep the elements that can still be the least in a deque, in order",
+        "source": "https://cp-algorithms.com/data_structures/stack_queue_modification.html"
       }
     ]
   },
@@ -95,7 +102,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "keep the elements still waiting for theirs on a stack"
+        "how": "keep the elements still waiting for theirs on a stack",
+        "source": "https://www.baeldung.com/cs/monotonic-stack"
       }
     ]
   },
@@ -109,7 +117,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "keep the bars that can still grow on a stack, by rising height"
+        "how": "keep the bars that can still grow on a stack, by rising height",
+        "source": "https://cp-algorithms.com/dynamic_programming/zero_matrix.html"
       }
     ]
   },
@@ -123,7 +132,8 @@
     "ways": [
       {
         "cost": "h * w",
-        "how": "keep the height of each column, and find the largest rectangle under them for each row"
+        "how": "keep the height of each column, and find the largest rectangle under them for each row",
+        "source": "https://cp-algorithms.com/dynamic_programming/zero_matrix.html"
       }
     ]
   },
@@ -138,7 +148,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "keep the greatest sum that ends at each element (Kadane)"
+        "how": "keep the greatest sum that ends at each element (Kadane)",
+        "source": "https://cp-algorithms.com/others/maximum_average_segment.html"
       }
     ]
   },
@@ -152,7 +163,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "keep the least last element for each length, and find the length by binary search"
+        "how": "keep the least last element for each length, and find the length by binary search",
+        "source": "https://cp-algorithms.com/dynamic_programming/longest_increasing_subsequence.html"
       }
     ]
   },
@@ -167,7 +179,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "count while merging in a merge sort, or in a Fenwick tree"
+        "how": "count while merging in a merge sort, or in a Fenwick tree",
+        "source": "https://algs4.cs.princeton.edu/22mergesort/Inversions.java"
       }
     ]
   },
@@ -183,7 +196,9 @@
     "ways": [
       {
         "cost": "n",
-        "how": "partition around an element and go on in one side only (quickselect)"
+        "how": "partition around an element and go on in one side only (quickselect)",
+        "bound": "expected",
+        "source": "https://cp-algorithms.com/sequences/k-th.html"
       }
     ]
   },
@@ -198,7 +213,9 @@
     "ways": [
       {
         "cost": "n + k * log(k)",
-        "how": "select the k-th by quickselect, and sort only those before it"
+        "how": "select the k-th by quickselect, and sort only those before it",
+        "bound": "expected",
+        "source": "https://users.dcc.uchile.cl/~gnavarro/ps/alenex06.pdf"
       }
     ]
   },
@@ -206,13 +223,13 @@
     "problem": "running_median(n)",
     "means": "finds the median after each new element",
     "also": [
-      "median_stream",
-      "sliding_median"
+      "median_stream"
     ],
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "keep the smaller half in one heap and the greater half in another"
+        "how": "keep the smaller half in one heap and the greater half in another",
+        "source": "https://www.baeldung.com/java-stream-integers-median-using-heap"
       }
     ]
   },
@@ -225,7 +242,14 @@
     "ways": [
       {
         "cost": "n",
-        "how": "look for what each lacks in a hash set of those before it"
+        "how": "look for what each lacks in a hash set of those before it",
+        "bound": "expected",
+        "source": "https://georgerpu.github.io/tech-interview-prep/generated/two-sum.html"
+      },
+      {
+        "cost": "n * log(n)",
+        "how": "sort once, and move two pointers towards each other",
+        "source": "https://git.soi.ch/bibin/cphb/raw/commit/edb0faeb45e61758e09a45632a8db000229c7de6/kkkk.pdf"
       }
     ]
   },
@@ -238,7 +262,8 @@
     "ways": [
       {
         "cost": "n^2",
-        "how": "sort once, and for each element move two pointers towards each other"
+        "how": "sort once, and for each element move two pointers towards each other",
+        "source": "https://arxiv.org/abs/1404.0799"
       }
     ]
   },
@@ -252,7 +277,9 @@
     "ways": [
       {
         "cost": "n",
-        "how": "look up the prefix sums before it in a hash map for each prefix"
+        "how": "look up the prefix sums before it in a hash map for each prefix",
+        "bound": "expected",
+        "source": "https://interviewing.io/questions/subarray-sum-equals-k"
       }
     ]
   },
@@ -265,7 +292,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "cancel out different elements in pairs (Boyer and Moore)"
+        "how": "cancel out different elements in pairs (Boyer and Moore)",
+        "source": "https://cs.utexas.edu/~boyer/ftp/ics-reports/cmp32.pdf"
       }
     ]
   },
@@ -279,7 +307,14 @@
     "ways": [
       {
         "cost": "n",
-        "how": "count in a hash map"
+        "how": "count in a hash map",
+        "bound": "expected",
+        "source": "https://www.enjoyalgorithms.com/blog/most-frequent-element-in-array/"
+      },
+      {
+        "cost": "n * log(n)",
+        "how": "sort, and count the equal ones in a row",
+        "source": "https://www.enjoyalgorithms.com/blog/most-frequent-element-in-array/"
       }
     ]
   },
@@ -297,7 +332,14 @@
     "ways": [
       {
         "cost": "n",
-        "how": "put the elements in a hash set"
+        "how": "put the elements in a hash set",
+        "bound": "expected",
+        "source": "https://arxiv.org/abs/2511.02954"
+      },
+      {
+        "cost": "n * log(n)",
+        "how": "sort, and compare neighbours",
+        "source": "https://arxiv.org/abs/2511.02954"
       }
     ]
   },
@@ -310,7 +352,14 @@
     "ways": [
       {
         "cost": "m + n",
-        "how": "look the elements of one up in a hash set of the other"
+        "how": "look the elements of one up in a hash set of the other",
+        "bound": "expected",
+        "source": "https://git.soi.ch/bibin/cphb/raw/commit/edb0faeb45e61758e09a45632a8db000229c7de6/kkkk.pdf"
+      },
+      {
+        "cost": "m * log(m) + n * log(n)",
+        "how": "sort both, and go through them side by side",
+        "source": "https://git.soi.ch/bibin/cphb/raw/commit/edb0faeb45e61758e09a45632a8db000229c7de6/kkkk.pdf"
       }
     ]
   },
@@ -324,7 +373,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "mark the numbers below n that occur"
+        "how": "mark the numbers below n that occur",
+        "source": "https://cp-algorithms.com/sequences/mex.html"
       }
     ]
   },
@@ -338,7 +388,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "reverse both parts, and then the whole"
+        "how": "reverse both parts, and then the whole",
+        "source": "https://arxiv.org/abs/2512.00111"
       }
     ]
   },
@@ -353,7 +404,8 @@
     "ways": [
       {
         "cost": "n * log(k) + k",
-        "how": "keep the first element of each list in a heap"
+        "how": "keep the first element of each list in a heap",
+        "source": "https://web.engr.oregonstate.edu/~huanlian/algorithms_course/1-datastructures/heap_apps.html"
       }
     ]
   },
@@ -367,7 +419,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "sort the starts and ends, and count up and down"
+        "how": "sort the starts and ends, and count up and down",
+        "source": "https://neetcode.io/solutions/meeting-rooms-ii"
       }
     ]
   },
@@ -381,7 +434,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "sort by the start, and compare each with the last joined"
+        "how": "sort by the start, and compare each with the last joined",
+        "source": "https://cp-algorithms.com/geometry/length-of-segments-union.html"
       }
     ]
   },
@@ -394,7 +448,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "sort by the end, and take each that starts late enough"
+        "how": "sort by the end, and take each that starts late enough",
+        "source": "https://cs.uwaterloo.ca/~eschost/publications/CS341-lec04-Eric.pdf"
       }
     ]
   },
@@ -408,7 +463,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "join the two rarest from a heap again and again"
+        "how": "join the two rarest from a heap again and again",
+        "source": "https://i.cs.hku.hk/~hkual/Notes/Greedy/HuffmanCoding.html"
       }
     ]
   },
@@ -422,7 +478,9 @@
     "ways": [
       {
         "cost": "n + q",
-        "how": "build an alias table once"
+        "how": "build an alias table once",
+        "if": "the weights do not change in between",
+        "source": "https://en.wikipedia.org/wiki/Alias_method"
       }
     ]
   },
@@ -436,7 +494,9 @@
     "ways": [
       {
         "cost": "n * w",
-        "how": "keep the best value for each weight, one thing after another"
+        "how": "keep the best value for each weight, one thing after another",
+        "if": "the weights are whole numbers",
+        "source": "https://cp-algorithms.com/dynamic_programming/knapsack.html"
       }
     ]
   },
@@ -449,7 +509,9 @@
     "ways": [
       {
         "cost": "k * w",
-        "how": "keep the best for each amount, one coin after another"
+        "how": "keep the best for each amount, one coin after another",
+        "if": "the amounts are whole numbers",
+        "source": "https://git.soi.ch/bibin/cphb/raw/commit/edb0faeb45e61758e09a45632a8db000229c7de6/kkkk.pdf"
       }
     ]
   },
@@ -462,7 +524,8 @@
     "ways": [
       {
         "cost": "m * n",
-        "how": "keep the answer for every two prefixes"
+        "how": "keep the answer for every two prefixes",
+        "source": "https://arxiv.org/abs/1502.01063"
       }
     ]
   },
@@ -476,7 +539,8 @@
     "ways": [
       {
         "cost": "m * n",
-        "how": "keep the answer for every two prefixes"
+        "how": "keep the answer for every two prefixes",
+        "source": "https://arxiv.org/abs/1412.0348"
       }
     ]
   },
@@ -489,7 +553,8 @@
     "ways": [
       {
         "cost": "n^2",
-        "how": "look for each root only between those of the two smaller ranges (Knuth)"
+        "how": "look for each root only between those of the two smaller ranges (Knuth)",
+        "source": "https://cp-algorithms.com/dynamic_programming/knuth-optimization.html"
       }
     ]
   },
@@ -503,11 +568,13 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "triangulate the polygon whose corners are the sizes (Hu and Shing)"
+        "how": "triangulate the polygon whose corners are the sizes (Hu and Shing)",
+        "source": "https://doi.org/10.1137/18M1195401"
       },
       {
         "cost": "n^3",
-        "how": "keep the answer for every range"
+        "how": "keep the answer for every range",
+        "source": "https://doi.org/10.1137/18M1195401"
       }
     ]
   },
@@ -521,7 +588,8 @@
     "ways": [
       {
         "cost": "n * log(n) + q * log(n)",
-        "how": "keep the lower hull of the lines, or a Li Chao tree"
+        "how": "keep the lower hull of the lines in order, and search it in halves",
+        "source": "https://cp-algorithms.com/geometry/convex_hull_trick.html"
       }
     ]
   },
@@ -538,7 +606,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "step back by the longest border on a mismatch (Knuth, Morris and Pratt)"
+        "how": "step back by the longest border on a mismatch (Knuth, Morris and Pratt)",
+        "source": "https://cp-algorithms.com/string/prefix-function.html"
       }
     ]
   },
@@ -553,7 +622,8 @@
       {
         "cost": "n + m",
         "how": "build an automaton of all of them (Aho and Corasick)",
-        "if": "the places found are only counted, or few"
+        "if": "the alphabet has a fixed size, and the places found are only counted, or few",
+        "source": "https://cp-algorithms.com/string/aho_corasick.html"
       }
     ]
   },
@@ -570,7 +640,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "go on from the border of the prefix before, or use the Z algorithm"
+        "how": "go on from the border of the prefix before, or use the Z algorithm",
+        "source": "https://cp-algorithms.com/string/prefix-function.html"
       }
     ]
   },
@@ -584,7 +655,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "use what is known of the mirrored centre (Manacher)"
+        "how": "use what is known of the mirrored centre (Manacher)",
+        "source": "https://cp-algorithms.com/string/manacher.html"
       }
     ]
   },
@@ -597,11 +669,14 @@
     "ways": [
       {
         "cost": "n",
-        "how": "sort by induction from some of them (SA-IS)"
+        "how": "sort by induction from some of them (SA-IS)",
+        "if": "the letters are numbers no greater than about n",
+        "source": "https://arxiv.org/abs/1610.08305"
       },
       {
         "cost": "n * log(n)",
-        "how": "sort by the first 1, 2, 4 ... letters, by counting"
+        "how": "sort by the first 1, 2, 4 ... letters, by counting",
+        "source": "https://cp-algorithms.com/string/suffix-array.html"
       }
     ]
   },
@@ -612,7 +687,8 @@
       {
         "cost": "m + n",
         "how": "walk the one through a suffix automaton of the other",
-        "if": "the alphabet has a fixed size"
+        "if": "the alphabet has a fixed size",
+        "source": "https://cp-algorithms.com/string/suffix-automaton.html"
       }
     ]
   },
@@ -623,7 +699,8 @@
       {
         "cost": "n",
         "how": "build a suffix automaton, or a suffix array with the common prefixes",
-        "if": "the alphabet has a fixed size"
+        "if": "the alphabet has a fixed size",
+        "source": "https://cp-algorithms.com/string/suffix-automaton.html"
       }
     ]
   },
@@ -637,7 +714,8 @@
       {
         "cost": "n",
         "how": "build a suffix automaton, or a suffix array with the common prefixes",
-        "if": "the alphabet has a fixed size"
+        "if": "the alphabet has a fixed size",
+        "source": "https://cp-algorithms.com/string/suffix-automaton.html"
       }
     ]
   },
@@ -652,7 +730,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "compare two candidates and skip what one of them rules out (Booth, or Duval)"
+        "how": "compare two candidates and skip what one of them rules out (Duval)",
+        "source": "https://cp-algorithms.com/string/lyndon_factorization.html"
       }
     ]
   },
@@ -668,7 +747,9 @@
     "ways": [
       {
         "cost": "log(n)",
-        "how": "take remainders in turn (Euclid)"
+        "how": "take remainders in turn (Euclid)",
+        "if": "the numbers fit in a word",
+        "source": "https://cp-algorithms.com/algebra/euclid-algorithm.html"
       }
     ]
   },
@@ -686,7 +767,9 @@
     "ways": [
       {
         "cost": "log(k)",
-        "how": "square, and multiply where k has a one in base 2"
+        "how": "square, and multiply where k has a one in base 2",
+        "if": "a multiplication costs the same however large the numbers are",
+        "source": "https://cp-algorithms.com/algebra/binary-exp.html"
       }
     ]
   },
@@ -701,7 +784,8 @@
       {
         "cost": "log(n)",
         "how": "double the index at each step, or square a matrix of 2 by 2",
-        "if": "the numbers are taken modulo something or fit in a word"
+        "if": "the numbers are taken modulo something or fit in a word",
+        "source": "https://cp-algorithms.com/algebra/fibonacci-numbers.html"
       }
     ]
   },
@@ -715,7 +799,8 @@
     "ways": [
       {
         "cost": "n^3 * log(k)",
-        "how": "square, and multiply where k has a one in base 2"
+        "how": "square, and multiply where k has a one in base 2",
+        "source": "https://cp-algorithms.com/algebra/binary-exp.html"
       }
     ]
   },
@@ -729,11 +814,13 @@
       {
         "cost": "d * log(d) * log(k) + d",
         "how": "take every other coefficient of a fraction of polynomials (Bostan and Mori)",
-        "if": "the terms are in a field with a fast Fourier transform"
+        "if": "the terms are in a field with a fast Fourier transform",
+        "source": "https://arxiv.org/abs/2008.08822"
       },
       {
         "cost": "d^2 * log(k) + d",
-        "how": "take every other coefficient of a fraction of polynomials (Bostan and Mori)"
+        "how": "take every other coefficient of a fraction of polynomials (Bostan and Mori)",
+        "source": "https://arxiv.org/abs/2008.08822"
       }
     ]
   },
@@ -746,12 +833,15 @@
     ],
     "ways": [
       {
-        "cost": "log(n)^3",
-        "how": "test some bases for which no composite number of the size passes (Miller and Rabin)"
+        "cost": "log(n)",
+        "how": "test fixed bases (Miller and Rabin)",
+        "if": "n is below 3.3 · 10²⁴, for which the first 13 primes are enough as bases, and a multiplication modulo n takes a fixed time",
+        "source": "https://arxiv.org/abs/1509.00864"
       },
       {
         "cost": "sqrt(n)",
-        "how": "stop dividing at the square root"
+        "how": "stop dividing at the square root",
+        "source": "https://cp-algorithms.com/algebra/factorization.html"
       }
     ]
   },
@@ -768,7 +858,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "cross out each number once, by its least prime divisor (a linear sieve)"
+        "how": "cross out each number once, by its least prime divisor (a linear sieve)",
+        "source": "https://cp-algorithms.com/algebra/prime-sieve-linear.html"
       }
     ]
   },
@@ -785,7 +876,8 @@
     "ways": [
       {
         "cost": "sqrt(n)",
-        "how": "stop at the square root, where each divisor found gives another"
+        "how": "stop at the square root, where each divisor found gives another",
+        "source": "https://cp-algorithms.com/algebra/factorization.html"
       }
     ]
   },
@@ -798,7 +890,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "go through the multiples of each number"
+        "how": "go through the multiples of each number",
+        "source": "https://cp-algorithms.com/algebra/phi-function.html"
       }
     ]
   },
@@ -811,7 +904,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "fill them in with a linear sieve"
+        "how": "fill them in with a linear sieve",
+        "source": "https://cp-algorithms.com/algebra/prime-sieve-linear.html"
       }
     ]
   },
@@ -824,7 +918,14 @@
     "ways": [
       {
         "cost": "sqrt(n)",
-        "how": "meet in the middle with a hash map (baby steps and giant steps)"
+        "how": "meet in the middle with a hash map (baby steps and giant steps)",
+        "bound": "expected",
+        "source": "https://cp-algorithms.com/algebra/discrete-log.html"
+      },
+      {
+        "cost": "sqrt(n) * log(n)",
+        "how": "meet in the middle with a sorted table",
+        "source": "https://cp-algorithms.com/algebra/discrete-log.html"
       }
     ]
   },
@@ -835,7 +936,8 @@
       {
         "cost": "log(n)",
         "how": "swap the axes as Euclid's algorithm does",
-        "if": "a, b and m are no larger than n"
+        "if": "a, b and m are no larger than n",
+        "source": "https://atcoder.github.io/ac-library/production/document_en/math.html"
       }
     ]
   },
@@ -849,7 +951,9 @@
     "ways": [
       {
         "cost": "log(n)",
-        "how": "search it in halves, or use Newton's method"
+        "how": "use Newton's method from a power of two above the root, or search in halves",
+        "if": "n fits in a word",
+        "source": "https://www.akalin.com/computing-isqrt"
       }
     ]
   },
@@ -863,7 +967,8 @@
       {
         "cost": "n + q",
         "how": "keep the factorials and their inverses",
-        "if": "they are taken modulo a prime above n"
+        "if": "they are taken modulo a prime above n",
+        "source": "https://cp-algorithms.com/combinatorics/binomial-coefficients.html"
       }
     ]
   },
@@ -882,7 +987,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "use a fast Fourier transform, or one modulo a prime"
+        "how": "use a fast Fourier transform, or one modulo a prime",
+        "source": "https://cp-algorithms.com/algebra/fft.html"
       }
     ]
   },
@@ -896,7 +1002,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "go through the bits, and add the set without it to each"
+        "how": "go through the bits, and add the set without it to each",
+        "source": "https://codeforces.com/blog/entry/45223"
       }
     ]
   },
@@ -913,7 +1020,8 @@
     "ways": [
       {
         "cost": "n^3",
-        "how": "eliminate one row after another (Gauss)"
+        "how": "eliminate one row after another (Gauss)",
+        "source": "https://cp-algorithms.com/linear_algebra/determinant-gauss.html"
       }
     ]
   },
@@ -926,7 +1034,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "go from the answer for one fewer to that for one more"
+        "how": "go from the answer for one fewer to that for one more",
+        "source": "https://cp-algorithms.com/others/josephus_problem.html"
       }
     ]
   },
@@ -943,7 +1052,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "mark what was seen, and look at each edge once"
+        "how": "mark what was seen, and look at each edge once",
+        "source": "https://cp-algorithms.com/graph/breadth-first-search.html"
       }
     ]
   },
@@ -957,7 +1067,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "walk the graph once, depth first"
+        "how": "walk the graph once, depth first",
+        "source": "https://cp-algorithms.com/graph/search-for-connected-components.html"
       }
     ]
   },
@@ -970,7 +1081,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "walk the graph once, depth first, with the lowest number that each reaches (Tarjan)"
+        "how": "walk the graph once, depth first, with the lowest number that each reaches (Tarjan)",
+        "source": "https://cp-algorithms.com/graph/strongly-connected-components.html"
       }
     ]
   },
@@ -983,7 +1095,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "find the strongly connected components of what implies what"
+        "how": "find the strongly connected components of what implies what",
+        "source": "https://cp-algorithms.com/graph/2SAT.html"
       }
     ]
   },
@@ -999,7 +1112,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "take away vertices that nothing leads to any more (Kahn)"
+        "how": "take away vertices that nothing leads to any more (Kahn)",
+        "source": "https://courses.grainger.illinois.edu/cs473/fa2009/Lectures/lecture5.pdf"
       }
     ]
   },
@@ -1014,7 +1128,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "walk the graph once, depth first, with the lowest number that each reaches"
+        "how": "walk the graph once, depth first, with the lowest number that each reaches",
+        "source": "https://cp-algorithms.com/graph/bridge-searching.html"
       }
     ]
   },
@@ -1027,7 +1142,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "colour each neighbour the other way in one walk"
+        "how": "colour each neighbour the other way in one walk",
+        "source": "https://www.student.cs.uwaterloo.ca/~cs341/lectures/lecture10.pdf"
       }
     ]
   },
@@ -1042,7 +1158,8 @@
     "ways": [
       {
         "cost": "n + m",
-        "how": "walk until stuck, and join in the detours (Hierholzer)"
+        "how": "walk until stuck, and join in the detours (Hierholzer)",
+        "source": "https://cp-algorithms.com/graph/euler_path.html"
       }
     ]
   },
@@ -1059,16 +1176,19 @@
       {
         "cost": "n + m",
         "how": "search breadth first",
-        "if": "all edges are equally long"
+        "if": "all edges are equally long",
+        "source": "https://cp-algorithms.com/graph/breadth-first-search.html"
       },
       {
         "cost": "m * log(n) + n * log(n)",
         "how": "take the nearest vertex from a heap each time (Dijkstra)",
-        "if": "no edge has a negative length"
+        "if": "no edge has a negative length",
+        "source": "https://cp-algorithms.com/graph/dijkstra_sparse.html"
       },
       {
         "cost": "n * m",
-        "how": "relax every edge n times (Bellman and Ford)"
+        "how": "relax every edge n times (Bellman and Ford)",
+        "source": "https://cp-algorithms.com/graph/bellman_ford.html"
       }
     ]
   },
@@ -1083,7 +1203,8 @@
     "ways": [
       {
         "cost": "n^3",
-        "how": "allow one more vertex on the way at a time (Floyd and Warshall)"
+        "how": "allow one more vertex on the way at a time (Floyd and Warshall)",
+        "source": "https://cp-algorithms.com/graph/all-pair-shortest-path-floyd-warshall.html"
       }
     ]
   },
@@ -1098,7 +1219,8 @@
     "ways": [
       {
         "cost": "m * log(n) + n",
-        "how": "sort the edges, and take each that joins two parts (Kruskal, with a disjoint set)"
+        "how": "sort the edges, and take each that joins two parts (Kruskal, with a disjoint set)",
+        "source": "https://cp-algorithms.com/graph/mst_kruskal_with_dsu.html"
       }
     ]
   },
@@ -1112,7 +1234,8 @@
     "ways": [
       {
         "cost": "m * sqrt(n) + n",
-        "how": "lengthen many shortest paths at once (Hopcroft and Karp)"
+        "how": "lengthen many shortest paths at once (Hopcroft and Karp)",
+        "source": "https://cp-algorithms.com/graph/kuhn_maximum_bipartite_matching.html"
       }
     ]
   },
@@ -1127,11 +1250,13 @@
     "ways": [
       {
         "cost": "n^2 * sqrt(m)",
-        "how": "push from the highest vertex first (push and relabel)"
+        "how": "push from the highest vertex first (push and relabel)",
+        "source": "https://math.uwaterloo.ca/~jcheriya/PDF_files/me3.0.pdf"
       },
       {
         "cost": "n^2 * m",
-        "how": "block all shortest paths at once (Dinic)"
+        "how": "block all shortest paths at once (Dinic)",
+        "source": "https://cp-algorithms.com/graph/dinic.html"
       }
     ]
   },
@@ -1146,7 +1271,8 @@
     "ways": [
       {
         "cost": "n^3",
-        "how": "keep a price for each row and column (the Hungarian method)"
+        "how": "keep a price for each row and column (the Hungarian method)",
+        "source": "https://cp-algorithms.com/graph/hungarian-algorithm.html"
       }
     ]
   },
@@ -1159,7 +1285,9 @@
     "ways": [
       {
         "cost": "n^3",
-        "how": "join the last two of a greedy order, n times (Stoer and Wagner)"
+        "how": "join the last two of a greedy order, n times (Stoer and Wagner)",
+        "if": "the edges have no direction and no negative weight",
+        "source": "https://cp-algorithms.com/graph/stoer_wagner_mincut.html"
       }
     ]
   },
@@ -1173,11 +1301,13 @@
     "ways": [
       {
         "cost": "n * log(n) + q",
-        "how": "find the highest between the two in a walk round the tree, with a sparse table"
+        "how": "find the highest between the two in a walk round the tree, with a sparse table",
+        "source": "https://cp-algorithms.com/graph/lca.html"
       },
       {
         "cost": "n * log(n) + q * log(n)",
-        "how": "keep the ancestors 1, 2, 4 ... steps up"
+        "how": "keep the ancestors 1, 2, 4 ... steps up",
+        "source": "https://cp-algorithms.com/graph/lca_binary_lifting.html"
       }
     ]
   },
@@ -1190,7 +1320,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "go to the farthest vertex from any, and to the farthest from that"
+        "how": "join the two longest ways down from each vertex in one walk",
+        "source": "https://usaco.guide/problems/cses-1131-tree-diameter/solution"
       }
     ]
   },
@@ -1204,7 +1335,8 @@
     "ways": [
       {
         "cost": "n",
-        "how": "move the root from each vertex to the next"
+        "how": "move the root from each vertex to the next",
+        "source": "https://usaco.guide/solutions/cses-1133"
       }
     ]
   },
@@ -1217,7 +1349,8 @@
     "ways": [
       {
         "cost": "n + q * log(n)^2",
-        "how": "cut the tree into heavy paths, each in a segment tree"
+        "how": "cut the tree into heavy paths, each in a segment tree",
+        "source": "https://cp-algorithms.com/graph/hld.html"
       }
     ]
   },
@@ -1227,7 +1360,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "sort by one coordinate, and drop the points that turn the wrong way"
+        "how": "sort by one coordinate, and drop the points that turn the wrong way",
+        "source": "https://cp-algorithms.com/geometry/convex-hull.html"
       }
     ]
   },
@@ -1242,7 +1376,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "split in halves, and compare only a strip between them"
+        "how": "split in halves, and compare only a strip between them",
+        "source": "https://cp-algorithms.com/geometry/nearest_points.html"
       }
     ]
   },
@@ -1255,7 +1390,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "go round the convex hull with two parallel lines"
+        "how": "go round the convex hull with two parallel lines",
+        "source": "https://algs4.cs.princeton.edu/99hull/FarthestPair.java"
       }
     ]
   },
@@ -1268,7 +1404,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "sweep a line over them, and compare neighbours only (Shamos and Hoey)"
+        "how": "sweep a line over them, and compare neighbours only (Shamos and Hoey)",
+        "source": "https://cp-algorithms.com/geometry/intersecting_segments.html"
       }
     ]
   },
@@ -1278,7 +1415,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "sort by the angle, and keep the borders in a deque"
+        "how": "sort by the angle, and keep the borders in a deque",
+        "source": "https://cp-algorithms.com/geometry/halfplane-intersection.html"
       }
     ]
   },
@@ -1291,7 +1429,9 @@
     "ways": [
       {
         "cost": "log(n)",
-        "how": "search the wedge from one corner in halves"
+        "how": "search the wedge from one corner in halves",
+        "if": "the corners are at hand in order",
+        "source": "https://cp-algorithms.com/geometry/point-in-convex-polygon.html"
       }
     ]
   },
@@ -1305,7 +1445,9 @@
     "ways": [
       {
         "cost": "n",
-        "how": "add the points in random order (Welzl), which is linear on average"
+        "how": "add the points in random order (Welzl)",
+        "bound": "expected",
+        "source": "https://cp-algorithms.com/geometry/enclosing-circle.html"
       }
     ]
   },
@@ -1320,7 +1462,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "split in halves and merge, or sweep a line (Fortune)"
+        "how": "split in halves and merge, or sweep a line (Fortune)",
+        "source": "https://cp-algorithms.com/geometry/delaunay.html"
       }
     ]
   },
@@ -1334,7 +1477,8 @@
       {
         "cost": "n * log(n) + q * log(n)",
         "how": "sweep one coordinate, and count the other in a Fenwick tree",
-        "if": "all the rectangles are known beforehand"
+        "if": "all the rectangles are known beforehand",
+        "source": "https://hackmd.io/@Matistjati/B1LdMKvdyg"
       }
     ]
   },
@@ -1347,7 +1491,8 @@
     "ways": [
       {
         "cost": "n * log(n)",
-        "how": "sweep over the edges, with the heights in a heap"
+        "how": "sweep over the edges, with the heights in a heap",
+        "source": "https://algomaster.io/learn/dsa/the-skyline-problem"
       }
     ]
   }

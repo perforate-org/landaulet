@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use landaulet_core::{Case, Cost, Declaration, DeclarationError, Piece, Point, Sizes};
+use landaulet_core::{Case, Class, Cost, Declaration, DeclarationError, Piece, Point, Sizes};
 use landaulet_protocol::Declared;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,9 @@ pub(crate) struct Costs {
 /// The cost over a part of the sizes measured.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Range {
+    /// The remainders that its inputs have in common.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "classes")]
+    when: Vec<Class>,
     /// The largest input of the part.
     to: BTreeMap<String, f64>,
     #[serde(with = "formula")]
@@ -108,13 +111,27 @@ impl Entry {
         Ok(self.declares.read(name)?.on(sizes))
     }
 
-    /// The cost for large inputs. Where the dearest input was not measured, nothing is known of
-    /// its cost.
+    /// The cost for large inputs, the mean where it differs by a remainder. Where the dearest input
+    /// was not measured, nothing is known of its cost.
     pub(crate) fn at_large(&self, case: Case) -> Option<Cost> {
-        self.costs(case)
-            .ranges
-            .last()
-            .map(|range| range.cost.clone())
+        let ranges = &self.costs(case).ranges;
+        let mut large: Vec<&Range> = Vec::new();
+        for range in ranges.iter().rev() {
+            if large.iter().all(|later| later.when != range.when) {
+                large.push(range);
+            }
+        }
+        if let [range] = large.as_slice() {
+            return Some(range.cost.clone());
+        }
+        let shares: f64 = large.iter().map(|range| Class::share(&range.when)).sum();
+        large
+            .iter()
+            .map(|range| {
+                let share = Class::share(&range.when) / shares;
+                range.cost.times(&Cost::constant(share))
+            })
+            .reduce(|sum, cost| sum.plus(&cost))
     }
 
     /// The cost at an input: that of the first part of the range that reaches it.
@@ -128,28 +145,48 @@ impl Entry {
     }
 
     fn range(&self, case: Case, sizes: &Sizes) -> Option<&Range> {
-        let ranges = &self.costs(case).ranges;
+        let ranges = self.costs(case).ranges.iter();
+        let ranges = ranges.filter(|range| range.when.iter().all(|class| class.has(sizes)));
+        let ranges: Vec<_> = ranges.collect();
         let reaches = |range: &&Range| {
             sizes
                 .iter()
                 .all(|(name, size)| range.to.get(name).is_none_or(|to| size <= *to))
         };
-        ranges.iter().find(reaches).or(ranges.last())
+        let first = ranges.iter().copied().find(reaches);
+        first.or(ranges.last().copied())
     }
 }
 
 impl Range {
-    pub(crate) fn new(to: &Sizes, cost: Cost) -> Self {
+    pub(crate) fn new(when: &[Class], to: &Sizes, cost: Cost) -> Self {
         let to = to.iter().map(|(name, size)| (name.to_owned(), size));
         Self {
+            when: when.to_vec(),
             to: to.collect(),
             cost,
         }
     }
 
-    pub(crate) fn of(piece: &Piece) -> Option<Self> {
+    pub(crate) fn of(when: &[Class], piece: &Piece) -> Option<Self> {
         let fit = piece.shape().closest()?;
-        Some(Self::new(piece.to(), fit.cost().clone()))
+        Some(Self::new(when, piece.to(), fit.cost().clone()))
+    }
+}
+
+/// A remainder is written as in a declaration.
+mod classes {
+    use landaulet_core::Class;
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    pub(super) fn serialize<S: Serializer>(classes: &[Class], to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(classes.iter().map(ToString::to_string))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Class>, D::Error> {
+        let classes = Vec::<String>::deserialize(from)?;
+        let classes = classes.iter().map(|class| class.parse());
+        classes.collect::<Result<_, _>>().map_err(de::Error::custom)
     }
 }
 

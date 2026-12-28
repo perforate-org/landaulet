@@ -43,6 +43,23 @@ fn contains(numbers: &[u64], number: u64) -> bool {
     numbers.iter().filter(|other| **other == number).count() > 0
 }
 
+/// The sum, if each of the numbers has another beside it.
+#[cost(if n % 2 == 0 { n } else { 1 })]
+#[inline(never)]
+fn pairs(numbers: &[u64]) -> u64 {
+    if numbers.len() % 2 == 1 {
+        return 0;
+    }
+    sum(numbers)
+}
+
+/// The same, which does not say that it differs.
+#[cost(n)]
+#[inline(never)]
+fn pairs_unsaid(numbers: &[u64]) -> u64 {
+    pairs(numbers)
+}
+
 /// The same, knowing better.
 #[cost(n * among(n), keep(slice::contains): "never more than 16, \"really\"")]
 #[inline(never)]
@@ -95,6 +112,8 @@ fn main() -> ExitCode {
     let count_few = Bench::new(of!(count_few), points(), input).rounds(8);
     let among = Bench::new(of!(among), points(), input).rounds(8);
     let contains = Bench::new(of!(contains), points(), input).rounds(8);
+    let pairs = Bench::new(of!(pairs), points(), input).rounds(8);
+    let pairs_unsaid = Bench::new(of!(pairs_unsaid), points(), input).rounds(8);
     let capped = Bench::new(of!(capped), Points::doubling("n", 4, 256), input).rounds(8);
     let roomy = |sizes: &Sizes| Pile {
         numbers: Vec::with_capacity(1024),
@@ -110,6 +129,8 @@ fn main() -> ExitCode {
         .with(count.run(|numbers| self::count(numbers)))
         .with(count_few.run(|numbers| self::count_few(numbers)))
         .with(among.run(|numbers| self::among(numbers, 1)))
+        .with(pairs.run(|numbers| self::pairs(numbers)))
+        .with(pairs_unsaid.run(|numbers| self::pairs_unsaid(numbers)))
         .with(contains.run(|numbers| self::contains(numbers, 1)))
         .with(sum.run(|numbers| self::sum(numbers)))
         .main()

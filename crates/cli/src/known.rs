@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Bound, Call, Case, Cost, Declaration, ExpandError, Explained, Fit, Formula, MissingSize, Order,
-    Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces,
+    Bound, Call, Case, Class, Cost, Declaration, ExpandError, Explained, Fit, Formula, MissingSize,
+    Order, Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces, split,
 };
 
 use crate::Failure;
@@ -49,13 +49,18 @@ impl Known {
             }
             let cost = declaration.cost(case);
             let mut parts = Vec::new();
-            for part in 0..=cost.map_or(0, |cost| cost.ends().count()) {
+            for part in 0..cost.map_or(1, |cost| cost.formulas().count()) {
                 let of_part =
                     |point: &&Point| cost.is_none_or(|cost| cost.part_of(point.sizes()) == part);
                 let points: Vec<_> = points.iter().filter(of_part).cloned().collect();
-                if !points.is_empty() {
-                    let formula = cost.and_then(|cost| cost.formulas().nth(part));
-                    parts.push(self.part(declaration, case, (part, formula), &points)?);
+                if points.is_empty() {
+                    continue;
+                }
+                let formula = cost.and_then(|cost| cost.formulas().nth(part));
+                let classes = cost.map_or_else(Vec::new, |cost| cost.classes(part));
+                for (classes, points) in by_class(classes, points)? {
+                    let found = self.part(declaration, case, (part, formula), &points)?;
+                    parts.push(Part { classes, ..found });
                 }
             }
             findings.push(Finding {
@@ -90,6 +95,7 @@ impl Known {
             (_, Ok(cost)) => verdict(cost.order(), &points, &pieces, explained.as_ref())?,
         };
         Ok(Part {
+            classes: Vec::new(),
             points,
             peaks,
             pieces,
@@ -174,6 +180,31 @@ impl Known {
             Case::Amortized => Case::Average,
         }
     }
+}
+
+/// Measurements, with the remainders that their inputs have in common.
+pub(crate) type OfClasses = (Vec<Class>, Vec<Point>);
+
+/// The measurements of a part, apart by the remainder of the size if the cost differs with it and
+/// no remainder is declared.
+pub(crate) fn by_class(
+    declared: Vec<Class>,
+    points: Vec<Point>,
+) -> Result<Vec<OfClasses>, MissingSize> {
+    let found = if declared.is_empty() {
+        split(&points)?
+    } else {
+        Vec::new()
+    };
+    if found.is_empty() {
+        return Ok(vec![(declared, points)]);
+    }
+    let of_class = |class: Class| {
+        let points = points.iter().filter(|point| class.has(point.sizes()));
+        let points = points.cloned().collect();
+        (vec![class], points)
+    };
+    Ok(found.into_iter().map(of_class).collect())
 }
 
 /// How the measurements stand to an order. Their last part speaks for large inputs.

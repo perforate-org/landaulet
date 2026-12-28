@@ -65,3 +65,21 @@ pub fn beside(points: &[Point]) -> Result<Vec<Sizes>, MissingSize> {
     }
     Ok(line.beside_each())
 }
+
+/// Where to measure next to learn what the sizes at which a function costs more have in common, given
+/// those of all that were measured: two in a row between each and the next. If they cost the usual,
+/// the sizes are special; if one of them does not, it may be a remainder that matters.
+#[must_use]
+pub fn apart(peaks: &[Point]) -> Vec<Sizes> {
+    let Some(line) = Line::of(peaks) else {
+        return Vec::new();
+    };
+    let mut wanted = Vec::new();
+    for (low, high) in line.gaps() {
+        let middle = (low * high).sqrt().floor();
+        let both = [middle, middle + 1.0].into_iter();
+        let both = both.filter(|size| low < *size && *size < high);
+        wanted.extend(both.map(|size| line.at(size)));
+    }
+    wanted
+}

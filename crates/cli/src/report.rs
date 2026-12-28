@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use landaulet_core::{
-    Case, Cost, Declaration, Explained, Formula, Kept, Math, Mean, Piece, Point, Shape, Sizes,
-    number,
+    Case, Class, Cost, Declaration, Explained, Formula, Kept, Math, Mean, Piece, Point, Shape,
+    Sizes, number,
 };
 
 use crate::advice::{Advice, Advised};
@@ -100,7 +100,7 @@ pub(crate) fn cost_of<'a>(sizes: impl Iterator<Item = &'a str>) -> String {
 /// What was found over one of the `parts` of the range.
 fn part(part: &Part, case: Case, cost: &str, parts: usize) -> Vec<String> {
     let whole = || match (part.pieces.first(), part.pieces.last()) {
-        (Some(first), Some(last)) if parts > 1 => within(first.from(), last.to()),
+        (Some(first), Some(last)) if parts > 1 => within(first.from(), last.to(), &part.classes),
         _ => String::new(),
     };
     let mut lines = match (part.declared(), &part.verdict) {
@@ -118,7 +118,7 @@ fn part(part: &Part, case: Case, cost: &str, parts: usize) -> Vec<String> {
         )],
         (None, _) => {
             let shown = after_the_start(case, &part.pieces);
-            let mut lines = pieces(shown, cost, parts.max(part.pieces.len()));
+            let mut lines = pieces(shown, cost, parts.max(part.pieces.len()), &part.classes);
             let unfit = shown.iter();
             let unfit = unfit.filter(|piece| matches!(piece.shape(), Shape::Unfit(_)));
             lines.extend(unfit.map(|piece| measured(&part.points, piece)));
@@ -150,10 +150,10 @@ fn after_the_start(case: Case, pieces: &[Piece]) -> &[Piece] {
 
 /// The formula of each piece of one of the `parts` of the range, with where it holds unless it is
 /// the only one.
-pub(crate) fn pieces(pieces: &[Piece], cost: &str, parts: usize) -> Vec<String> {
+pub(crate) fn pieces(pieces: &[Piece], cost: &str, parts: usize, classes: &[Class]) -> Vec<String> {
     let line = |piece: &Piece| {
         let range = if parts > 1 || pieces.len() > 1 {
-            within(piece.from(), piece.to())
+            within(piece.from(), piece.to(), classes)
         } else {
             String::new()
         };
@@ -162,8 +162,8 @@ pub(crate) fn pieces(pieces: &[Piece], cost: &str, parts: usize) -> Vec<String> 
     pieces.iter().map(line).collect()
 }
 
-/// ` for 1 ≤ d ≤ 32`.
-fn within(from: &Sizes, to: &Sizes) -> String {
+/// ` for 1 ≤ d ≤ 32, d ≡ 0 (mod 2)`.
+fn within(from: &Sizes, to: &Sizes, classes: &[Class]) -> String {
     let ranges = from.iter().zip(to.iter()).map(|((name, from), (_, to))| {
         if from.total_cmp(&to).is_eq() {
             format!("{name} = {from}")
@@ -171,6 +171,7 @@ fn within(from: &Sizes, to: &Sizes) -> String {
             format!("{from} ≤ {name} ≤ {to}")
         }
     });
+    let ranges = ranges.chain(classes.iter().map(Class::math));
     format!("  for {}", ranges.collect::<Vec<_>>().join(", "))
 }
 

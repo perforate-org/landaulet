@@ -89,13 +89,12 @@ impl Advisor {
     /// What would make a function cost less on the inputs measured, the most first.
     fn all(&self, known: &Known, declaration: &Declaration, findings: &[Finding]) -> Vec<Advice> {
         let average = findings.iter().find(|it| it.case == Case::Average);
-        let Some(large) = average.and_then(|it| it.parts.last()) else {
-            return Vec::new();
-        };
+        let large = average.into_iter().flat_map(Finding::large);
+        let points: Vec<_> = large.flat_map(|part| &part.points).collect();
         let mut advice = Vec::new();
         for call in known.reached(declaration) {
             let rules = self.rules.iter();
-            let all = rules.filter_map(|it| advise(known, it, &call, &large.points));
+            let all = rules.filter_map(|it| advise(known, it, &call, &points));
             advice.extend(all);
         }
         let most = |advice: &Advice| advice.saves.last().map_or(0.0, |(_, by)| *by);
@@ -110,7 +109,7 @@ fn advise(
     known: &Known,
     (rule, way): &(Rule, Way),
     call: &Call,
-    points: &[Point],
+    points: &[&Point],
 ) -> Option<Advice> {
     let instead = rule.instead_of(call).ok()??;
     let now = Formula::from(call.clone());
@@ -119,7 +118,7 @@ fn advise(
     if from.is_within(&to) || !to.is_within(&from) {
         return None;
     }
-    let mut points: Vec<_> = points.iter().collect();
+    let mut points = points.to_vec();
     points.sort_by(|a, b| a.cost().total_cmp(&b.cost()));
     let saves = points.into_iter().map(|point| {
         let cost = |formula| known.called_at(formula, Case::Average, point.sizes()).ok();

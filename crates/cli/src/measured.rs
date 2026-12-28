@@ -3,7 +3,7 @@
 use std::thread;
 
 use landaulet_core::{
-    Case, Declaration, End, MissingSize, Point, Ranged, Sizes, beside, between, peaks,
+    Case, Declaration, End, MissingSize, Point, Ranged, Sizes, apart, beside, between, peaks, split,
 };
 use landaulet_protocol::Function;
 
@@ -115,6 +115,9 @@ impl<'a> Series<'a> {
         for end in declared.into_iter().flat_map(Ranged::ends) {
             wanted = with_both_sides(wanted, end);
         }
+        if let Some(declared) = declared {
+            wanted = with_each_remainder(wanted, declared);
+        }
         Self {
             function,
             case,
@@ -155,7 +158,15 @@ impl<'a> Series<'a> {
         }
         if self.look == Look::Between || wanted.is_empty() {
             self.look = Look::Between;
-            wanted = self.look(|points| between(&peaks(points).0))?;
+            wanted = self.look(|points| {
+                if !split(points)?.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let (usual, peaks) = peaks(points);
+                let mut wanted = between(&usual)?;
+                wanted.extend(apart(&peaks));
+                Ok(wanted)
+            })?;
         }
         if self.points.len().saturating_add(wanted.len()) <= self.most {
             self.wanted = wanted;
@@ -167,8 +178,8 @@ impl<'a> Series<'a> {
 impl Series<'_> {
     /// How many parts of the range have a formula of their own.
     fn parts(&self) -> usize {
-        let ends = self.declared.map_or(0, |declared| declared.ends().count());
-        ends.saturating_add(1)
+        self.declared
+            .map_or(1, |declared| declared.formulas().count())
     }
 
     /// Looks at each part of the range by itself.
@@ -178,15 +189,25 @@ impl Series<'_> {
     ) -> Result<Vec<Sizes>, Failure> {
         let mut wanted = Vec::new();
         for part in 0..self.parts() {
+            // The sizes right beside those of one remainder have another.
+            let is_class = |declared: &Ranged| !declared.classes(part).is_empty();
+            if self.look == Look::Beside && self.declared.is_some_and(is_class) {
+                continue;
+            }
             let of_part = |point: &&Point| {
                 let declared = self.declared;
                 declared.is_none_or(|declared| declared.part_of(point.sizes()) == part)
             };
             let points: Vec<_> = self.points.iter().filter(of_part).cloned().collect();
-            wanted.extend(find(&points)?);
+            let found = find(&points)?.into_iter();
+            wanted.extend(found.filter_map(|sizes| match self.declared {
+                Some(declared) => declared.nearest(part, &sizes),
+                None => Some(sizes),
+            }));
         }
         let measured = |sizes: &Sizes| self.points.iter().any(|point| point.sizes() == sizes);
         wanted.retain(|sizes| !measured(sizes));
+        wanted.dedup();
         Ok(wanted)
     }
 }
@@ -201,6 +222,17 @@ fn with_both_sides(mut inputs: Vec<Sizes>, end: &End) -> Vec<Sizes> {
             if !inputs.contains(&input) {
                 inputs.push(input);
             }
+        }
+    }
+    inputs
+}
+
+/// The inputs with the nearest one for each part that only a remainder tells apart.
+fn with_each_remainder(mut inputs: Vec<Sizes>, declared: &Ranged) -> Vec<Sizes> {
+    for part in 0..declared.formulas().count() {
+        for input in inputs.clone() {
+            let near = declared.nearest(part, &input);
+            inputs.extend(near.filter(|near| !inputs.contains(near)));
         }
     }
     inputs

@@ -1,7 +1,7 @@
 //! How what a function costs stands to what it declares.
 
 use landaulet_core::{
-    Bound, Case, Cost, Explained, Fit, Formula, Order, Piece, Point, Shape, Sizes, TOLERANCE,
+    Bound, Case, Class, Cost, Explained, Fit, Formula, Order, Piece, Point, Shape, Sizes, TOLERANCE,
 };
 
 use crate::measured::Dearest;
@@ -39,8 +39,10 @@ pub(crate) struct Finding {
     pub(crate) dearer: Vec<(Sizes, f64)>,
 }
 
-/// What was found over a part of the range, for which one formula is declared.
+/// What was found over a part of the inputs, for which one formula is declared.
 pub(crate) struct Part {
+    /// The remainders that its inputs have in common.
+    pub(crate) classes: Vec<Class>,
     pub(crate) points: Vec<Point>,
     /// The measurements at single sizes that cost more than right before and after.
     pub(crate) peaks: Vec<Point>,
@@ -55,6 +57,16 @@ impl Finding {
     pub(crate) fn points(&self) -> impl Iterator<Item = &Point> {
         let parts = self.parts.iter();
         parts.flat_map(|part| part.points.iter().chain(&part.peaks))
+    }
+
+    /// The parts that speak for large inputs: the last for each remainder.
+    pub(crate) fn large(&self) -> impl Iterator<Item = &Part> {
+        self.parts.iter().enumerate().filter_map(|(at, part)| {
+            let mut later = self.parts.iter().skip(at.saturating_add(1));
+            later
+                .all(|later| later.classes != part.classes)
+                .then_some(part)
+        })
     }
 
     /// What to keep of the cost.
@@ -105,10 +117,12 @@ impl Part {
             (None, Verdict::Bounded(_, bound)) => Some(bound.mean()),
             _ => None,
         };
-        match whole.zip(self.pieces.last()) {
-            Some((cost, last)) => vec![Range::new(last.to(), cost)],
-            None => self.pieces.iter().filter_map(Range::of).collect(),
-        }
+        let of = |piece| Range::of(&self.classes, piece);
+        let each = || self.pieces.iter().filter_map(of).collect();
+        let whole = whole.zip(self.pieces.last());
+        whole.map_or_else(each, |(cost, last)| {
+            vec![Range::new(&self.classes, last.to(), cost)]
+        })
     }
 }
 

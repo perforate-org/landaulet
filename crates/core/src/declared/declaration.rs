@@ -10,7 +10,9 @@
 //!         | ( "max" | "half" | "fixed" ) ":" number
 //!         | "keep" "(" name ")" ":" text            why it calls that function all the same
 //! ranged  = sum
-//!         | "if" name ( "<=" | "<" ) number "{" sum "}" "else" ( ranged | "{" sum "}" )
+//!         | "if" name when "{" sum "}" "else" ( ranged | "{" sum "}" )
+//! when    = ( "<=" | "<" ) number
+//!         | "%" number ( "==" | "!=" ) number       the remainder of the size
 //! sum     = [ "-" ] product { ( "+" | "-" ) product }
 //! product = power { "*" power }
 //! power   = atom [ "^" whole number ]
@@ -253,7 +255,7 @@ impl Declaration {
         };
         let mut named = Vec::new();
         for ranged in declaration.costs() {
-            named.extend(ranged.ends().map(|end| end.size().to_owned()));
+            named.extend(ranged.told_by().map(str::to_owned));
             named.extend(ranged.formulas().flat_map(Formula::sizes));
         }
         Ok(declaration.on(named.iter().map(String::as_str)))
@@ -447,10 +449,13 @@ fn expand<'a>(
         let given = callee.sizes.iter().zip(call.sizes());
         let given = given.filter_map(|(name, size)| Some((name.clone(), size.eval(at).ok()?)));
         let given = given.collect();
-        let (formula, _) = cost.part(cost.part_of(&given));
-        within.push(&callee.name);
-        let cost = expand(formula, &given, case, find, within);
-        within.pop();
-        callee.at_call(call, &cost?)
+        let mut sum = Cost::default();
+        for formula in cost.possible(&given) {
+            within.push(&callee.name);
+            let cost = expand(formula, &given, case, find, within);
+            within.pop();
+            sum = sum.plus(&cost?);
+        }
+        callee.at_call(call, &sum)
     })
 }

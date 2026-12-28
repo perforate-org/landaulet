@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::point::{Point, varying};
-use super::solve::least_squares;
+use super::solve::Solution;
 use crate::cost::Cost;
 use crate::monomial::Monomial;
 use crate::order::Order;
@@ -52,41 +52,22 @@ impl Fit {
         points: &[Point],
     ) -> Result<Self, MissingSize> {
         let terms: Vec<_> = terms.into_iter().collect();
-        let rows = points.iter().map(|point| {
-            let values = terms
-                .iter()
-                .map(|term| Ok(point.share(term.eval(point.sizes())?)));
-            Ok((values.collect::<Result<_, _>>()?, point.share(point.cost())))
-        });
-        let rows = rows.collect::<Result<Vec<Row>, _>>()?;
-        let squares = rows.iter().enumerate().map(|(out, (values, target))| {
-            let others = rows.iter().enumerate().filter(|(at, _)| *at != out);
-            let by = solve(terms.len(), others.map(|(_, row)| row));
-            let guess: f64 = by.iter().zip(values).map(|(by, value)| by * value).sum();
-            (guess - target).powi(2)
-        });
-        let error = mean(squares).sqrt();
-        let by = solve(terms.len(), rows.iter());
+        // The value of each term at every point, and the points' costs, all as shares of the cost.
+        let column = |term: &Monomial| {
+            let shares = points.iter();
+            let shares = shares.map(|point| Ok(point.share(term.eval(point.sizes())?)));
+            shares.collect::<Result<Vec<_>, _>>()
+        };
+        let columns = terms.iter().map(column).collect::<Result<Vec<_>, _>>()?;
+        let target: Vec<_> = points.iter().map(|p| p.share(p.cost())).collect();
+        let solution = Solution::of(&columns, &target);
+        let error = mean(solution.misses().map(|miss| miss * miss)).sqrt();
+        let by = solution.coefficients();
         Ok(Self {
             cost: terms.into_iter().zip(by).collect(),
             error,
         })
     }
-}
-
-/// The value of each term at one point and the point's cost, both as shares of that cost.
-type Row = (Vec<f64>, f64);
-
-fn solve<'a>(terms: usize, rows: impl Iterator<Item = &'a Row>) -> Vec<f64> {
-    let mut columns = vec![Vec::new(); terms];
-    let mut target = Vec::new();
-    for (values, cost) in rows {
-        for (column, value) in columns.iter_mut().zip(values) {
-            column.push(*value);
-        }
-        target.push(*cost);
-    }
-    least_squares(&columns, &target)
 }
 
 pub(crate) fn mean(values: impl ExactSizeIterator<Item = f64>) -> f64 {

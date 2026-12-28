@@ -29,6 +29,8 @@ protocol, and a file in `costs/` and in `advice/`.
 - Encapsulation: private fields, `#[non_exhaustive]` where a public type may grow, narrow
   interfaces.
 - No `mod.rs`; use `foo.rs` + `foo/`.
+- The heaviest functions of `crates/core` are declared in `crates/rust/examples/own.rs`. A new one
+  that is as heavy goes there too.
 - Library code never panics: no `unwrap`, `expect` or indexing.
 - Lints are not silenced with `allow`; where an exception is justified, use
   `#[expect(lint, reason = "...")]`.
@@ -47,6 +49,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 (cd guess && python3 -m unittest discover -s tests)
 cargo build --release --workspace --bins --examples
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
+target/release/landaulet measure -- target/release/examples/own    # what landaulet itself costs
 deslop-please                                # cargo install --locked deslop-please@0.1.4
 qlty smells --all                            # must find nothing
 cargo deny check

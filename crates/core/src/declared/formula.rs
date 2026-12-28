@@ -48,19 +48,12 @@ pub struct Formula {
 }
 
 /// The value of a part of a formula: a cost and the calls added to it.
-#[derive(Default)]
 struct Part {
     own: Cost,
     calls: Vec<Call>,
 }
 
 impl Part {
-    fn plus(mut self, other: Self) -> Self {
-        self.own = self.own.plus(&other.own);
-        self.calls.extend(other.calls);
-        self
-    }
-
     /// The product, unless it has calls on both sides.
     fn times(self, other: Self) -> Result<Self, ParseError> {
         let (sum, by) = if self.calls.is_empty() {
@@ -96,12 +89,19 @@ impl From<Cost> for Part {
 
 impl Part {
     fn sum(from: &mut Reader<'_>) -> Result<Self, ParseError> {
-        let mut sum = Self::default();
+        // Put together once at the end: a cost is copied to add another to it.
+        let mut terms = Vec::new();
+        let mut calls = Vec::new();
         let mut sign = if from.eat("-") { -1.0 } else { 1.0 };
         loop {
-            sum = sum.plus(Self::product(from)?.times(Cost::constant(sign).into())?);
+            let part = Self::product(from)?.times(Cost::constant(sign).into())?;
+            terms.extend(part.own.into_terms());
+            calls.extend(part.calls);
             sign = match (from.eat("+"), from.eat("-")) {
-                (false, false) => return Ok(sum),
+                (false, false) => {
+                    let own = terms.into_iter().collect();
+                    return Ok(Self { own, calls });
+                }
                 (_, true) => -1.0,
                 (true, false) => 1.0,
             };
@@ -381,9 +381,10 @@ impl Formula {
     ///
     /// The first error of `cost_of`.
     pub fn called<E>(&self, mut cost_of: impl FnMut(&Call) -> Result<Cost, E>) -> Result<Cost, E> {
-        self.calls.iter().try_fold(Cost::default(), |sum, call| {
-            Ok(sum.plus(&call.times.times(&cost_of(call)?)))
-        })
+        let costs = self.calls.iter();
+        let costs = costs.map(|call| Ok(call.times.times(&cost_of(call)?)));
+        let costs: Vec<_> = costs.collect::<Result<_, E>>()?;
+        Ok(costs.into_iter().flat_map(Cost::into_terms).collect())
     }
 
     /// What the functions called cost together on an input, where each call costs what `cost_of`

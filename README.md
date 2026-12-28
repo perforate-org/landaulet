@@ -109,6 +109,8 @@ Other languages write the same in a string: `@cost("1, worst: n")`.
 Rust's standard collections are [declared and measured already](crates/rust/examples/std.rs): use
 `Vec::push(n)`, `slice::sort_unstable(n)`, `HashMap::get(n)` or `BTreeMap::insert(n)` in a formula.
 
+landaulet's [own functions](crates/rust/examples/own.rs) are declared and measured in the same way.
+
 ## Reading the result
 
 `T(n)` is the number of instructions on an input of size `n`, and `T(n) ∈ O(n)` that it grows no

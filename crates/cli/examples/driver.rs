@@ -118,6 +118,50 @@ impl Pile {
     }
 }
 
+/// Sums whose newest numbers wait at the end until there are enough of them to add them up.
+struct Ledger {
+    sums: [u64; 256],
+    waiting: Vec<u64>,
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Self {
+            sums: [0; 256],
+            waiting: Vec::with_capacity(Self::MOST),
+        }
+    }
+}
+
+impl Ledger {
+    const MOST: usize = 16;
+
+    #[cost(1, every(Self::MOST): Ledger::merge(), name: Ledger::add)]
+    #[inline(never)]
+    fn add(&mut self, number: u64) {
+        self.waiting.push(number);
+        if self.waiting.len() >= Self::MOST {
+            self.merge();
+        }
+    }
+
+    /// Says that it merges half as often as it does.
+    #[cost(1, every(32): Ledger::merge(), name: Ledger::add_liar)]
+    #[inline(never)]
+    fn add_liar(&mut self, number: u64) {
+        self.add(number);
+    }
+
+    #[cost(1, name: Ledger::merge)]
+    #[inline(never)]
+    fn merge(&mut self) {
+        let new: u64 = self.waiting.drain(..).sum();
+        for sum in &mut self.sums {
+            *sum = std::hint::black_box(sum.wrapping_add(new));
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let input = |sizes: &Sizes| (0..sizes.count("n")).collect::<Vec<_>>();
     let points = || Points::doubling("n", 16, 256);
@@ -141,7 +185,17 @@ fn main() -> ExitCode {
     };
     let add = Bench::new(of!(Pile::add), points(), roomy).rounds(64);
     let add = add.in_a_row("n", 128, Pile::default);
+    let ledger = |_: &Sizes| Ledger::default();
+    let once = || Points::doubling("n", 1, 1);
+    let merge = Bench::new(of!(Ledger::merge), once(), ledger);
+    let entry = Bench::new(of!(Ledger::add), once(), ledger).rounds(64);
+    let entry = entry.in_a_row("n", 128, Ledger::default);
+    let entry_liar = Bench::new(of!(Ledger::add_liar), once(), ledger).rounds(64);
+    let entry_liar = entry_liar.in_a_row("n", 128, Ledger::default);
     Suite::default()
+        .with(entry.run(|ledger| ledger.add(1)))
+        .with(entry_liar.run(|ledger| ledger.add_liar(1)))
+        .with(merge.run(Ledger::merge))
         .with(capped.run(|numbers| self::capped(numbers)))
         .with(add.run(|pile| pile.add(1)))
         .with(twice.run(|numbers| self::twice(numbers)))

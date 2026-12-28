@@ -140,6 +140,17 @@ impl Ranged {
         Ok(Self { before, last })
     }
 
+    /// The sum with a share of a formula, for every input.
+    pub(crate) fn plus(&self, share: f64, formula: &Formula) -> Self {
+        let before = self.before.iter();
+        Self {
+            before: before
+                .map(|(when, own)| (when.clone(), own.plus(share, formula)))
+                .collect(),
+            last: self.last.plus(share, formula),
+        }
+    }
+
     /// Every call made on large inputs.
     pub(crate) fn calls_when_large(&self) -> impl Iterator<Item = &Call> {
         let formulas = self.possible(&Sizes::default());

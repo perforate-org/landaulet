@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::LazyLock;
 
 fn landaulet(args: &[&str]) -> Output {
     let tool = Path::new(env!("CARGO_BIN_EXE_landaulet"));
@@ -17,6 +18,9 @@ fn landaulet(args: &[&str]) -> Output {
 fn said(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap() + &String::from_utf8_lossy(&output.stderr)
 }
+
+/// What is said of the whole driver, which takes a while to measure.
+static OF_ALL: LazyLock<String> = LazyLock::new(|| said(&landaulet(&[])));
 
 fn file(name: &str) -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
@@ -35,9 +39,7 @@ fn a_function_that_grows_faster_than_declared_fails() {
 
 #[test]
 fn a_caller_is_set_against_what_it_calls() {
-    let record = file("caller.json");
-    let output = landaulet(&["--record", record.to_str().unwrap()]);
-    let said = said(&output);
+    let said = &*OF_ALL;
     let place = |name: &str| said.lines().position(|line| line == name).unwrap();
     assert!(place("sum") < place("twice"), "{said}");
     let twice = said
@@ -103,6 +105,27 @@ fn the_dearest_of_many_calls_in_a_row_is_found() {
     assert_eq!(output.status.code(), Some(0), "{said}");
 }
 
+#[test]
+fn what_one_in_many_calls_costs_more_is_found() {
+    let output = landaulet(&["--only", "Ledger::add"]);
+    let kept = said(&output);
+    assert!(kept.contains("once in 16 calls"), "{kept}");
+    assert!(
+        kept.contains("at most once in 16 calls, as declared"),
+        "{kept}"
+    );
+    assert!(kept.contains("ΔT(n) ∈ O(1), as declared"), "{kept}");
+    assert_eq!(output.status.code(), Some(0), "{kept}");
+
+    let output = landaulet(&["--only", "Ledger::add_liar"]);
+    let broken = said(&output);
+    assert!(
+        broken.contains("MORE OFTEN than once in 32 calls, as declared"),
+        "{broken}"
+    );
+    assert_eq!(output.status.code(), Some(1), "{broken}");
+}
+
 /// What is said of one function of the driver, when all of them are measured.
 fn said_of(function: &str, said: &str) -> String {
     let rest = said.lines().skip_while(|line| *line != function).skip(1);
@@ -112,9 +135,8 @@ fn said_of(function: &str, said: &str) -> String {
 
 #[test]
 fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
-    let output = landaulet(&[]);
-    let said = said(&output);
-    let count = said_of("count", &said);
+    let said = &*OF_ALL;
+    let count = said_of("count", said);
     let place = |what: &str| count.find(what);
     let hashed = place("O(n) expected in place of O(n²) for n · T_slice::contains(n)");
     assert!(hashed.is_some(), "{said}");
@@ -126,16 +148,16 @@ fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
     assert!(place("less at n = 257").is_some(), "{said}");
     assert!(place("so keep(slice::sort) can go").is_some(), "{said}");
 
-    let few = said_of("count_few", &said);
+    let few = said_of("count_few", said);
     assert!(!few.contains("in place of"), "{said}");
     assert!(
         few.contains("slice::contains on purpose: never more than 16, \"really\""),
         "{said}"
     );
     assert!(few.contains("intersection on purpose: the same"), "{said}");
-    assert!(!said_of("among", &said).contains("in place of"), "{said}");
+    assert!(!said_of("among", said).contains("in place of"), "{said}");
 
-    let named = said_of("longest_increasing_subsequence", &said);
+    let named = said_of("longest_increasing_subsequence", said);
     assert!(
         named.contains("O(n log n) in place of O(n²) to solve longest_increasing_subsequence(n)")
             && named.contains("if it finds the longest rising subsequence"),
@@ -143,7 +165,7 @@ fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
     );
 
     for (function, even, odd) in [("pairs", "O(n)", "O(1)"), ("pairs_unsaid", "O(n)", "O(n)")] {
-        let lines = said_of(function, &said);
+        let lines = said_of(function, said);
         let (first, second) = lines.split_once("n ≡ 0 (mod 2)").unwrap();
         assert!(first.contains("T(n) = "), "{said}");
         assert!(second.contains("n ≡ 1 (mod 2)  (±0.0%)"), "{said}");

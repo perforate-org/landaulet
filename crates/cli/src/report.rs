@@ -10,16 +10,19 @@ use landaulet_core::{
 
 use crate::advice::advisor::Advised;
 use crate::advice::way::{Advice, Bound};
+use crate::finding::limits::{Limit, Stands, What};
+use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::{Finding, Part, Verdict};
-use crate::limits::{Limit, Stands, What};
 
 use crate::advice::problems::Solved;
-use crate::row::{Dearest, Found};
+use crate::measured::row::again::Pace;
+use crate::measured::row::{Dearest, Found};
 
 /// A function's costs and how they stand to what it declares.
 pub(crate) fn function(
     declaration: &Declaration,
     findings: &[Finding],
+    recurring: Option<&Recurring>,
     limits: &[Limit],
     advised: &Advised,
 ) -> String {
@@ -45,6 +48,10 @@ pub(crate) fn function(
         );
         write(&mut out, case, &lines);
     }
+    let sizes = declaration.sizes().iter().map(String::as_str);
+    let extra = format!("Δ{}", cost_of(sizes));
+    let recurring = recurring.map(|it| self::recurring(it, &extra));
+    write(&mut out, "every", &recurring.unwrap_or_default());
     let limits: Vec<_> = limits.iter().map(|it| limit(it, &cost)).collect();
     write(&mut out, "limits", &limits);
     let problem = match &advised.problem {
@@ -106,6 +113,63 @@ fn faster(advice: &Advice) -> Vec<String> {
     }));
     lines.extend(way.source.iter().map(|it| format!("see {it}")));
     lines
+}
+
+/// How often a call costs more than the others, and how much more, which is `cost`.
+fn recurring(recurring: &Recurring, cost: &str) -> Vec<String> {
+    let declared = recurring.declared.map(number);
+    let pace = match recurring.often {
+        Often::Unmeasured => {
+            return vec!["not measured: call it many times in a row for that".to_owned()];
+        }
+        Often::TooFew { dear: 0, among } => {
+            return vec![format!(
+                "none of the last {among} calls in a row costs far more than the others"
+            )];
+        }
+        Often::TooFew { dear, among } => {
+            let most = recurring.most().unwrap_or_default();
+            return vec![format!(
+                "+{} at {dear} of the last {among} calls in a row, too few to tell how often",
+                number(most.round())
+            )];
+        }
+        Often::Once(pace) => pace,
+    };
+    let most = recurring.most().unwrap_or_default();
+    let mut lines = vec![format!(
+        "+{} once in {} calls ({} each on average)",
+        number(most.round()),
+        calls_of(pace),
+        number((most / pace.calls).round()),
+    )];
+    let Some((declared, calls)) = declared.zip(recurring.declared) else {
+        lines.push(format!(
+            "say `every({}): ...` to have that checked",
+            number((pace.calls - pace.error).floor())
+        ));
+        return lines;
+    };
+    lines.push(match pace.is_at_least(calls) {
+        Holds::Surely => format!("at most once in {declared} calls, as declared"),
+        Holds::Unclear => format!(
+            "the measurements do not tell whether that is at most once in {declared} calls, as \
+             declared"
+        ),
+        Holds::Not => format!("MORE OFTEN than once in {declared} calls, as declared"),
+    });
+    lines.extend(part(&recurring.extra, Case::Average, cost, 1));
+    lines
+}
+
+/// `16`, or `61 ± 4` where that is not certain.
+fn calls_of(pace: Pace) -> String {
+    let (calls, error) = (pace.calls.round(), pace.error.ceil());
+    if pace.error < 0.5 {
+        number(calls)
+    } else {
+        format!("{} ± {}", number(calls), number(error))
+    }
 }
 
 fn write(out: &mut String, label: &str, lines: &[String]) {

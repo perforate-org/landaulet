@@ -1,5 +1,7 @@
 //! What functions cost, measured where it says the most.
 
+pub(crate) mod row;
+
 use landaulet_core::{
     Case, Declaration, End, MissingSize, Point, Ranged, Sizes, apart, beside, between, peaks, split,
 };
@@ -7,7 +9,7 @@ use landaulet_protocol::Function;
 
 use crate::Failure;
 use crate::count::{Driver, Job, costs};
-use crate::row::{Dearest, in_a_row};
+use crate::measured::row::{InARow, in_a_row};
 
 /// The most inputs to measure a function on beside those that the driver names.
 const MORE: usize = 64;
@@ -19,9 +21,7 @@ pub(crate) struct Measured {
     pub(crate) average: Vec<Point>,
     /// On its dearest inputs.
     pub(crate) worst: Vec<Point>,
-    /// Each of many calls in a row, by how many they are.
-    pub(crate) row: Vec<Point>,
-    pub(crate) dearest: Option<Dearest>,
+    pub(crate) row: InARow,
 }
 
 /// Measures every function given.
@@ -51,12 +51,10 @@ pub(crate) fn all(
     let mut cases = cases.into_iter().map(|series| series.points);
     for (function, _) in functions {
         let (average, worst) = (cases.next(), cases.next());
-        let (row, dearest) = in_a_row(driver, function)?;
         measured.push(Measured {
             average: average.unwrap_or_default(),
             worst: worst.unwrap_or_default(),
-            row,
-            dearest,
+            row: in_a_row(driver, function)?,
         });
     }
     Ok(measured)

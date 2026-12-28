@@ -301,6 +301,17 @@ impl Formula {
         ))
     }
 
+    /// The sum with a share of another formula.
+    pub(crate) fn plus(&self, share: f64, other: &Self) -> Self {
+        let share = Cost::constant(share);
+        let calls = other.calls.iter().cloned();
+        let calls = calls.map(|call| call.repeated(&share));
+        Self::from_parts(
+            self.own.plus(&other.own.times(&share)),
+            self.calls.iter().cloned().chain(calls).collect(),
+        )
+    }
+
     fn from_parts(own: Cost, calls: Vec<Call>) -> Self {
         let mut parts: Vec<_> = calls.iter().map(Call::to_string).collect();
         if own != Cost::default() || parts.is_empty() {

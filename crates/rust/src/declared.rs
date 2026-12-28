@@ -9,6 +9,7 @@ pub struct Declared {
     name: &'static str,
     cost: &'static str,
     constants: &'static [Named],
+    code: Option<&'static str>,
 }
 
 impl Declared {
@@ -20,6 +21,7 @@ impl Declared {
             name,
             cost,
             constants: &[],
+            code: None,
         }
     }
 
@@ -27,6 +29,15 @@ impl Declared {
     #[must_use]
     pub const fn with(self, constants: &'static [Named]) -> Self {
         Self { constants, ..self }
+    }
+
+    /// The declaration with the code of the function.
+    #[must_use]
+    pub const fn written(self, code: &'static str) -> Self {
+        Self {
+            code: Some(code),
+            ..self
+        }
     }
 
     /// The function's name.
@@ -39,6 +50,12 @@ impl Declared {
     #[must_use]
     pub const fn cost(&self) -> &'static str {
         self.cost
+    }
+
+    /// The code of the function, if it has the attribute.
+    #[must_use]
+    pub const fn code(&self) -> Option<&'static str> {
+        self.code
     }
 
     /// The value of a constant in it.

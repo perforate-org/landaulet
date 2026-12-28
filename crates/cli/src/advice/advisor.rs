@@ -1,6 +1,7 @@
 //! Finding what a function could do for less.
 
 use landaulet_core::{Call, Case, Declaration, Formula, Kept, Point, Rule};
+use landaulet_protocol::{Function, Guess, Questions};
 use serde::Deserialize;
 
 use crate::Failure;
@@ -53,14 +54,26 @@ impl Advisor {
         Ok(Self { rules, problems })
     }
 
+    /// What to ask about the functions of which nobody says what they solve.
+    pub(crate) fn questions(&self, functions: &[(&Function, Declaration)]) -> Questions {
+        let unknown = functions
+            .iter()
+            .filter(|(_, declaration)| !self.problems.is_told(declaration));
+        let code = unknown.filter_map(|(function, _)| {
+            Some((function.name().to_owned(), function.code()?.into()))
+        });
+        Questions::new(self.problems.means(), code)
+    }
+
     /// What would make a function cost less, but for what it says that it does on purpose.
     pub(crate) fn advise(
         &self,
         known: &Known,
         declaration: &Declaration,
         findings: &[Finding],
+        guess: Option<&Guess>,
     ) -> Advised {
-        let (mut faster, problem) = self.problems.advise(declaration, findings);
+        let (mut faster, problem) = self.problems.advise(declaration, findings, guess);
         faster.extend(self.of_calls(known, declaration, findings));
         let dear: Vec<_> = faster.iter().map(|it| it.call.name()).collect();
         let (kept, stale) = declaration.kept_among(&dear);
@@ -130,5 +143,6 @@ fn advise(
             from,
             to,
             saves,
+            guessed: None,
         })
 }

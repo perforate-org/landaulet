@@ -317,6 +317,15 @@ impl Declaration {
         Problem::Named(Call::new(name, sizes.collect()))
     }
 
+    /// A problem that it may solve, with its own sizes in every order: which is which is not known.
+    /// The first has them as the declaration does.
+    #[must_use]
+    pub fn solving(&self, problem: &str) -> Vec<Call> {
+        let sizes = self.sizes.iter().map(|size| Cost::size(size)).collect();
+        let orders = orders(sizes).into_iter();
+        orders.map(|sizes| Call::new(problem, sizes)).collect()
+    }
+
     /// The functions that it calls on purpose: those among the ones given, for which something
     /// would cost less, and the rest, whose reason is no longer needed.
     #[must_use]
@@ -447,6 +456,23 @@ impl Declaration {
         let (formula, largest) = cost.part(part);
         expand(formula, &largest, case, find, &mut vec![&self.name])
     }
+}
+
+/// The same in every order, first as they are.
+fn orders<T: Clone>(all: Vec<T>) -> Vec<Vec<T>> {
+    if all.len() < 2 {
+        return vec![all];
+    }
+    let mut found = Vec::new();
+    for at in 0..all.len() {
+        let mut rest = all.clone();
+        let first = rest.remove(at);
+        for mut order in orders(rest) {
+            order.insert(0, first.clone());
+            found.push(order);
+        }
+    }
+    found
 }
 
 /// Reads `convex_hull(n)`.

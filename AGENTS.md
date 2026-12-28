@@ -12,6 +12,8 @@ Code, comments, commit messages and pull requests are in English.
   standard libraries, and `advice/` what to call instead of them,
   and the best ways to solve well-known problems.
 - `crates/rust` and `crates/macros`: a driver's part in Rust. `python`: the same in Python.
+- `guess`: a program that asks a model which known problem a function solves, and the functions that
+  tell how often it is right. `landaulet` runs it, or any other that answers the same, for `--guess`.
 
 What one language needs stays in its part. Another language is another directory that speaks the
 protocol, and a file in `costs/` and in `advice/`.
@@ -38,6 +40,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                       # needs Valgrind
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 (cd python && python3 -m unittest discover -s tests)
+(cd guess && python3 -m unittest discover -s tests)
 cargo build --release --workspace --bins --examples
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
 deslop-please                                # cargo install --locked deslop-please@0.1.4

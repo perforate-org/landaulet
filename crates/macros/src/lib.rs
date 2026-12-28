@@ -36,12 +36,14 @@ pub fn cost(arguments: TokenStream, item: TokenStream) -> TokenStream {
     };
     let (values, names): (Vec<_>, Vec<_>) = constants.into_iter().unzip();
     let (constant, visible) = (constant(own), &function.vis);
+    let code = quote!(#function).to_string();
     quote! {
         #function
         #[doc(hidden)]
         #visible const #constant: ::landaulet::Declared =
             ::landaulet::Declared::new(#name, #cost)
-                .with(&[#((#names, || ::landaulet::Constant::value(#values))),*]);
+                .with(&[#((#names, || ::landaulet::Constant::value(#values))),*])
+                .written(#code);
     }
     .into()
 }

@@ -191,6 +191,42 @@ faster is known for it, landaulet says that the `keep` can go.
 What it knows of calls is in [`rust.json`](crates/cli/advice/rust.json), for Rust's standard library
 so far. The problems are the same in every language.
 
+### Problems that the name does not tell
+
+A decision model can read the code of the functions whose name and declaration name no problem, and
+guess which one they solve. A guess is shown only if the model is sure of it and a way is known whose
+order is lower than what the function declares:
+
+```sh
+GUESS_KEY=... landaulet measure --guess "python3 guess/systemone.py" -- path/to/driver
+```
+
+```text
+  faster    O(n) expected in place of O(n²) to solve mode(n):
+            count in a hash map, if it finds the most frequent element
+            guessed from its code, 93% sure: say `solves: mode(n)` if so, else `keep(mode): "..."`
+```
+
+**This sends the code of those functions to the model.** Nothing is sent without `--guess`.
+
+[`guess/systemone.py`](guess/systemone.py) asks Jev, or any other model that is asked in the same
+way, elsewhere or on your machine:
+
+| Variable | What it is | If not set |
+| --- | --- | --- |
+| `GUESS_URL` | the address to ask, as `https://openrouter.ai/api/v1/decisions` or `http://localhost:11434/v1/systemone` | that of TypeSafe |
+| `GUESS_MODEL` | the name of the model there | `jev-latest` |
+| `GUESS_KEY` | the key, if one is needed | none |
+| `GUESS_MOST` | how many options it can choose among | 255 |
+
+A model that chooses among fewer options than there are problems is asked in groups. For one that is
+asked in another way, write [a program that answers the same questions](crates/protocol/src/guess.rs).
+
+`python3 guess/check.py python3 guess/systemone.py` tells how often a model is right, over 55
+functions, 12 of which solve no known problem. In December 2026, `jev-1.16` named the problem of all
+the other 43 and of none of the 12. It was sure of the right one for 38 of 54 pieces of code from
+cp-algorithms, and wrong about 2 of 500 functions of Python's standard library.
+
 ## Checking for changes
 
 ```sh

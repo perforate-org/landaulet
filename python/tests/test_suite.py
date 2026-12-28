@@ -36,6 +36,7 @@ class SuiteTest(unittest.TestCase):
     def test_describes_its_functions(self) -> None:
         described = json.loads(self.suite.answer(["describe"]))
         self.assertEqual(described["language"], "python")
+        self.assertIn("def total(", described["functions"][0].pop("code"))
         self.assertEqual(
             described["functions"],
             [
@@ -88,6 +89,7 @@ class SuiteTest(unittest.TestCase):
         self.suite.add(Bench(sum, one, declared=Declared("sum", "n")))
         described = json.loads(self.suite.answer(["describe"]))
         self.assertEqual([each["name"] for each in described["functions"]], ["total", "sum"])
+        self.assertIsNone(described["functions"][1]["code"])
 
     def test_a_reason_names_no_constant(self) -> None:
         @cost('n * list.index(n), keep(list.index): "never over FEW, or \\"16\\""')

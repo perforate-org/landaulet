@@ -159,6 +159,33 @@ fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
 }
 
 #[test]
+fn a_guess_is_told_as_one() {
+    let guesser = file("guesser.sh");
+    let answer = |probability: &str| {
+        let guess = format!(r#"{{"problem": "mode", "probability": {probability}}}"#);
+        // It is given the code of the function and the problems to choose from.
+        let script = format!(
+            "asked=$(cat)\n\
+             case $asked in *'\"mode\":\"finds the most frequent element\"'*'fn count'*)\n\
+             echo '{{\"count\": {guess}}}';; esac\n"
+        );
+        std::fs::write(&guesser, script).unwrap();
+        let command = format!("sh {}", guesser.display());
+        said(&landaulet(&["--only", "count", "--guess", &command]))
+    };
+    let sure = answer("0.93");
+    assert!(
+        sure.contains("O(n) expected in place of O(n²) to solve mode(n)")
+            && sure.contains("if it finds the most frequent element")
+            && sure.contains("93% sure: say `solves: mode(n)` if so, else `keep(mode): \"...\"`"),
+        "{sure}"
+    );
+    let unsure = answer("0.6");
+    assert!(!unsure.contains("to solve"), "{unsure}");
+    assert!(unsure.contains("as declared"), "{unsure}");
+}
+
+#[test]
 fn a_wrong_command_is_no_failed_check() {
     let output = landaulet(&["--only", "nothing"]);
     assert_eq!(output.status.code(), Some(2));

@@ -72,8 +72,8 @@ fn part(part: &Part, case: Case, cost: &str, parts: usize) -> Vec<String> {
         )],
         (None, Verdict::Bounded(_, bound)) => vec![format!(
             "{} ≤ {cost} ≤ {}{}, rising and falling",
-            bound.least().math(),
-            bound.most().math(),
+            bound.least().sum(),
+            bound.most().sum(),
             whole(),
         )],
         (None, _) => {

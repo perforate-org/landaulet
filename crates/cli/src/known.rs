@@ -62,7 +62,7 @@ impl Known {
                 case,
                 parts,
                 dearest: measured.dearest.clone().filter(|_| case == Case::Amortized),
-                dearer: before.map_or(Ok(Vec::new()), |entry| dearer(entry, case, points))?,
+                dearer: before.map_or_else(Vec::new, |entry| dearer(entry, case, points)),
             });
         }
         Ok(findings)

@@ -18,6 +18,11 @@ impl Order {
         self.0.iter().map(|term| (term.clone(), 1.0)).collect()
     }
 
+    /// The terms.
+    pub(crate) fn into_terms(self) -> impl Iterator<Item = Monomial> {
+        self.0.into_iter()
+    }
+
     /// Whether a cost of this order stays below some multiple of one of the order `bound`.
     ///
     /// It holds for sizes that are large enough, all of them together: `n + n * m` is within

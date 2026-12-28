@@ -4,10 +4,9 @@ use landaulet_core::{
     Bound, Case, Cost, Explained, Fit, Formula, Order, Piece, Point, Shape, Sizes, TOLERANCE,
 };
 
-use crate::Failure;
 use crate::check::Outcome;
 use crate::measured::Dearest;
-use crate::record::{Entry, Range};
+use crate::record::{Costs, Entry, Range};
 
 /// How much dearer, as a share of the cost recorded, a function may become.
 const DRIFT: f64 = 0.05;
@@ -59,9 +58,9 @@ impl Finding {
     }
 
     /// What to keep of the cost.
-    pub(crate) fn ranges(&self) -> Result<Vec<Range>, Failure> {
-        let ranges = self.parts.iter().map(Part::ranges);
-        Ok(ranges.collect::<Result<Vec<_>, _>>()?.concat())
+    pub(crate) fn costs(&self) -> Costs {
+        let ranges = self.parts.iter().flat_map(Part::ranges);
+        Costs::new(ranges.collect(), self.points())
     }
 
     pub(crate) fn outcome(&self) -> Outcome {
@@ -100,45 +99,26 @@ impl Part {
         fits.iter().map(Fit::cost).cloned().collect()
     }
 
-    fn ranges(&self) -> Result<Vec<Range>, Failure> {
-        let mut ranges = Vec::new();
+    fn ranges(&self) -> Vec<Range> {
         let whole = match (self.declared(), &self.verdict) {
             (Some(explained), _) => Some(explained.cost()),
             (None, Verdict::Bounded(_, bound)) => Some(bound.mean()),
             _ => None,
         };
-        if let Some((cost, last)) = whole.zip(self.pieces.last()) {
-            ranges.push(Range::new(last.to(), cost).up_to(self.points.iter())?);
-        } else {
-            for piece in &self.pieces {
-                let within = self.points.iter().filter(|point| piece.has(point.sizes()));
-                if let Some(range) = Range::of(piece) {
-                    ranges.push(range.up_to(within)?);
-                }
-            }
+        match whole.zip(self.pieces.last()) {
+            Some((cost, last)) => vec![Range::new(last.to(), cost)],
+            None => self.pieces.iter().filter_map(Range::of).collect(),
         }
-        if let Some(last) = ranges.pop() {
-            ranges.push(last.with_peaks(&self.peaks));
-        }
-        Ok(ranges)
     }
 }
 
-/// The inputs on which a function costs more than recorded.
-pub(crate) fn dearer(
-    entry: &Entry,
-    case: Case,
-    points: &[Point],
-) -> Result<Vec<(Sizes, f64)>, Failure> {
-    let mut dearer = Vec::new();
-    for point in points {
-        let Some(cost) = entry.most(case, point.sizes()) else {
-            continue;
-        };
-        let by = point.cost() / cost.eval(point.sizes())?.max(1.0) - 1.0;
-        if by > DRIFT {
-            dearer.push((point.sizes().clone(), by));
-        }
-    }
-    Ok(dearer)
+/// The inputs on which a function costs more than recorded for the same.
+pub(crate) fn dearer(entry: &Entry, case: Case, points: &[Point]) -> Vec<(Sizes, f64)> {
+    let by = |point: &Point| {
+        let before = entry.measured(case, point.sizes())?;
+        Some((point.sizes().clone(), point.cost() / before.max(1.0) - 1.0))
+    };
+    let mut dearer: Vec<_> = points.iter().filter_map(by).collect();
+    dearer.retain(|(_, by)| *by > DRIFT);
+    dearer
 }

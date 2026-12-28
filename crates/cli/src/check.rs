@@ -72,16 +72,15 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         if outcomes.any(|outcome| outcome == Outcome::Broken) {
             outcome = Outcome::Broken;
         }
-        let ranges = |case| {
-            let of_case = findings.iter().filter(move |finding| finding.case == case);
-            let ranges = of_case.map(Finding::ranges);
-            Ok::<_, Failure>(ranges.collect::<Result<Vec<_>, _>>()?.concat())
+        let costs = |case| {
+            let of_case = findings.iter().find(|finding| finding.case == case);
+            of_case.map(Finding::costs).unwrap_or_default()
         };
         let entry = Entry {
             declares: function.declared().clone(),
-            average: ranges(Case::Average)?,
-            worst: ranges(Case::Worst)?,
-            amortized: ranges(Case::Amortized)?,
+            average: costs(Case::Average),
+            worst: costs(Case::Worst),
+            amortized: costs(Case::Amortized),
         };
         known.learn(function.name(), entry.clone())?;
         record.functions.insert(function.name().to_owned(), entry);

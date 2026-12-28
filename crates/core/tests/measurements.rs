@@ -216,6 +216,20 @@ fn a_cost_that_rises_and_falls_has_a_bound() {
     let bound = Bound::find(&points(&teeth), &one).unwrap().unwrap();
     assert_eq!(bound.least().to_string(), "1042");
     assert_eq!(bound.most().to_string(), "1941");
+    // Multiples of n say no less, thanks to a fixed part.
+    let n: Formula = "n".parse().unwrap();
+    let linear = Bound::find(&points(&teeth), &n.own().order()).unwrap();
+    let at = |n: f64, cost: Cost| cost.eval(&Sizes::from_iter([("n", n)])).unwrap();
+    assert!(at(1.0, linear.unwrap().most()) < 2500.0);
+    // Rising slowly, by up to a tenth above and below: around a fixed part and a growing one.
+    let waves = (0..10).map(|at| {
+        let wave = if at % 2 == 0 { 1.1 } else { 0.9 };
+        wave * (1000.0 + 2f64.powi(at))
+    });
+    let bound = Bound::find(&points(&waves.collect::<Vec<_>>()), &n.own().order());
+    let bound = bound.unwrap().unwrap();
+    assert!(at(1.0, bound.least()) > 850.0, "{bound:?}");
+    assert!(at(512.0, bound.most()) < 1800.0, "{bound:?}");
     let rising: Vec<_> = (0..10).map(|at| 1200.0 + 90.0 * f64::from(at)).collect();
     assert_eq!(Bound::find(&points(&rising), &one).unwrap(), None);
     // What each of many added edges costs in LARA: the first is the dearest, yet it rises.
@@ -226,4 +240,27 @@ fn a_cost_that_rises_and_falls_has_a_bound() {
     assert_eq!(Bound::find(&points(&start), &one).unwrap(), None);
     let steady = [715.0, 779.0, 620.0, 479.0, 362.0, 286.0, 237.0, 208.0];
     assert!(Bound::find(&points(&steady), &one).unwrap().is_some());
+}
+
+#[test]
+fn a_dear_size_is_told_from_those_around_it() {
+    let costs = [
+        (12.0, 1000.0),
+        (24.0, 1500.0),
+        (40.0, 1010.0),
+        (64.0, 1500.0),
+    ];
+    let point = |(n, cost)| Point::new(Sizes::from_iter([("n", n)]), cost);
+    let mut points: Vec<_> = costs.into_iter().map(point).collect();
+    let n = |sizes: &Sizes| sizes.get("n").unwrap();
+    let wanted: Vec<_> = between(&points).unwrap().iter().map(n).collect();
+    assert_eq!(wanted, [23.0, 25.0]);
+    points.extend([(23.0, 1005.0), (25.0, 1005.0), (63.0, 1015.0)].map(point));
+    let dear: Vec<_> = peaks(&points)
+        .1
+        .iter()
+        .map(|peak| n(peak.sizes()))
+        .collect();
+    // The last has none after it, as where a part of the range ends.
+    assert_eq!(dear, [24.0, 64.0]);
 }

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use landaulet_core::{Case, Cost, MissingSize, Piece, Point, Sizes};
+use landaulet_core::{Case, Cost, Piece, Point, Sizes};
 use landaulet_protocol::Declared;
 use serde::{Deserialize, Serialize};
 
@@ -21,12 +21,22 @@ pub(crate) struct Record {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub(crate) declares: Declared,
-    pub(crate) average: Vec<Range>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) worst: Vec<Range>,
+    pub(crate) average: Costs,
+    #[serde(default, skip_serializing_if = "Costs::is_empty")]
+    pub(crate) worst: Costs,
     /// Each of many calls in a row.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) amortized: Vec<Range>,
+    #[serde(default, skip_serializing_if = "Costs::is_empty")]
+    pub(crate) amortized: Costs,
+}
+
+/// What a function costs in one case.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Costs {
+    /// The formulas, by rising size.
+    ranges: Vec<Range>,
+    /// The measurements, each under its sizes. A later one is set against that of the same sizes: a
+    /// formula is off by some percent itself.
+    measured: BTreeMap<String, f64>,
 }
 
 /// The cost over a part of the sizes measured.
@@ -36,30 +46,20 @@ pub(crate) struct Range {
     to: BTreeMap<String, f64>,
     #[serde(with = "formula")]
     cost: Cost,
-    /// How many times the formula the dearest measurement was, which no formula meets exactly.
-    #[serde(default = "exactly", skip_serializing_if = "is_exact")]
-    up_to: f64,
-    /// The single sizes, in this part or one before, that cost more than those beside them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    peaks: Vec<Peak>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Peak {
-    at: BTreeMap<String, f64>,
-    cost: f64,
-}
+impl Costs {
+    pub(crate) fn new<'a>(ranges: Vec<Range>, points: impl Iterator<Item = &'a Point>) -> Self {
+        let measured = points.map(|point| (point.sizes().to_string(), point.cost()));
+        Self {
+            ranges,
+            measured: measured.collect(),
+        }
+    }
 
-fn exactly() -> f64 {
-    1.0
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference"
-)]
-fn is_exact(up_to: &f64) -> bool {
-    *up_to <= 1.0
+    fn is_empty(&self) -> bool {
+        self.ranges.is_empty() && self.measured.is_empty()
+    }
 }
 
 impl Record {
@@ -84,7 +84,7 @@ impl Record {
 }
 
 impl Entry {
-    fn ranges(&self, case: Case) -> &[Range] {
+    fn costs(&self, case: Case) -> &Costs {
         match case {
             Case::Average => &self.average,
             Case::Worst => &self.worst,
@@ -94,14 +94,17 @@ impl Entry {
 
     /// The names of the sizes it was measured at.
     pub(crate) fn sizes(&self) -> impl Iterator<Item = &str> {
-        let ranges = self.average.iter().chain(&self.worst).take(1);
+        let ranges = self.average.ranges.iter().chain(&self.worst.ranges).take(1);
         ranges.flat_map(|range| range.to.keys()).map(String::as_str)
     }
 
     /// The cost for large inputs. Where the dearest input was not measured, nothing is known of
     /// its cost.
     pub(crate) fn at_large(&self, case: Case) -> Option<Cost> {
-        self.ranges(case).last().map(|range| range.cost.clone())
+        self.costs(case)
+            .ranges
+            .last()
+            .map(|range| range.cost.clone())
     }
 
     /// The cost at an input: that of the first part of the range that reaches it.
@@ -109,19 +112,13 @@ impl Entry {
         self.range(case, sizes).map(|range| range.cost.clone())
     }
 
-    /// The most that it cost at an input.
-    pub(crate) fn most(&self, case: Case, sizes: &Sizes) -> Option<Cost> {
-        let plain = plain(sizes);
-        let mut peaks = self.ranges(case).iter().flat_map(|range| &range.peaks);
-        if let Some(peak) = peaks.find(|peak| peak.at == plain) {
-            return Some(Cost::constant(peak.cost));
-        }
-        let range = self.range(case, sizes)?;
-        Some(range.cost.times(&Cost::constant(range.up_to)))
+    /// What it was measured to cost at just these sizes.
+    pub(crate) fn measured(&self, case: Case, sizes: &Sizes) -> Option<f64> {
+        self.costs(case).measured.get(&sizes.to_string()).copied()
     }
 
     fn range(&self, case: Case, sizes: &Sizes) -> Option<&Range> {
-        let ranges = self.ranges(case);
+        let ranges = &self.costs(case).ranges;
         let reaches = |range: &&Range| {
             sizes
                 .iter()
@@ -133,50 +130,17 @@ impl Entry {
 
 impl Range {
     pub(crate) fn new(to: &Sizes, cost: Cost) -> Self {
+        let to = to.iter().map(|(name, size)| (name.to_owned(), size));
         Self {
-            to: plain(to),
+            to: to.collect(),
             cost,
-            up_to: exactly(),
-            peaks: Vec::new(),
         }
-    }
-
-    pub(crate) fn with_peaks(self, peaks: &[Point]) -> Self {
-        let peak = |point: &Point| Peak {
-            at: plain(point.sizes()),
-            cost: point.cost(),
-        };
-        Self {
-            peaks: peaks.iter().map(peak).collect(),
-            ..self
-        }
-    }
-
-    /// The cost with how far above it any of the measurements is.
-    pub(crate) fn up_to<'a>(
-        self,
-        points: impl Iterator<Item = &'a Point>,
-    ) -> Result<Self, MissingSize> {
-        let mut up_to = exactly();
-        for point in points {
-            let times = point.cost() / self.cost.eval(point.sizes())?.max(1.0);
-            up_to = times.max(up_to);
-        }
-        Ok(Self {
-            up_to: (up_to * 1000.0).ceil() / 1000.0,
-            ..self
-        })
     }
 
     pub(crate) fn of(piece: &Piece) -> Option<Self> {
         let fit = piece.shape().closest()?;
         Some(Self::new(piece.to(), fit.cost().clone()))
     }
-}
-
-fn plain(sizes: &Sizes) -> BTreeMap<String, f64> {
-    let sizes = sizes.iter();
-    sizes.map(|(name, size)| (name.to_owned(), size)).collect()
 }
 
 /// A cost is written as a formula.

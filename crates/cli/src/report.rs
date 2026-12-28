@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use landaulet_core::{Case, Declaration, Piece, Shape};
+use landaulet_core::{Case, Declaration, Piece, Point, Shape};
 
 use crate::check::{Finding, Verdict};
 
@@ -22,6 +22,10 @@ pub(crate) fn function(declaration: &Declaration, findings: &[Finding]) -> Strin
             )],
             None => pieces(&finding.pieces),
         };
+        let unfit = |piece: &Piece| matches!(piece.shape(), Shape::Unfit(_));
+        if finding.declared().is_none() && finding.pieces.iter().any(unfit) {
+            lines.push(measured(&finding.points));
+        }
         lines.push(verdict(&finding.verdict));
         let called = declaration
             .formula(finding.case)
@@ -75,6 +79,13 @@ fn shape(shape: &Shape) -> String {
         Shape::Unfit(_) => format!("no formula fits, the closest is {formula}"),
         Shape::Known(_) | _ => formula,
     }
+}
+
+/// What was counted, for a person to look at where no formula says it.
+fn measured(points: &[Point]) -> String {
+    let point = |point: &Point| format!("{:.0} at {}", point.cost(), point.sizes());
+    let points: Vec<_> = points.iter().map(point).collect();
+    format!("measured {}", points.join(", "))
 }
 
 fn verdict(verdict: &Verdict) -> String {

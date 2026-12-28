@@ -81,6 +81,20 @@ fn cuts_the_range_where_the_growth_changes() {
 }
 
 #[test]
+fn a_part_with_too_few_inputs_has_no_formula() {
+    let mut points = along("167", 0, 3);
+    points.extend(along("139", 4, 10));
+    points.extend(along("252", 11, 12));
+    let parts = pieces(&points).unwrap();
+    let ends: Vec<_> = parts
+        .iter()
+        .map(|part| part.to().get("n").unwrap())
+        .collect();
+    assert_eq!(ends, [8.0, 1024.0, 4096.0]);
+    assert_eq!(*parts[2].shape(), Shape::Unfit(None));
+}
+
+#[test]
 fn splits_a_caller_into_its_calls_and_itself() {
     let formula: Formula = "sort(m) + m * look(n)".parse().unwrap();
     let calls = cost("9 * m * log2(m) + 9 * m * log2(n)");
@@ -90,7 +104,7 @@ fn splits_a_caller_into_its_calls_and_itself() {
         let sizes = Sizes::from_iter([("m", m), ("n", n)]);
         points.push(Point::new(sizes.clone(), whole.eval(&sizes).unwrap()));
     }
-    let explained = explain(&formula, calls, &points).unwrap();
+    let explained = explain(&formula, calls.clone(), |sizes| calls.eval(sizes), &points).unwrap();
     assert_eq!(explained.own().to_string(), "14 * m + 30");
     assert!(explained.error() < 1e-9);
     assert!(explained.share() > 0.9 && explained.share() < 1.0);

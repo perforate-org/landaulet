@@ -33,6 +33,8 @@ pub struct Declaration {
     average: Formula,
     worst: Worst,
     amortized: Option<Formula>,
+    /// Sizes of the input that no formula names.
+    others: Vec<String>,
 }
 
 /// One of the formulas declared cannot be read.
@@ -75,7 +77,20 @@ impl Declaration {
                 Some(worst) => Worst::Like(read("worst", worst)?),
             },
             amortized: amortized.map(|each| read("amortized", each)).transpose()?,
+            others: Vec::new(),
         })
+    }
+
+    /// The declaration of a function whose input has the sizes given. Those that no formula names,
+    /// as the cost does not grow with them, come last in a call.
+    #[must_use]
+    pub fn on<'a>(mut self, sizes: impl IntoIterator<Item = &'a str>) -> Self {
+        for size in sizes {
+            if !self.sizes().iter().any(|known| known == size) {
+                self.others.push(size.to_owned());
+            }
+        }
+        self
     }
 
     /// The function's name.
@@ -101,7 +116,7 @@ impl Declaration {
     }
 
     /// The names of the sizes in the order in which the formulas first name them, the average
-    /// first. A call gives them in this order.
+    /// first, and then the others. A call gives them in this order.
     #[must_use]
     pub fn sizes(&self) -> Vec<String> {
         let worst = match &self.worst {
@@ -110,7 +125,8 @@ impl Declaration {
         };
         let formulas = [Some(&self.average), worst, self.amortized.as_ref()];
         let mut names = Vec::new();
-        for name in formulas.into_iter().flatten().flat_map(Formula::sizes) {
+        let named = formulas.into_iter().flatten().flat_map(Formula::sizes);
+        for name in named.chain(self.others.iter().cloned()) {
             if !names.contains(&name) {
                 names.push(name);
             }

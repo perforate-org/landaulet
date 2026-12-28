@@ -177,6 +177,7 @@ dependencies = [
 name = "landaulet-cli"
 version = "0.0.1"
 dependencies = [
+ "landaulet",
  "landaulet-core",
  "landaulet-protocol",
  "serde",

@@ -51,6 +51,8 @@ impl Driver {
             .args(&self.arguments)
             .args(run.to_args())
             .env("GLIBC_TUNABLES", COPYING)
+            // Python seeds the hashes of strings at random.
+            .env("PYTHONHASHSEED", "0")
             .output()
             .map_err(|error| format!("`valgrind` does not start: {error}"))?;
         let said = String::from_utf8_lossy(&output.stderr);

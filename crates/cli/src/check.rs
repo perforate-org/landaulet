@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use landaulet_core::{
-    Case, Cost, Declaration, ExpandError, Explained, Fit, Order, Piece, Point, Shape, Sizes,
-    TOLERANCE, Worst, explain, pieces,
+    Call, Case, Cost, Declaration, ExpandError, Explained, Fit, Formula, Order, Piece, Point,
+    Shape, Sizes, TOLERANCE, Worst, explain, pieces,
 };
 
 use crate::Failure;
@@ -41,6 +41,7 @@ pub(crate) enum Verdict {
 /// What was found of a function in one case.
 pub(crate) struct Finding {
     pub(crate) case: Case,
+    pub(crate) points: Vec<Point>,
     pub(crate) pieces: Vec<Piece>,
     pub(crate) verdict: Verdict,
     /// The formula declared, filled in with what the functions called cost, where that is known.
@@ -95,6 +96,9 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     let mut functions = Vec::new();
     for function in description.functions() {
         let declaration = function.declared().read(function.name())?;
+        let sizes: Vec<_> = function.points().take(1).collect();
+        let sizes = sizes.iter().flat_map(Sizes::iter).map(|(name, _)| name);
+        let declaration = declaration.on(sizes);
         known.declare(declaration.clone());
         functions.push((function, declaration));
     }
@@ -160,7 +164,7 @@ impl Known {
     }
 
     fn learn(&mut self, name: &str, entry: Entry) -> Result<(), Failure> {
-        self.declare(entry.declares.read(name)?);
+        self.declare(entry.declares.read(name)?.on(entry.sizes()));
         self.costs.insert(name.to_owned(), entry);
         Ok(())
     }
@@ -186,6 +190,7 @@ impl Known {
                 case,
                 verdict: self.verdict(declaration, case, &pieces, explained.as_ref()),
                 explained,
+                points: points.clone(),
                 dearer: before.map_or(Ok(Vec::new()), |entry| dearer(entry, case, points))?,
                 pieces,
             });
@@ -239,30 +244,58 @@ impl Known {
         let Some(formula) = declaration.formula(case) else {
             return Ok(None);
         };
-        let called = formula.expand(|call| {
+        let Ok(calls) = self.called(formula, case) else {
+            return Ok(None);
+        };
+        let called = |sizes: &Sizes| -> Result<f64, Failure> {
+            // Each function called on an input of the sizes it is given there.
+            let mut sum = 0.0;
+            for call in formula.calls() {
+                let given = call.sizes().iter().map(|size| size.eval(sizes));
+                let given = given.collect::<Result<Vec<_>, _>>()?;
+                let callee = self.declarations.get(call.name());
+                let names = callee.map(Declaration::sizes).unwrap_or_default();
+                let given: Sizes = names.into_iter().zip(given).collect();
+                let entry = self.costs.get(call.name());
+                let case = self.charged(call, case);
+                let near = entry.and_then(|entry| entry.at(case, &given)?.eval(&given).ok());
+                // The formula may leave out a size that only matters to a small input.
+                let large = || {
+                    entry
+                        .and_then(|entry| entry.at_large(case))
+                        .unwrap_or_default()
+                };
+                let cost = near.map_or_else(|| large().eval(&given), Ok)?;
+                sum += call.times().eval(sizes)? * cost;
+            }
+            Ok(sum)
+        };
+        explain(formula, calls, called, points).map(Some)
+    }
+
+    /// What the functions called cost together.
+    fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
+        let mut sum = Cost::default();
+        for call in formula.calls() {
             let unknown = || ExpandError::Unknown(call.name().to_owned());
             let callee = self.declarations.get(call.name()).ok_or_else(unknown)?;
             let entry = self.costs.get(call.name()).ok_or_else(unknown)?;
-            // Many calls in a row were measured in a row as well.
-            let case = if callee.amortizes(call) {
-                Case::Average
-            } else {
-                case
-            };
-            let cost = entry.at_large(case).ok_or_else(unknown)?;
-            callee.at_call(call, &cost)
-        });
-        match called {
-            Ok(called) => {
-                // What the function declares of itself is no call: only its growth means something.
-                let own: Cost = formula
-                    .own()
-                    .terms()
-                    .map(|(term, by)| (term.clone(), -by))
-                    .collect();
-                Ok(Some(explain(formula, called.plus(&own), points)?))
-            }
-            Err(_) => Ok(None),
+            let cost = entry
+                .at_large(self.charged(call, case))
+                .ok_or_else(unknown)?;
+            sum = sum.plus(&call.times().times(&callee.at_call(call, &cost)?));
+        }
+        Ok(sum)
+    }
+
+    /// The case whose measurements say what a call costs: many calls in a row were measured in a
+    /// row as well.
+    fn charged(&self, call: &Call, case: Case) -> Case {
+        let callee = self.declarations.get(call.name());
+        if callee.is_some_and(|callee| callee.amortizes(call)) {
+            Case::Average
+        } else {
+            case
         }
     }
 }

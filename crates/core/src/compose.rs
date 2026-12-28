@@ -2,9 +2,8 @@
 
 use crate::cost::Cost;
 use crate::fit::Point;
-
 use crate::formula::Formula;
-use crate::monomial::{MissingSize, Monomial};
+use crate::monomial::{MissingSize, Monomial, Sizes};
 use crate::solve::least_squares;
 
 /// A function's cost, split into what it calls and what it does itself.
@@ -30,7 +29,7 @@ impl Explained {
         &self.own
     }
 
-    /// The whole cost.
+    /// The whole cost, for large inputs.
     #[must_use]
     pub fn cost(&self) -> Cost {
         self.calls.plus(&self.own)
@@ -49,13 +48,21 @@ impl Explained {
     }
 }
 
-/// Splits measurements of a function that costs `formula` into the functions it calls, which cost
-/// `calls` together, and the rest: a multiple of each count of calls and a fixed cost.
+/// Splits measurements of a function that costs `formula` into the functions it calls and the rest:
+/// a multiple of each count of calls, whatever else the formula names and a fixed cost.
+///
+/// `calls` is what the functions called cost together for large inputs. `called` is what they cost
+/// at a point, which differs where one of them costs something else for small inputs.
 ///
 /// # Errors
 ///
-/// When a measurement lacks a size that a formula names.
-pub fn explain(formula: &Formula, calls: Cost, points: &[Point]) -> Result<Explained, MissingSize> {
+/// When a measurement lacks a size that a formula names, and those of `called`.
+pub fn explain<E: From<MissingSize>>(
+    formula: &Formula,
+    calls: Cost,
+    mut called: impl FnMut(&Sizes) -> Result<f64, E>,
+    points: &[Point],
+) -> Result<Explained, E> {
     let counts = formula.calls().iter().flat_map(|call| call.times().terms());
     let mut terms = vec![Monomial::one()];
     for (term, _) in counts.chain(formula.own().terms()) {
@@ -67,7 +74,7 @@ pub fn explain(formula: &Formula, calls: Cost, points: &[Point]) -> Result<Expla
     let (mut left, mut shares) = (Vec::new(), Vec::new());
     for point in points {
         let measured = point.cost().abs().max(1.0);
-        let called = calls.eval(point.sizes())? / measured;
+        let called = called(point.sizes())? / measured;
         for (column, term) in columns.iter_mut().zip(&terms) {
             column.push(term.eval(point.sizes())? / measured);
         }
@@ -75,19 +82,20 @@ pub fn explain(formula: &Formula, calls: Cost, points: &[Point]) -> Result<Expla
         shares.push(called);
     }
     let by = least_squares(&columns, &left);
-    let own: Cost = terms.into_iter().zip(by).collect();
-    let whole = calls.plus(&own);
     let mut squares = 0.0;
-    for point in points {
-        let off = (whole.eval(point.sizes())? - point.cost()) / point.cost().abs().max(1.0);
-        squares += off * off;
+    for (at, left) in left.iter().enumerate() {
+        let column = columns
+            .iter()
+            .map(|column| column.get(at).copied().unwrap_or_default());
+        let own: f64 = column.zip(&by).map(|(value, by)| value * by).sum();
+        squares += (own - left).powi(2);
     }
     let count = u32::try_from(points.len())
         .map_or(f64::INFINITY, f64::from)
         .max(1.0);
     Ok(Explained {
         calls,
-        own,
+        own: terms.into_iter().zip(by).collect(),
         share: shares.iter().sum::<f64>() / count,
         error: (squares / count).sqrt(),
     })

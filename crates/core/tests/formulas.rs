@@ -198,3 +198,10 @@ proptest! {
         let _: Result<Formula, _> = text.parse();
     }
 }
+
+#[test]
+fn a_size_that_no_formula_names_comes_last_in_a_call() {
+    let get = Declaration::new("get", "log2(key.len)", None, None).unwrap();
+    let get = get.on(["key.len", "map.len"]);
+    assert_eq!(get.sizes(), ["key.len", "map.len"]);
+}

@@ -64,6 +64,12 @@ impl Entry {
         }
     }
 
+    /// The names of the sizes it was measured at.
+    pub(crate) fn sizes(&self) -> impl Iterator<Item = &str> {
+        let ranges = self.average.iter().chain(&self.worst).take(1);
+        ranges.flat_map(|range| range.to.keys()).map(String::as_str)
+    }
+
     /// The cost for large inputs. Where the dearest input was not measured, nothing is known of
     /// its cost.
     pub(crate) fn at_large(&self, case: Case) -> Option<Cost> {

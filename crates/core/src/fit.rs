@@ -20,6 +20,9 @@ const NEGLIGIBLE: f64 = 0.01;
 /// Fewer points than this let a formula with two terms fit anything.
 const FEWEST: usize = 5;
 
+/// Fewer points than this may cost the same by chance.
+const FEWEST_EQUAL: usize = 3;
+
 /// What one input cost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Point {
@@ -162,12 +165,15 @@ impl Shape {
 ///
 /// When a measurement lacks a size that another has.
 pub fn explore(points: &[Point]) -> Result<Shape, MissingSize> {
-    if points.len() < FEWEST {
+    if points.len() < FEWEST_EQUAL {
         return Ok(Shape::Unfit(None));
     }
     let fixed = Fit::of([Monomial::one()], points)?;
     if fixed.error < NEGLIGIBLE {
         return Ok(Shape::Known(fixed));
+    }
+    if points.len() < FEWEST {
+        return Ok(Shape::Unfit(None));
     }
     let mut fits = Vec::new();
     for terms in hypotheses(&varying(points)) {
@@ -292,7 +298,8 @@ impl Piece {
 /// [`explore`], but where no formula follows all the measurements and only one size differs, the
 /// range is cut where the growth changes, as where a structure changes how it stores its data.
 ///
-/// The last part says how the cost grows for large inputs.
+/// It is cut into the fewest parts that leave the fewest measurements without a formula. The last
+/// part says how the cost grows for large inputs.
 ///
 /// # Errors
 ///
@@ -317,27 +324,52 @@ fn piece(points: &[Point], shape: Shape) -> Option<Piece> {
     })
 }
 
-fn cut(points: &[Point]) -> Result<Vec<Piece>, MissingSize> {
-    let whole = explore(points)?;
-    let Shape::Unfit(Some(closest)) = &whole else {
-        return Ok(piece(points, whole).into_iter().collect());
-    };
-    let error = |points: &[Point]| -> Result<f64, MissingSize> {
-        Ok(explore(points)?.closest().map_or(f64::INFINITY, Fit::error))
-    };
-    let mut best: Option<(f64, usize)> = None;
-    for at in FEWEST..=points.len().saturating_sub(FEWEST) {
-        let (low, high) = points.split_at(at);
-        let worse = error(low)?.max(error(high)?);
-        if best.is_none_or(|(least, _)| worse < least) {
-            best = Some((worse, at));
-        }
+/// A way to cut the measurements up to some point.
+#[derive(Clone, Default)]
+struct Cut {
+    /// How many measurements no formula follows.
+    without: usize,
+    error: f64,
+    pieces: Vec<Piece>,
+}
+
+impl Cut {
+    /// This cut with one more part.
+    fn and(&self, points: &[Point]) -> Result<Self, MissingSize> {
+        let shape = explore(points)?;
+        let without = match &shape {
+            Shape::Unfit(_) => points.len(),
+            Shape::Known(_) | Shape::Unclear(_) => 0,
+        };
+        let mut pieces = self.pieces.clone();
+        let error = shape.closest().map_or(0.0, Fit::error);
+        pieces.extend(piece(points, shape));
+        Ok(Self {
+            without: self.without.saturating_add(without),
+            error: self.error + error,
+            pieces,
+        })
     }
-    let Some((_, at)) = best.filter(|(worse, _)| *worse < closest.error / 2.0) else {
-        return Ok(piece(points, whole).into_iter().collect());
-    };
-    let (low, high) = points.split_at(at);
-    let mut parts = cut(low)?;
-    parts.extend(cut(high)?);
-    Ok(parts)
+
+    fn is_better_than(&self, other: &Self) -> bool {
+        let rank = |cut: &Self| (cut.without, cut.pieces.len());
+        let by_error = || self.error.total_cmp(&other.error);
+        rank(self).cmp(&rank(other)).then_with(by_error).is_lt()
+    }
+}
+
+fn cut(points: &[Point]) -> Result<Vec<Piece>, MissingSize> {
+    // The best cut of the first 0, 1, 2 ... measurements.
+    let mut cuts = vec![Cut::default()];
+    for end in 1..=points.len() {
+        let mut best: Option<Cut> = None;
+        for (start, before) in cuts.iter().enumerate() {
+            let cut = before.and(points.get(start..end).unwrap_or_default())?;
+            if best.as_ref().is_none_or(|best| cut.is_better_than(best)) {
+                best = Some(cut);
+            }
+        }
+        cuts.extend(best);
+    }
+    Ok(cuts.pop().unwrap_or_default().pieces)
 }

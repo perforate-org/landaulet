@@ -1,0 +1,43 @@
+# landaulet: rules for contributors and agents
+
+Code, comments, commit messages and pull requests are in English.
+
+## Shape
+
+- `crates/core`: formulas, orders, declarations, and finding the formula that measurements follow.
+  It knows of no programming language and of no way to count a cost.
+- `crates/protocol`: what a driver, a program in any language, tells landaulet, and what landaulet
+  asks of it.
+- `crates/cli`: the `landaulet` command, which counts with Valgrind. `costs/` has the costs of the
+  standard libraries.
+- `crates/rust` and `crates/macros`: a driver's part in Rust. `python`: the same in Python.
+
+What one language needs stays in its part. Another language is another directory that speaks the
+protocol, and a file in `costs/`.
+
+## Design principles
+
+- DRY: one definition per rule or format.
+- Behaviour lives in types (enums, newtypes), not `bool` or strings.
+- Encapsulation: private fields, `#[non_exhaustive]` where a public type may grow, narrow
+  interfaces.
+- No `mod.rs`; use `foo.rs` + `foo/`.
+- Library code never panics: no `unwrap`, `expect` or indexing.
+- Lints are not silenced with `allow`; where an exception is justified, use
+  `#[expect(lint, reason = "...")]`.
+- A result that the measurements do not settle is shown as unsettled, never as the closest guess.
+
+## Gate (CI runs these)
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                       # needs Valgrind
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+(cd python && python3 -m unittest discover -s tests)
+cargo build --release --workspace --bins --examples
+target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
+```
+
+After a change of the pinned compiler, record the costs of its standard library with `--record` in
+place of `--against`, and look at what changed.

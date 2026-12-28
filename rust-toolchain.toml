@@ -1,0 +1,5 @@
+# Pinned: `crates/cli/costs/rust.json` holds what this compiler's standard library costs. Record it
+# anew when the version changes.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

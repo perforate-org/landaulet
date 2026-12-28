@@ -17,5 +17,8 @@ landaulet-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+landaulet.workspace = true
+
 [lints]
 workspace = true

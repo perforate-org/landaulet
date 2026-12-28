@@ -2,11 +2,12 @@
 # cargo directly. CI fails on any finding, so these thresholds are the rule.
 config_version = "0"
 
-# Only the crates are gated, not generated output.
-exclude_patterns = ["**/target/**"]
+# Not generated output, and not the functions that a guesser is checked with: they are read as text,
+# and are written badly on purpose.
+exclude_patterns = ["**/target/**", "guess/functions.py"]
 
 # Integration tests; unit tests inside `src` are analyzed like the code they test.
-test_patterns = ["crates/*/tests/**"]
+test_patterns = ["crates/*/tests/**", "guess/tests/**"]
 
 [smells]
 mode = "comment"

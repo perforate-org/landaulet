@@ -20,6 +20,7 @@
 //! Landaulet runs a function on other sizes than those described too, to find where its cost
 //! changes. They are whole numbers if those described are.
 
+mod guess;
 mod run;
 
 use std::collections::BTreeMap;
@@ -27,6 +28,7 @@ use std::collections::BTreeMap;
 use landaulet_core::{Declaration, DeclarationError, Sizes};
 use serde::{Deserialize, Serialize};
 
+pub use guess::{Guess, Questions};
 pub use run::{Part, Run, RunError};
 
 /// The functions that a driver holds.
@@ -103,6 +105,9 @@ pub struct Function {
     /// How to call it many times in a row, if the driver can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     row: Option<Row>,
+    /// How it is written, if the driver knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
 }
 
 /// Many calls in a row, the first on an empty input.
@@ -147,7 +152,20 @@ impl Function {
             points: points.iter().map(plain).collect(),
             worst_points: worst_points.iter().map(plain).collect(),
             row: None,
+            code: None,
         }
+    }
+
+    /// The function with how it is written.
+    #[must_use]
+    pub fn written(self, code: Option<String>) -> Self {
+        Self { code, ..self }
+    }
+
+    /// How it is written, if the driver knows.
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
     }
 
     /// The function, which can also be called many times in a row.

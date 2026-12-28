@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use crate::Failure;
+use crate::advice::guesser::Guesser;
 use crate::count::Driver;
 
 const USAGE: &str = "usage:
-  landaulet measure [--record FILE | --against FILE] [--only NAME] -- DRIVER [ARGUMENT ...]
+  landaulet measure [--record FILE | --against FILE] [--only NAME] [--guess COMMAND] -- DRIVER [ARGUMENT ...]
   landaulet fit TABLE
 
 measure  counts the instructions of the driver's functions with Valgrind, and fails when one grows
@@ -14,6 +15,8 @@ measure  counts the instructions of the driver's functions with Valgrind, and fa
   --record FILE   writes the costs to FILE
   --against FILE  fails too when a function costs over 5% more than FILE says
   --only NAME     measures this function, taking the cost of what it calls from the file
+  --guess COMMAND  runs COMMAND to learn which known problem a function solves whose name does not
+                  tell. It is given the function's code: see the README
 fit      fits a formula to each function of a tab-separated table: the function, its sizes and
          last its cost, under a line that names the columns";
 
@@ -28,6 +31,7 @@ pub(crate) struct Measure {
     pub(crate) driver: Driver,
     pub(crate) file: Option<File>,
     pub(crate) only: Option<String>,
+    pub(crate) guesser: Option<Guesser>,
 }
 
 /// The file of recorded costs.
@@ -52,7 +56,7 @@ impl Command {
 
 impl Measure {
     fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Failure> {
-        let (mut file, mut only) = (None, None);
+        let (mut file, mut only, mut guesser) = (None, None, None);
         loop {
             let option = args.next().ok_or(USAGE)?;
             if option == "--" {
@@ -63,6 +67,7 @@ impl Measure {
                 "--record" if file.is_none() => file = Some(File::Record(value.into())),
                 "--against" if file.is_none() => file = Some(File::Against(value.into())),
                 "--only" => only = Some(value),
+                "--guess" => guesser = Some(Guesser::new(&value).ok_or(USAGE)?),
                 _ => return Err(USAGE.into()),
             }
         }
@@ -70,6 +75,7 @@ impl Measure {
             driver: Driver::new(args.next().ok_or(USAGE)?, args.collect()),
             file,
             only,
+            guesser,
         })
     }
 }

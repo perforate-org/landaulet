@@ -40,6 +40,8 @@ pub(crate) struct Advice {
     /// The inputs measured, each with the share of its cost that would be saved, the dearest last.
     /// Empty where that is not known.
     pub(crate) saves: Vec<(Sizes, f64)>,
+    /// How probable it is that the function solves the problem, if that is only a guess.
+    pub(crate) guessed: Option<f64>,
 }
 
 /// Whether an order is below another, and not the same.

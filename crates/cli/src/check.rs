@@ -1,6 +1,6 @@
 //! Measuring a driver's functions and checking what they cost.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use landaulet_core::Declaration;
 use landaulet_protocol::{Description, Function};
@@ -27,13 +27,18 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
     let measured = measured::all(&measure.driver, &functions)?;
 
+    let guesses = match &measure.guesser {
+        Some(guesser) => guesser.ask(&advisor.questions(&functions))?,
+        None => BTreeMap::new(),
+    };
+
     let against = matches!(measure.file, Some(File::Against(_)));
     let mut outcomes = Vec::new();
     for ((function, declaration), measured) in functions.iter().zip(measured) {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let limits = Limit::all(declaration, &findings);
-        let advice = advisor.advise(&known, declaration, &findings);
+        let advice = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
         print!(
             "{}",
             report::function(declaration, &findings, &limits, &advice)

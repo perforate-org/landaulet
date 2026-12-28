@@ -98,6 +98,8 @@ impl<I: 'static> Bench<I> {
             self.points.sizes(),
             worst,
         );
+        let code = self.declared.code().map(str::to_owned);
+        let described = described.written(code);
         let described = described.in_a_row(self.row.as_ref().map(|(row, _)| row.clone()));
         let go = move |run: &landaulet_protocol::Run| {
             let build = match run.case() {

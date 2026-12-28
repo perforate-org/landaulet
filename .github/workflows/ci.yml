@@ -44,6 +44,8 @@ jobs:
       - run: cargo test --workspace
       - run: python3 -m unittest discover -s tests
         working-directory: python
+      - run: python3 -m unittest discover -s tests
+        working-directory: guess
 
   # The oldest compiler that the manifest promises.
   msrv:

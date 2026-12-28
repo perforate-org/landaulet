@@ -71,6 +71,7 @@ fn faster(advice: &Advice) -> Vec<String> {
         from,
         to,
         saves,
+        guessed,
     } = advice;
     let what = if saves.is_empty() {
         format!("to solve {call}")
@@ -94,6 +95,13 @@ fn faster(advice: &Advice) -> Vec<String> {
         format!(
             "costs about {by:.0}% less at {sizes}, and less at {less} of {} inputs measured",
             saves.len()
+        )
+    }));
+    lines.extend(guessed.map(|by| {
+        format!(
+            "guessed from its code, {:.0}% sure: say `solves: {call}` if so, else `keep({}): \"...\"`",
+            by * 100.0,
+            call.name()
         )
     }));
     lines.extend(way.source.iter().map(|it| format!("see {it}")));

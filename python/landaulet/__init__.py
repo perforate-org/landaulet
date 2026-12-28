@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import functools
 import gc
+import inspect
 import json
 import re
 import sys
@@ -159,8 +160,16 @@ class Bench:
             "rounds": self.rounds,
             "points": self.inputs.points,
             "worst_points": self.worst.points if self.worst else [],
+            "code": self._code(),
             "row": row and {"size": row.size, "calls": row.calls},
         }
+
+    def _code(self) -> str | None:
+        """How the function is written. None for a built-in one."""
+        try:
+            return inspect.getsource(self.function)
+        except (OSError, TypeError):
+            return None
 
     def run(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
         build = self.inputs.build

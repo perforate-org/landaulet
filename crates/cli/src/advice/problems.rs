@@ -1,6 +1,9 @@
 //! Well-known problems and the best ways to solve them.
 
+use std::collections::BTreeMap;
+
 use landaulet_core::{Call, Case, Declaration, Problem, Rule};
+use landaulet_protocol::Guess;
 use serde::Deserialize;
 
 use crate::Failure;
@@ -8,7 +11,19 @@ use crate::advice::way::{Advice, Way, is_lower};
 use crate::finding::{Finding, Part};
 
 /// The problems that landaulet knows, which are the same in every language.
-pub(crate) struct Problems(Vec<Known>);
+pub(crate) struct Problems {
+    known: Vec<Known>,
+    /// What each is, by the first of its names.
+    means: BTreeMap<String, String>,
+}
+
+/// How it is known which problem a function solves.
+#[derive(Clone, Copy)]
+enum Told {
+    Said,
+    Named,
+    Guessed(f64),
+}
 
 /// A problem under one of its names.
 struct Known {
@@ -51,9 +66,10 @@ impl Problems {
     pub(crate) fn read() -> Result<Self, Failure> {
         let written: Vec<Written> =
             serde_json::from_str(include_str!("../../advice/problems.json"))?;
-        let mut problems = Vec::new();
+        let (mut problems, mut means) = (Vec::new(), BTreeMap::new());
         for problem in written {
             let (name, sizes) = problem.problem.split_once('(').unwrap_or_default();
+            means.insert(name.to_owned(), problem.means.clone());
             for name in problem.also.iter().map(String::as_str).chain([name]) {
                 let ways = problem.ways.iter().map(|written| {
                     let rule = Rule::read(&format!("{name}({sizes}"), &written.cost)?;
@@ -65,7 +81,29 @@ impl Problems {
                 });
             }
         }
-        Ok(Self(problems))
+        Ok(Self {
+            known: problems,
+            means,
+        })
+    }
+
+    /// Each with what it is to solve it.
+    pub(crate) fn means(&self) -> BTreeMap<String, String> {
+        self.means.clone()
+    }
+
+    /// Whether a function says which problem it solves, or is named as one.
+    pub(crate) fn is_told(&self, declaration: &Declaration) -> bool {
+        match declaration.problem() {
+            Problem::Said(_) => true,
+            Problem::Named(call) => self.find(&call).is_some(),
+        }
+    }
+
+    fn find(&self, call: &Call) -> Option<&Known> {
+        let is_about = |(rule, _): &(Rule, Way)| rule.is_about(call.name());
+        let mut known = self.known.iter();
+        known.find(|known| known.ways.iter().any(is_about))
     }
 
     /// The ways to solve the problem of a function that grow more slowly than it does.
@@ -73,46 +111,56 @@ impl Problems {
         &self,
         declaration: &Declaration,
         findings: &[Finding],
+        guess: Option<&Guess>,
     ) -> (Vec<Advice>, Solved) {
-        let problem = declaration.problem();
-        let (Problem::Said(call) | Problem::Named(call)) = &problem;
-        let about = |known: &&Known| {
-            known
-                .ways
-                .iter()
-                .any(|(rule, _)| rule.is_about(call.name()))
+        let (calls, told) = match (declaration.problem(), guess) {
+            (Problem::Said(call), _) => (vec![call], Told::Said),
+            (Problem::Named(_), Some(guess)) => (
+                declaration.solving(guess.problem()),
+                Told::Guessed(guess.probability()),
+            ),
+            (Problem::Named(call), None) => (vec![call], Told::Named),
         };
-        let said = matches!(problem, Problem::Said(_));
-        let Some(known) = self.0.iter().find(about) else {
-            let stands = if said {
-                Solved::Unknown(call.clone())
-            } else {
-                Solved::Nothing
+        let Some(call) = calls.first() else {
+            return (Vec::new(), Solved::Nothing);
+        };
+        let Some(known) = self.find(call) else {
+            let stands = match told {
+                Told::Said => Solved::Unknown(call.clone()),
+                Told::Named | Told::Guessed(_) => Solved::Nothing,
             };
             return (Vec::new(), stands);
         };
         let average = findings.iter().filter(|it| it.case == Case::Average);
         let large: Vec<_> = average.flat_map(Finding::large).collect();
-        let mut advice: Vec<_> = known
-            .ways
-            .iter()
-            .filter_map(|way| advise(way, call, &large))
-            .collect();
-        if !said {
-            for advice in &mut advice {
-                advice.way.only_if = Some(match advice.way.only_if.take() {
-                    Some(also) => format!("it {} and {also}", known.means),
-                    None => format!("it {}", known.means),
-                });
-            }
-        }
+        let ways = known.ways.iter().filter_map(|way| {
+            let found = calls.iter().map(|call| advise(way, call, &large));
+            let found: Vec<_> = found.collect::<Option<_>>()?;
+            Some(known.told(found.into_iter().next()?, told))
+        });
+        let advice: Vec<_> = ways.collect();
         let is_told = large.iter().any(|part| !part.orders().is_empty());
-        let stands = if said && is_told && advice.is_empty() {
-            Solved::Best(call.clone())
-        } else {
-            Solved::Nothing
+        let stands = match told {
+            Told::Said if is_told && advice.is_empty() => Solved::Best(call.clone()),
+            Told::Said | Told::Named | Told::Guessed(_) => Solved::Nothing,
         };
         (advice, stands)
+    }
+}
+
+impl Known {
+    /// The advice, with the condition that this is the problem, unless the function says so.
+    fn told(&self, mut advice: Advice, told: Told) -> Advice {
+        advice.guessed = match told {
+            Told::Said => return advice,
+            Told::Named => None,
+            Told::Guessed(by) => Some(by),
+        };
+        advice.way.only_if = Some(match advice.way.only_if.take() {
+            Some(also) => format!("it {} and {also}", self.means),
+            None => format!("it {}", self.means),
+        });
+        advice
     }
 }
 
@@ -131,6 +179,7 @@ fn advise((rule, way): &(Rule, Way), call: &Call, large: &[&Part]) -> Option<Adv
         from,
         to,
         saves: Vec::new(),
+        guessed: None,
     })
 }
 
@@ -173,6 +222,6 @@ mod tests {
                 before = Some(order);
             }
         }
-        assert!(Problems::read().unwrap().0.len() >= names.len());
+        assert!(Problems::read().unwrap().known.len() >= names.len());
     }
 }

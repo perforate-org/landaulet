@@ -39,5 +39,5 @@ cargo build --release --workspace --bins --examples
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
 ```
 
-After a change of the pinned compiler, record the costs of its standard library with `--record` in
+After a change of the pinned compiler or of the image in CI, whose C library allocates, record the costs of its standard library with `--record` in
 place of `--against`, and look at what changed.

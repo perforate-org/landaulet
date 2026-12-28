@@ -1,0 +1,16 @@
+[package]
+name = "landaulet-protocol"
+description = "What a driver of any language tells landaulet."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+landaulet-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "landaulet-cli"
+description = "Measures functions, fits their cost and checks it against what they declare."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "landaulet"
+path = "src/main.rs"
+
+[dependencies]
+landaulet-core.workspace = true
+landaulet-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+landaulet.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,280 @@
+{
+  "functions": {
+    "BTreeMap::get": {
+      "declares": {
+        "average": "log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 262144.0
+          },
+          "cost": "16.6 * log2(n) - 12.4"
+        }
+      ]
+    },
+    "BTreeMap::insert": {
+      "declares": {
+        "average": "log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 262144.0
+          },
+          "cost": "14.4 * log2(n) + 259"
+        }
+      ]
+    },
+    "BTreeMap::remove": {
+      "declares": {
+        "average": "log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 262144.0
+          },
+          "cost": "13.9 * log2(n) + 181"
+        }
+      ]
+    },
+    "BinaryHeap::pop": {
+      "declares": {
+        "average": "log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "11.5 * log2(n) + 22.3"
+        }
+      ]
+    },
+    "BinaryHeap::push": {
+      "declares": {
+        "average": "1",
+        "worst": "n",
+        "amortized": "log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "35.4"
+        }
+      ]
+    },
+    "HashMap::get": {
+      "declares": {
+        "average": "1",
+        "worst": "n"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "116"
+        }
+      ]
+    },
+    "HashMap::insert": {
+      "declares": {
+        "average": "1",
+        "worst": "n",
+        "amortized": "1"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "152"
+        }
+      ]
+    },
+    "HashMap::remove": {
+      "declares": {
+        "average": "1",
+        "worst": "n"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "143"
+        }
+      ]
+    },
+    "Vec::clone": {
+      "declares": {
+        "average": "n"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "0.751 * n + 413"
+        }
+      ]
+    },
+    "Vec::insert": {
+      "declares": {
+        "average": "n"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "0.375 * n + 119"
+        }
+      ]
+    },
+    "Vec::pop": {
+      "declares": {
+        "average": "1"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "11"
+        }
+      ]
+    },
+    "Vec::push": {
+      "declares": {
+        "average": "1",
+        "worst": "n",
+        "amortized": "1"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "9"
+        }
+      ],
+      "worst": [
+        {
+          "to": {
+            "n": 8192.0
+          },
+          "cost": "0.369 * n + 555"
+        }
+      ]
+    },
+    "Vec::remove": {
+      "declares": {
+        "average": "n"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "0.375 * n - 15.6"
+        }
+      ]
+    },
+    "VecDeque::pop_front": {
+      "declares": {
+        "average": "1"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "21"
+        }
+      ]
+    },
+    "VecDeque::push_back": {
+      "declares": {
+        "average": "1"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "14"
+        }
+      ]
+    },
+    "slice::binary_search": {
+      "declares": {
+        "average": "log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "9 * log2(n) + 16"
+        }
+      ]
+    },
+    "slice::contains": {
+      "declares": {
+        "average": "n"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "2.5 * n + 17"
+        }
+      ]
+    },
+    "slice::reverse": {
+      "declares": {
+        "average": "n"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "2 * n + 20"
+        }
+      ]
+    },
+    "slice::sort": {
+      "declares": {
+        "average": "n * log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "11.2 * n * log2(n) + 16064"
+        }
+      ]
+    },
+    "slice::sort_unstable": {
+      "declares": {
+        "average": "n * log2(n)"
+      },
+      "average": [
+        {
+          "to": {
+            "n": 131072.0
+          },
+          "cost": "9.13 * n * log2(n) + 3008"
+        }
+      ]
+    }
+  }
+}

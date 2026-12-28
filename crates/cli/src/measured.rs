@@ -142,7 +142,7 @@ impl<'a> Series<'a> {
                 }
                 let (usual, peaks) = peaks(points);
                 let mut wanted = between(&usual)?;
-                wanted.extend(apart(&peaks));
+                wanted.extend(apart(&usual, &peaks));
                 Ok(wanted)
             })?;
         }

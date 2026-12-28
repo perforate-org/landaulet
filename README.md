@@ -159,6 +159,8 @@ A problem is known by the name of the function, `lis` as well, or by what it dec
 `#[cost(n^2, solves: longest_increasing_subsequence(n))]`. Give it the sizes in the order of
 [the list](crates/cli/advice/problems.json).
 
+- The list of problems was not checked against the literature entry by entry yet: look a way up
+  before you rely on its order.
 - What stands after `if` is for you to judge: landaulet sees the formula, not the code.
 - What it saves is an estimate, from what the functions cost that would be called instead. Nothing is
   said of a way that saves less than 10% at every size you measured. For a problem only the orders

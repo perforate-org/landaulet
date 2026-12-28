@@ -304,7 +304,10 @@ fn even_and_odd_sizes_are_told_apart_only_where_that_is_what_matters() {
     let beside = [16, 17, 32, 33, 64, 65, 128, 129, 256, 257];
     let beside = by_parity(&beside, "5 * n", "12");
     assert_eq!(classes(&beside), [""; 0]);
-    let (_, peaks) = peaks(&beside);
-    let wanted: Vec<_> = apart(&peaks).iter().map(ToString::to_string).collect();
+    let (usual, peaks) = peaks(&beside);
+    let wanted: Vec<_> = apart(&usual, &peaks)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert_eq!(wanted.join(" "), "");
 }

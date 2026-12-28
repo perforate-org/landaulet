@@ -1,10 +1,12 @@
 //! Counting the instructions of a driver's runs.
 
+use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 
-use landaulet_core::{Case, Point, Sizes};
+use landaulet_core::{Case, Sizes};
 use landaulet_protocol::{Description, Function, Part, Run};
 
 use crate::Failure;
@@ -20,11 +22,17 @@ const COPYING: &str = "glibc.cpu.x86_rep_movsb_threshold=0x7fffffffffff:\
 pub(crate) struct Driver {
     program: String,
     arguments: Vec<String>,
+    /// The runs counted: sums of calls in a row all start from the same.
+    counted: Mutex<BTreeMap<Vec<String>, u64>>,
 }
 
 impl Driver {
     pub(crate) fn new(program: String, arguments: Vec<String>) -> Self {
-        Self { program, arguments }
+        Self {
+            program,
+            arguments,
+            counted: Mutex::default(),
+        }
     }
 
     /// The functions it holds.
@@ -45,11 +53,22 @@ impl Driver {
     /// The instructions of a whole run of the program, the same for every run of a program that
     /// does the same.
     fn count(&self, run: &Run) -> Result<u64, String> {
+        let counted = || self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        let arguments = run.to_args();
+        if let Some(count) = counted().get(&arguments) {
+            return Ok(*count);
+        }
+        let count = self.count_anew(&arguments)?;
+        counted().insert(arguments, count);
+        Ok(count)
+    }
+
+    fn count_anew(&self, run: &[String]) -> Result<u64, String> {
         let output = Command::new("valgrind")
             .args(["--tool=callgrind", "--callgrind-out-file=/dev/null"])
             .arg(&self.program)
             .args(&self.arguments)
-            .args(run.to_args())
+            .args(run)
             .env("GLIBC_TUNABLES", COPYING)
             // Python seeds the hashes of strings at random.
             .env("PYTHONHASHSEED", "0")
@@ -60,31 +79,22 @@ impl Driver {
             let (_, count) = line.split_once("Collected : ")?;
             count.trim().parse().ok()
         });
-        let failed = || format!("`{}` failed: {said}", run.to_args().join(" "));
+        let failed = || format!("`{}` failed: {said}", run.join(" "));
         count.filter(|_| output.status.success()).ok_or_else(failed)
     }
 }
 
-/// One cost to find: a function on one input.
-struct Job<'a> {
-    function: &'a Function,
-    case: Case,
-    sizes: Sizes,
+/// One cost to find.
+pub(crate) enum Job<'a> {
+    /// What a call of the function costs on an input.
+    Call(&'a Function, Case, Sizes),
+    /// What the first calls in a row cost together.
+    Row(&'a Function, u32),
 }
 
-/// What a function cost on its usual inputs and on its dearest.
-pub(crate) struct Measured {
-    pub(crate) average: Vec<Point>,
-    pub(crate) worst: Vec<Point>,
-}
-
-/// Measures every function given, several runs at a time: they count instructions, so neighbours
-/// do not disturb them.
-pub(crate) fn count(driver: &Driver, functions: &[&Function]) -> Result<Vec<Measured>, Failure> {
-    let jobs: Vec<_> = functions
-        .iter()
-        .flat_map(|function| jobs(function))
-        .collect();
+/// Finds the costs, several at a time: they are counts of instructions, so neighbours do not
+/// disturb them.
+pub(crate) fn costs(driver: &Driver, jobs: &[Job<'_>]) -> Result<Vec<f64>, Failure> {
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();
@@ -101,56 +111,42 @@ pub(crate) fn count(driver: &Driver, functions: &[&Function]) -> Result<Vec<Meas
     thread::scope(|scope| {
         let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
         for worker in workers {
-            costs.extend(
-                worker
-                    .join()
-                    .map_err(|_| "a worker panicked".to_owned())??,
-            );
+            let done = worker.join().map_err(|_| "a worker panicked".to_owned())?;
+            costs.extend(done?);
         }
         Ok::<_, String>(())
     })?;
     costs.sort_by_key(|(at, _)| *at);
-    let mut points = jobs
-        .iter()
-        .zip(costs)
-        .map(|(job, (_, cost))| Point::new(job.sizes.clone(), cost));
-    let measured = functions.iter().map(|function| Measured {
-        average: points.by_ref().take(function.points().count()).collect(),
-        worst: points
-            .by_ref()
-            .take(function.worst_points().count())
-            .collect(),
-    });
-    Ok(measured.collect())
+    Ok(costs.into_iter().map(|(_, cost)| cost).collect())
 }
 
-fn jobs(function: &Function) -> impl Iterator<Item = Job<'_>> {
-    let average = function.points().map(|sizes| (Case::Average, sizes));
-    let worst = function.worst_points().map(|sizes| (Case::Worst, sizes));
-    average.chain(worst).map(|(case, sizes)| Job {
-        function,
-        case,
-        sizes,
-    })
-}
-
-/// What one call costs: see the documentation of `landaulet_protocol`.
+/// See the documentation of `landaulet_protocol`.
 fn cost(driver: &Driver, job: &Job<'_>) -> Result<f64, String> {
-    let rounds = job.function.rounds().max(1);
+    let (function, case, sizes, from, to) = match job {
+        Job::Call(function, case, sizes) => {
+            let rounds = function.rounds().max(1);
+            (
+                function,
+                *case,
+                sizes.clone(),
+                rounds,
+                rounds.saturating_mul(2),
+            )
+        }
+        Job::Row(function, calls) => (function, Case::Amortized, Sizes::default(), 0, *calls),
+    };
     let more = |part| -> Result<f64, String> {
         let count = |rounds| {
-            let sizes = job.sizes.clone();
-            driver.count(&Run::new(
-                job.function.name(),
-                job.case,
-                part,
-                rounds,
-                sizes,
-            ))
+            let run = Run::new(function.name(), case, part, rounds, sizes.clone());
+            driver.count(&run).map(float)
         };
-        Ok(float(count(rounds.saturating_mul(2))?) - float(count(rounds)?))
+        Ok(count(to)? - count(from)?)
     };
-    Ok((more(Part::Work)? - more(Part::Fresh)?) / f64::from(rounds))
+    let calls = match job {
+        Job::Call(..) => f64::from(to.saturating_sub(from)),
+        Job::Row(..) => 1.0,
+    };
+    Ok((more(Part::Work)? - more(Part::Fresh)?) / calls)
 }
 
 #[expect(

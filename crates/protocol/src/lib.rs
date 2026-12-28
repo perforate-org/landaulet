@@ -4,13 +4,21 @@
 //!
 //! - `driver describe` prints a [`Description`] as JSON: each function, the cost it declares and
 //!   the inputs to measure it on.
-//! - `driver run <function> <average|worst> <fresh|work> <rounds> [<size>=<value> ...]` builds one
+//! - `driver run <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]` builds one
 //!   input of those sizes and goes through the rounds. A `work` round readies what the function
 //!   is given and calls it; a `fresh` round only readies it. See [`Run`].
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:
 //! one call costs `((work(2r) - work(r)) - (fresh(2r) - fresh(r))) / r`.
+//!
+//! An `amortized` run starts on an empty input, without sizes, and each call works on what the one
+//! before left: a list that grows with every push. The calls up to the r-th cost
+//! `(work(r) - work(0)) - (fresh(r) - fresh(0))` together, and a call that costs far more than the
+//! others is found by comparing such sums.
+//!
+//! Landaulet runs a function on other sizes than those described too, to find where its cost
+//! changes. They are whole numbers if those described are.
 
 mod run;
 
@@ -51,40 +59,33 @@ impl Description {
     }
 }
 
-/// The cost a function declares, as written.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The cost a function declares, as written: `if d <= INLINE_MAX { d } else { 1 }, worst: d`. See
+/// [`Declaration::read`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Declared {
-    average: String,
-    /// Left out where the worst grows as the average does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    worst: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    amortized: Option<String>,
+    cost: String,
+    /// The values of the constants in it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    constants: BTreeMap<String, f64>,
 }
 
 impl Declared {
-    /// The formulas as written.
+    /// The declaration as written.
     #[must_use]
-    pub fn new(average: &str, worst: Option<&str>, amortized: Option<&str>) -> Self {
+    pub fn new(cost: &str, constants: impl IntoIterator<Item = (String, f64)>) -> Self {
         Self {
-            average: average.to_owned(),
-            worst: worst.map(str::to_owned),
-            amortized: amortized.map(str::to_owned),
+            cost: cost.to_owned(),
+            constants: constants.into_iter().collect(),
         }
     }
 
-    /// The formulas, read.
+    /// The declaration, read.
     ///
     /// # Errors
     ///
-    /// When one of them cannot be read.
+    /// When it cannot be read, or has a constant without a value.
     pub fn read(&self, name: &str) -> Result<Declaration, DeclarationError> {
-        Declaration::new(
-            name,
-            &self.average,
-            self.worst.as_deref(),
-            self.amortized.as_deref(),
-        )
+        Declaration::read(name, &self.cost, &|name| self.constants.get(name).copied())
     }
 }
 
@@ -99,6 +100,39 @@ pub struct Function {
     /// The sizes at which the driver can build the dearest input, if it knows one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     worst_points: Vec<BTreeMap<String, f64>>,
+    /// How to call it many times in a row, if the driver can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    row: Option<Row>,
+}
+
+/// Many calls in a row, the first on an empty input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    size: String,
+    calls: u32,
+}
+
+impl Row {
+    /// Up to `calls` calls, each of which adds one to `size`.
+    #[must_use]
+    pub fn new(size: &str, calls: u32) -> Self {
+        Self {
+            size: size.to_owned(),
+            calls,
+        }
+    }
+
+    /// The size that each call adds one to.
+    #[must_use]
+    pub fn size(&self) -> &str {
+        &self.size
+    }
+
+    /// The most calls to make.
+    #[must_use]
+    pub fn calls(&self) -> u32 {
+        self.calls
+    }
 }
 
 impl Function {
@@ -124,7 +158,20 @@ impl Function {
             rounds,
             points: points.iter().map(plain).collect(),
             worst_points: worst_points.iter().map(plain).collect(),
+            row: None,
         }
+    }
+
+    /// The function, which can also be called many times in a row.
+    #[must_use]
+    pub fn in_a_row(self, row: Option<Row>) -> Self {
+        Self { row, ..self }
+    }
+
+    /// How it is called many times in a row.
+    #[must_use]
+    pub fn row(&self) -> Option<&Row> {
+        self.row.as_ref()
     }
 
     /// The function's name.

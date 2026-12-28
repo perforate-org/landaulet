@@ -23,7 +23,9 @@ pub struct Run {
 
 /// The arguments of a run cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("expected `run <function> <average|worst> <fresh|work> <rounds> [<size>=<value> ...]`")]
+#[error(
+    "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]`"
+)]
 #[non_exhaustive]
 pub struct RunError;
 
@@ -70,19 +72,27 @@ impl Run {
         &self.sizes
     }
 
-    /// The run as the driver's arguments.
+    /// The run as the driver's arguments. The rounds always have as many digits: where the
+    /// arguments lie in memory makes a small difference to what the start of a program costs.
     #[must_use]
     pub fn to_args(&self) -> Vec<String> {
         let case = match self.case {
             Case::Average => "average",
             Case::Worst => "worst",
+            Case::Amortized => "amortized",
         };
         let part = match self.part {
             Part::Fresh => "fresh",
             Part::Work => "work",
         };
-        let fixed =
-            ["run", &self.function, case, part, &self.rounds.to_string()].map(str::to_owned);
+        let fixed = [
+            "run",
+            &self.function,
+            case,
+            part,
+            &format!("{:010}", self.rounds),
+        ]
+        .map(str::to_owned);
         let sizes = self
             .sizes
             .iter()
@@ -102,6 +112,7 @@ impl Run {
         let case = match case.as_str() {
             "average" => Case::Average,
             "worst" => Case::Worst,
+            "amortized" => Case::Amortized,
             _ => return Err(RunError),
         };
         let part = match part.as_str() {
@@ -130,7 +141,11 @@ mod tests {
     #[test]
     fn a_run_reads_back() {
         let sizes = Sizes::from_iter([("y.len", 1024.0), ("hit", 0.25)]);
-        for (case, part) in [(Case::Average, Part::Work), (Case::Worst, Part::Fresh)] {
+        for (case, part) in [
+            (Case::Average, Part::Work),
+            (Case::Worst, Part::Fresh),
+            (Case::Amortized, Part::Work),
+        ] {
             let run = Run::new("Vec::push", case, part, 64, sizes.clone());
             assert_eq!(Run::from_args(&run.to_args()), Ok(run));
         }

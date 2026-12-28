@@ -10,20 +10,20 @@ use std::process::ExitCode;
 use landaulet::{Bench, Points, Suite, cost, of};
 
 /// How many of `x` are in `y`, which is sorted.
-#[cost(average = "x.len * look(y.len)")]
+#[cost(x.len * look(y.len))]
 #[inline(never)]
 fn count(x: &[u64], y: &[u64]) -> usize {
     x.iter().filter(|key| look(y, **key)).count()
 }
 
-#[cost(average = "slice::binary_search(y.len)")]
+#[cost(slice::binary_search(y.len))]
 #[inline(never)]
 fn look(y: &[u64], key: u64) -> bool {
     y.binary_search(&key).is_ok()
 }
 
 /// The numbers of `x` that are in `y`, in order.
-#[cost(average = "slice::sort_unstable(x.len) + x.len * look(y.len) + x.len * Vec::push(x.len)")]
+#[cost(slice::sort_unstable(x.len) + x.len * look(y.len) + x.len * Vec::push(x.len))]
 #[inline(never)]
 fn common(x: &mut [u64], y: &[u64]) -> Vec<u64> {
     x.sort_unstable();

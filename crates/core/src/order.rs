@@ -3,13 +3,21 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::cost::Cost;
 use crate::monomial::Monomial;
+use crate::notation::Factors;
 
-/// The terms of a cost that no other term of it outgrows: `O(m * log2(n) + m * log2(m))`.
+/// The terms of a cost that no other term of it outgrows: `O(m log n + m log m)`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Order(BTreeSet<Monomial>);
 
 impl Order {
+    /// The sum of the terms, each once.
+    #[must_use]
+    pub fn to_cost(&self) -> Cost {
+        self.0.iter().map(|term| (term.clone(), 1.0)).collect()
+    }
+
     /// Whether a cost of this order stays below some multiple of one of the order `bound`.
     ///
     /// It holds for sizes that are large enough, all of them together: `n + n * m` is within
@@ -43,7 +51,8 @@ impl FromIterator<Monomial> for Order {
 
 impl fmt::Display for Order {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let terms: Vec<_> = self.0.iter().rev().map(ToString::to_string).collect();
+        let shown = |term| Factors::in_an_order(term).to_string();
+        let terms: Vec<_> = self.0.iter().rev().map(shown).collect();
         write!(out, "O({})", terms.join(" + "))
     }
 }

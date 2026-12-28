@@ -4,22 +4,54 @@ use std::process::ExitCode;
 
 use landaulet::{Bench, Points, Sizes, Suite, cost, of};
 
-#[cost(average = "n")]
+#[cost(n)]
 #[inline(never)]
 fn sum(numbers: &[u64]) -> u64 {
     numbers.iter().fold(0, |sum, number| sum ^ number)
 }
 
-#[cost(average = "1")]
+#[cost(1)]
 #[inline(never)]
 fn liar(numbers: &[u64]) -> u64 {
     sum(numbers)
 }
 
-#[cost(average = "2 * sum(n)", worst = "unknown")]
+#[cost(2 * sum(n), worst: ?)]
 #[inline(never)]
 fn twice(numbers: &[u64]) -> u64 {
     sum(numbers) ^ sum(numbers)
+}
+
+const MOST: usize = 24;
+
+/// The sum of the first numbers.
+#[cost(if n <= MOST { sum(n) } else { 1 }, max: 100_000, fixed: 1)]
+#[inline(never)]
+fn capped(numbers: &[u64]) -> u64 {
+    sum(numbers.get(..MOST).unwrap_or(numbers))
+}
+
+/// Numbers that move to a place twice as large when there is no room.
+#[derive(Default)]
+struct Pile {
+    numbers: Vec<u64>,
+    room: usize,
+}
+
+impl Pile {
+    #[cost(amortized: 1, worst: ?, name: Pile::add)]
+    #[inline(never)]
+    fn add(&mut self, number: u64) {
+        if self.numbers.len() >= self.room {
+            self.room = self.room.saturating_mul(2).max(1);
+            let mut moved = Vec::with_capacity(1024);
+            for number in &self.numbers {
+                moved.push(std::hint::black_box(*number));
+            }
+            self.numbers = moved;
+        }
+        self.numbers.push(number);
+    }
 }
 
 fn main() -> ExitCode {
@@ -31,7 +63,16 @@ fn main() -> ExitCode {
         .rounds(8);
     let liar = Bench::new(of!(liar), points(), input).rounds(8);
     let sum = Bench::new(of!(sum), points(), input).rounds(8);
+    let capped = Bench::new(of!(capped), Points::doubling("n", 4, 256), input).rounds(8);
+    let roomy = |sizes: &Sizes| Pile {
+        numbers: Vec::with_capacity(1024),
+        room: usize::try_from(sizes.count("n")).map_or(0, |n| n.saturating_add(1024)),
+    };
+    let add = Bench::new(of!(Pile::add), points(), roomy).rounds(64);
+    let add = add.in_a_row("n", 128, Pile::default);
     Suite::default()
+        .with(capped.run(|numbers| self::capped(numbers)))
+        .with(add.run(|pile| pile.add(1)))
         .with(twice.run(|numbers| self::twice(numbers)))
         .with(liar.run(|numbers| self::liar(numbers)))
         .with(sum.run(|numbers| self::sum(numbers)))

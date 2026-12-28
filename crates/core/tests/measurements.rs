@@ -2,7 +2,10 @@
 
 #![expect(clippy::unwrap_used, reason = "a test stops at the first surprise")]
 
-use landaulet_core::{Cost, Formula, Point, Shape, Sizes, explain, explore, pieces};
+use landaulet_core::{
+    Bound, Cost, Fit, Formula, Order, Point, Shape, Sizes, beside, between, explain, explore,
+    peaks, pieces,
+};
 
 fn cost(text: &str) -> Cost {
     text.parse::<Formula>().unwrap().own().clone()
@@ -108,4 +111,119 @@ fn splits_a_caller_into_its_calls_and_itself() {
     assert_eq!(explained.own().to_string(), "14 * m + 30");
     assert!(explained.error() < 1e-9);
     assert!(explained.share() > 0.9 && explained.share() < 1.0);
+}
+
+/// Measures `cost` wherever it says the most.
+fn refined(cost: impl Fn(f64) -> f64, to: i32) -> Vec<Point> {
+    let point = |n: f64| Point::new(Sizes::from_iter([("n", n)]), cost(n));
+    let mut points: Vec<_> = (0..=to).map(|by| point(2f64.powi(by))).collect();
+    let mut look: fn(&[Point]) -> Vec<Sizes> = |points| beside(points).unwrap();
+    loop {
+        let mut wanted = look(&points);
+        if wanted.is_empty() {
+            look = |points| between(&peaks(points).0).unwrap();
+            wanted = look(&points);
+        }
+        if wanted.is_empty() {
+            return points;
+        }
+        points.extend(wanted.iter().map(|sizes| point(sizes.get("n").unwrap())));
+        assert!(points.len() < 80, "does not end");
+    }
+}
+
+#[test]
+fn finds_exactly_where_the_growth_changes() {
+    let cost = |n: f64| match n {
+        ..=10.0 => 167.0,
+        ..=1024.0 => 2.0 * n + 139.0,
+        _ => 5000.0,
+    };
+    let parts = pieces(&refined(cost, 12)).unwrap();
+    let ends: Vec<_> = parts
+        .iter()
+        .map(|part| part.to().get("n").unwrap())
+        .collect();
+    assert_eq!(ends, [10.0, 1024.0, 4097.0]);
+    assert!(matches!(parts[2].shape(), Shape::Known(_)));
+}
+
+#[test]
+fn does_not_measure_what_is_known_already() {
+    let mut points = along("9 * log2(n) + 16", 3, 12);
+    assert_eq!(between(&points).unwrap(), []);
+    // But whether the largest is a special size.
+    let next = Sizes::from_iter([("n", 4097.0)]);
+    assert_eq!(beside(&points).unwrap(), std::slice::from_ref(&next));
+    points.push(Point::new(next, 124.0));
+    assert_eq!(beside(&points).unwrap(), []);
+}
+
+#[test]
+fn a_single_size_that_costs_more_is_no_growth() {
+    // A power of two is where the structure is full, and moves.
+    let cost = |n: f64| {
+        1000.0
+            + if n > 1.0 && n.log2().fract() <= 0.0 {
+                n
+            } else {
+                0.0
+            }
+    };
+    let points = refined(cost, 12);
+    let (usual, peaks) = peaks(&points);
+    let at: Vec<_> = peaks
+        .iter()
+        .map(|peak| peak.sizes().get("n").unwrap())
+        .collect();
+    // 4096 by itself is measured with both its neighbours, as are all from 128 on.
+    assert_eq!(at, [128.0, 256.0, 512.0, 1024.0, 2048.0, 4096.0]);
+    let parts = pieces(&usual).unwrap();
+    assert!(
+        matches!(parts.last().unwrap().shape(), Shape::Known(fit) if fit.cost().half().is_none())
+    );
+}
+
+#[test]
+fn noise_is_no_growth() {
+    // LARA's `add_edge` on nodes of 1245 to 4096 edges.
+    let costs = [
+        1246.0, 1268.0, 1218.0, 1272.0, 1243.0, 1253.0, 1248.0, 1296.0, 1299.0,
+    ];
+    let sizes = [
+        1245.0, 1332.0, 1448.0, 1722.0, 2048.0, 2435.0, 2896.0, 3444.0, 4096.0,
+    ];
+    let points = sizes.into_iter().zip(costs);
+    let points = points.map(|(n, cost)| Point::new(Sizes::from_iter([("n", n)]), cost));
+    let shape = explore(&points.collect::<Vec<_>>()).unwrap();
+    let constant = |fit: &Fit| fit.cost().order() == Order::from_iter([]);
+    assert!(shape.allowed().iter().any(constant), "{shape:?}");
+}
+
+#[test]
+fn a_cost_that_rises_and_falls_has_a_bound() {
+    let one = Order::from_iter([]);
+    let teeth = [
+        1181.0, 1146.0, 1056.0, 1042.0, 1515.0, 1753.0, 1941.0, 1700.0, 1243.0, 1299.0,
+    ];
+    let points = |costs: &[f64]| -> Vec<Point> {
+        let sizes = (0..).map(|by| Sizes::from_iter([("n", 2f64.powi(by))]));
+        sizes
+            .zip(costs)
+            .map(|(sizes, cost)| Point::new(sizes, *cost))
+            .collect()
+    };
+    let bound = Bound::find(&points(&teeth), &one).unwrap().unwrap();
+    assert_eq!(bound.least().to_string(), "1042");
+    assert_eq!(bound.most().to_string(), "1941");
+    let rising: Vec<_> = (0..10).map(|at| 1200.0 + 90.0 * f64::from(at)).collect();
+    assert_eq!(Bound::find(&points(&rising), &one).unwrap(), None);
+    // What each of many added edges costs in LARA: the first is the dearest, yet it rises.
+    let start = [
+        4318.0, 2561.0, 1712.0, 1287.0, 1108.0, 1150.0, 1088.0, 1069.0, 1078.0, 1114.0, 1158.0,
+        1390.0, 1529.0, 1606.0,
+    ];
+    assert_eq!(Bound::find(&points(&start), &one).unwrap(), None);
+    let steady = [715.0, 779.0, 620.0, 479.0, 362.0, 286.0, 237.0, 208.0];
+    assert!(Bound::find(&points(&steady), &one).unwrap().is_some());
 }

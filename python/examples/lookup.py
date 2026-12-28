@@ -49,7 +49,7 @@ suite.add(
     lambda x, ys, _: bisect_left(ys, x[0]),
     lengths,
     one,
-    declared=Declared("bisect_left", "log2(ys)"),
+    declared=Declared("bisect_left", "log(ys)"),
     fresh=another,
 )
 suite.add(lambda x, ys, _: look(x[0], ys), lengths, one, declared=look.__cost__, fresh=another)

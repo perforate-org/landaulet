@@ -1,0 +1,110 @@
+//! The numbers that a function promises to stay below.
+
+use landaulet_core::{Case, Cost, Declaration, Point, Sizes};
+
+use crate::check::Outcome;
+use crate::finding::{Finding, Part};
+
+/// What a limit is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum What {
+    /// The cost of a call, on average or in a row.
+    Max,
+    /// The size at which the growing part costs as much as the fixed one.
+    Half,
+    /// The part that a call costs whatever its input.
+    Fixed,
+}
+
+/// How the measurements stand to a limit.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Stands {
+    Holds,
+    /// It is this much instead, on the input given if it is about one.
+    Broken(f64, Option<Sizes>),
+    /// The measurements point to no formula, or to several that say different things.
+    Untold,
+}
+
+/// A limit declared and how the measurements stand to it.
+pub(crate) struct Limit {
+    pub(crate) what: What,
+    pub(crate) most: f64,
+    pub(crate) stands: Stands,
+}
+
+impl Limit {
+    /// Every limit that a function declares.
+    pub(crate) fn all(declaration: &Declaration, findings: &[Finding]) -> Vec<Self> {
+        let declared = declaration.limits();
+        let costs = average(findings);
+        let limit = |what, most: Option<f64>, stands: &dyn Fn(f64) -> Stands| {
+            let most = most?;
+            Some(Self {
+                what,
+                most,
+                stands: stands(most),
+            })
+        };
+        let limits = [
+            limit(What::Max, declared.max(), &|most| max(findings, most)),
+            limit(What::Half, declared.half(), &|most| {
+                of_formulas(&costs, Cost::half, most)
+            }),
+            limit(What::Fixed, declared.fixed(), &|most| {
+                of_formulas(&costs, |cost| Some(cost.fixed()), most)
+            }),
+        ];
+        limits.into_iter().flatten().collect()
+    }
+
+    pub(crate) fn outcome(&self) -> Outcome {
+        match self.stands {
+            Stands::Broken(..) => Outcome::Broken,
+            Stands::Holds | Stands::Untold => Outcome::Holds,
+        }
+    }
+}
+
+/// The formulas that the measurements allow for the average cost of large inputs.
+fn average(findings: &[Finding]) -> Vec<Cost> {
+    let average = findings
+        .iter()
+        .find(|finding| finding.case == Case::Average);
+    let last = average.and_then(|finding| finding.parts.last());
+    last.map(Part::allowed).unwrap_or_default()
+}
+
+fn max(findings: &[Finding], most: f64) -> Stands {
+    let points = findings.iter().flat_map(|finding| {
+        // What each of only a few calls in a row costs is mostly what the first one does.
+        let points: Vec<_> = finding.points().collect();
+        let from = match finding.case {
+            Case::Average => 0,
+            Case::Worst => points.len(),
+            Case::Amortized => points.len().saturating_sub(1),
+        };
+        points.into_iter().skip(from)
+    });
+    match points.max_by(|a: &&Point, b| a.cost().total_cmp(&b.cost())) {
+        None => Stands::Untold,
+        Some(point) if point.cost() > most => {
+            Stands::Broken(point.cost(), Some(point.sizes().clone()))
+        }
+        Some(_) => Stands::Holds,
+    }
+}
+
+fn of_formulas(costs: &[Cost], of: impl Fn(&Cost) -> Option<f64>, most: f64) -> Stands {
+    let Some(numbers) = costs.iter().map(of).collect::<Option<Vec<_>>>() else {
+        return Stands::Untold;
+    };
+    let least = numbers.iter().copied().fold(f64::INFINITY, f64::min);
+    let above = numbers.iter().filter(|number| **number > most).count();
+    match (above, numbers.len()) {
+        (_, 0) => Stands::Untold,
+        (0, _) => Stands::Holds,
+        (above, all) if above == all => Stands::Broken(least, None),
+        _ => Stands::Untold,
+    }
+}

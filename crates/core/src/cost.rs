@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::monomial::{MissingSize, Monomial, Sizes};
+use crate::notation::three_digits;
 use crate::order::Order;
 
 /// A sum of terms, each with a coefficient: `9 * n * log2(n) + 14`.
@@ -136,6 +137,46 @@ impl Cost {
             .try_fold(0.0, |sum, (term, by)| Ok(sum + by * term.eval(sizes)?))
     }
 
+    /// The part that does not grow with the input.
+    #[must_use]
+    pub fn fixed(&self) -> f64 {
+        self.coefficient(&Monomial::one())
+    }
+
+    /// The size at which the growing part costs as much as the fixed one, called n½: how much
+    /// input it takes to make up for what a call costs whatever its input. 0 without a fixed part.
+    /// None unless the cost grows with just one size.
+    ///
+    /// The name is from R. W. Hockney, who used it where the growth is linear.
+    #[must_use]
+    pub fn half(&self) -> Option<f64> {
+        let fixed = self.fixed();
+        let mut names = self.terms().flat_map(|(term, _)| term.sizes());
+        let name = names.next()?;
+        if names.any(|other| other != name) {
+            return None;
+        }
+        if fixed <= 0.0 {
+            return Some(0.0);
+        }
+        let grown = |size: f64| {
+            let whole = self.eval(&[(name, size)].into_iter().collect());
+            whole.is_ok_and(|whole| whole >= 2.0 * fixed)
+        };
+        let doubled = std::iter::successors(Some(1.0), |size| Some(size * 2.0));
+        let mut high = doubled.take(64).find(|size| grown(*size))?;
+        let mut low = 0.0;
+        for _ in 0..64 {
+            let middle = f64::midpoint(low, high);
+            if grown(middle) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        Some(high)
+    }
+
     /// The terms and their coefficients.
     pub fn terms(&self) -> impl Iterator<Item = (&Monomial, f64)> + Clone {
         self.0.iter().map(|(term, &by)| (term, by))
@@ -182,34 +223,15 @@ impl fmt::Display for Cost {
                 (_, true) => " - ",
             };
             out.write_str(sign)?;
-            let by = Coefficient(by.abs());
+            let by = three_digits(by.abs());
             if term.is_one() {
-                write!(out, "{by}")?;
+                out.write_str(&by)?;
+            } else if by == "1" {
+                write!(out, "{term}")?;
             } else {
                 write!(out, "{by} * {term}")?;
             }
         }
         Ok(())
-    }
-}
-
-/// A coefficient to three digits, or to the whole number where that has more.
-struct Coefficient(f64);
-
-impl fmt::Display for Coefficient {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut digits = 0;
-        let mut least = 100.0;
-        while self.0 < least && digits < 15 {
-            digits += 1;
-            least /= 10.0;
-        }
-        let shown = format!("{:.digits$}", self.0);
-        let short = if shown.contains('.') {
-            shown.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            &shown
-        };
-        out.write_str(short)
     }
 }

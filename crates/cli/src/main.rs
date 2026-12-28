@@ -5,6 +5,10 @@
 mod args;
 mod check;
 mod count;
+mod finding;
+mod known;
+mod limits;
+mod measured;
 mod record;
 mod report;
 mod table;

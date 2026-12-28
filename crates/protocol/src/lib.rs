@@ -17,6 +17,10 @@
 //! `(work(r) - work(0)) - (fresh(r) - fresh(0))` together, and a call that costs far more than the
 //! others is found by comparing such sums.
 //!
+//! Landaulet does not count a function again that did not change since the last time. It compares the
+//! machine code that ran, so a driver that an interpreter runs has to name the files it is made of
+//! as `sources`: a change of one of them counts as a change of every function.
+//!
 //! Landaulet runs a function on other sizes than those described too, to find where its cost
 //! changes. They are whole numbers if those described are.
 
@@ -36,6 +40,9 @@ pub use run::{Part, Run, RunError};
 pub struct Description {
     language: String,
     functions: Vec<Function>,
+    /// The files that the functions may be made of. None if it is only the program's machine code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<String>,
 }
 
 impl Description {
@@ -45,7 +52,14 @@ impl Description {
         Self {
             language: language.to_owned(),
             functions,
+            sources: Vec::new(),
         }
+    }
+
+    /// The files whose change may change what a function costs, if the driver is more than its
+    /// machine code: the source files that an interpreter reads.
+    pub fn sources(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().map(String::as_str)
     }
 
     /// The language, in lower case: `rust`, `python`.
@@ -54,10 +68,16 @@ impl Description {
         &self.language
     }
 
-    /// The functions.
-    #[must_use]
-    pub fn functions(&self) -> &[Function] {
-        &self.functions
+    /// The functions, each with the cost it declares.
+    ///
+    /// # Errors
+    ///
+    /// When a declaration cannot be read, or has a constant without a value.
+    pub fn declared(&self) -> Result<Vec<(&Function, Declaration)>, DeclarationError> {
+        let functions = self.functions.iter();
+        functions
+            .map(|function| Ok((function, function.declaration()?)))
+            .collect()
     }
 }
 

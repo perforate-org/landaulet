@@ -11,7 +11,10 @@ fn landaulet(args: &[&str]) -> Output {
     let tool = Path::new(env!("CARGO_BIN_EXE_landaulet"));
     let driver = tool.parent().unwrap().join("examples/driver");
     let mut command = Command::new(tool);
-    command.arg("measure").args(args).arg("--").arg(driver);
+    command.args(["measure", "--anew"]).args(args);
+    command.arg("--").arg(driver);
+    // Not where the counts are that whoever runs the tests keeps.
+    command.env("XDG_CACHE_HOME", file("cache"));
     command.output().unwrap()
 }
 
@@ -205,6 +208,34 @@ fn a_guess_is_told_as_one() {
     let unsure = answer("0.6");
     assert!(!unsure.contains("to solve"), "{unsure}");
     assert!(unsure.contains("as declared"), "{unsure}");
+}
+
+#[test]
+fn what_did_not_change_is_not_counted_again() {
+    let tool = Path::new(env!("CARGO_BIN_EXE_landaulet"));
+    let original = tool.parent().unwrap().join("examples/driver");
+    let driver = file("driver");
+    std::fs::copy(original, &driver).unwrap();
+    let cache = file("cache-of-one");
+    _ = std::fs::remove_dir_all(&cache);
+    let measure = |more: &[&str]| {
+        let mut command = Command::new(tool);
+        command.args(["measure", "--only", "sum"]).args(more);
+        command.arg("--").arg(&driver).env("XDG_CACHE_HOME", &cache);
+        said(&command.output().unwrap())
+    };
+    let unchanged = "unchanged and not counted again (--anew counts them): sum\n";
+
+    let first = measure(&[]);
+    assert!(!first.contains("unchanged"), "{first}");
+    assert_eq!(measure(&[]), first.clone() + unchanged);
+    assert_eq!(measure(&["--anew"]), first);
+
+    // Another program with the same code.
+    let mut bytes = std::fs::read(&driver).unwrap();
+    bytes.push(0);
+    std::fs::write(&driver, bytes).unwrap();
+    assert_eq!(measure(&[]), first + unchanged);
 }
 
 #[test]

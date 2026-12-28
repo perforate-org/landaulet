@@ -70,6 +70,15 @@ pub(crate) fn function(
     out
 }
 
+/// Which functions were not counted again.
+pub(crate) fn as_before(functions: &[&str]) -> String {
+    if functions.is_empty() {
+        return String::new();
+    }
+    let names = functions.join(", ");
+    format!("unchanged and not counted again (--anew counts them): {names}\n")
+}
+
 /// What could be done for less, what must hold for that, and what it saves.
 fn faster(advice: &Advice) -> Vec<String> {
     let Advice {

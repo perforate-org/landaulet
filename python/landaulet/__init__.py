@@ -23,6 +23,7 @@ import functools
 import gc
 import inspect
 import json
+import os
 import re
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -195,6 +196,12 @@ def _whole(size: float) -> float:
     return int(size) if float(size).is_integer() else size
 
 
+def _sources() -> list[str]:
+    """The files of the modules read so far, whose change may change what a function costs."""
+    files = (getattr(module, "__file__", None) for module in list(sys.modules.values()))
+    return sorted({os.path.abspath(file) for file in files if file})
+
+
 class Suite:
     """The functions of a driver."""
 
@@ -209,7 +216,7 @@ class Suite:
         match arguments:
             case ["describe"]:
                 functions = [bench.describe() for bench in self._benches.values()]
-                return json.dumps({"language": "python", "functions": functions})
+                return json.dumps({"language": "python", "functions": functions, "sources": _sources()})
             case ["run", name, ("average" | "worst" | "amortized") as case, ("fresh" | "work") as part, rounds, *sizes]:
                 if name not in self._benches:
                     raise SystemExit(f"no function `{name}`")

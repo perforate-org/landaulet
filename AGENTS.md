@@ -8,7 +8,8 @@ Code, comments, commit messages and pull requests are in English.
   It knows of no programming language and of no way to count a cost.
 - `crates/protocol`: what a driver, a program in any language, tells landaulet, and what landaulet
   asks of it.
-- `crates/cli`: the `landaulet` command, which counts with Valgrind. `costs/` has the costs of the
+- `crates/cli`: the `landaulet` command, which counts with Valgrind. `measured/count` keeps the
+  counts and tells by the machine code which still hold. `costs/` has the costs of the
   standard libraries, and `advice/` what to call instead of them,
   and the best ways to solve well-known problems.
 - `crates/rust` and `crates/macros`: a driver's part in Rust. `python`: the same in Python.

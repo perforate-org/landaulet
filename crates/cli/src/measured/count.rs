@@ -1,0 +1,298 @@
+//! Counting the instructions of a driver's runs.
+
+mod history;
+mod image;
+mod memory;
+mod past;
+mod trace;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+
+use landaulet_core::{Case, Sizes};
+use landaulet_protocol::{Description, Function, Part, Run};
+
+use crate::Failure;
+use past::Past;
+use trace::Trace;
+
+pub(crate) use past::Before;
+
+/// Has the C library copy and fill memory with the same instructions whatever the length and the
+/// machine's caches. Left to itself it changes to `rep movsb` at some length, each byte of which
+/// Valgrind counts as an instruction.
+const COPYING: &str = "glibc.cpu.x86_rep_movsb_threshold=0x7fffffffffff:\
+    glibc.cpu.x86_rep_stosb_threshold=0x7fffffffffff:\
+    glibc.cpu.x86_non_temporal_threshold=0x0fffffffffffffff";
+
+/// The program that holds the functions.
+pub(crate) struct Driver {
+    program: String,
+    arguments: Vec<String>,
+}
+
+/// A driver whose runs are counted, unless they were before and nothing changed since.
+pub(crate) struct Counting<'a> {
+    driver: &'a Driver,
+    past: Past,
+    /// The runs counted: sums of calls in a row all start from the same.
+    counted: Mutex<BTreeMap<Vec<String>, u64>>,
+}
+
+impl Driver {
+    pub(crate) fn new(program: String, arguments: Vec<String>) -> Self {
+        Self { program, arguments }
+    }
+
+    /// The functions it holds.
+    pub(crate) fn describe(&self) -> Result<Description, Failure> {
+        let output = Command::new(&self.program)
+            .args(&self.arguments)
+            .arg("describe")
+            .output()
+            .map_err(|error| format!("`{}` does not start: {error}", self.program))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("`{} describe` failed: {said}", self.program).into());
+        }
+        let read = serde_json::from_slice(&output.stdout);
+        Ok(read.map_err(|error| format!("`{} describe`: {error}", self.program))?)
+    }
+
+    /// Readies counting its runs.
+    pub(crate) fn counting(
+        &self,
+        description: &Description,
+        before: Before,
+    ) -> Result<Counting<'_>, Failure> {
+        let words = [&self.program].into_iter().chain(&self.arguments);
+        let words: Vec<_> = words.cloned().collect();
+        let sources = description.sources().map(PathBuf::from).collect();
+        Ok(Counting {
+            driver: self,
+            past: Past::open(&words, sources, before)?,
+            counted: Mutex::default(),
+        })
+    }
+}
+
+/// A file for callgrind to write to, gone when dropped.
+struct Written(PathBuf);
+
+impl Written {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("landaulet-{}-{number}", std::process::id());
+        Self(std::env::temp_dir().join(name))
+    }
+}
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        // What is left behind is only a file among the temporary ones.
+        _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl Counting<'_> {
+    /// Finds out which of what was counted before still holds for these functions.
+    pub(crate) fn recall(&self, functions: &[&Function]) -> Result<(), String> {
+        let count = |runs: &str| self.count_all(&Runs::read(runs)?).ok();
+        at_once(functions, |function| {
+            self.past.recall(function.name(), count);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Whether all that was asked of a function was counted before.
+    pub(crate) fn is_as_before(&self, function: &str) -> bool {
+        self.past.is_all(function)
+    }
+
+    /// Keeps what was counted for the next time.
+    pub(crate) fn keep(&self) -> std::io::Result<()> {
+        self.past.close()
+    }
+
+    /// The instructions of a whole run of the program, the same for every run of a program that
+    /// does the same.
+    fn count(&self, run: &Run) -> Result<u64, String> {
+        let counted = || self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        let arguments = run.to_args();
+        if let Some(count) = counted().get(&arguments) {
+            return Ok(*count);
+        }
+        let count = self.count_anew(run.function(), &arguments)?;
+        counted().insert(arguments, count);
+        Ok(count)
+    }
+
+    fn count_anew(&self, function: &str, run: &[String]) -> Result<u64, String> {
+        let written = self.past.wants_trace().then(Written::new);
+        let to = written
+            .as_ref()
+            .map_or("/dev/null".into(), |file| file.0.clone());
+        let output = Command::new("valgrind")
+            .args(["--tool=callgrind", "--dump-instr=yes", "--demangle=no"])
+            .arg(format!("--callgrind-out-file={}", to.display()))
+            .arg(&self.driver.program)
+            .args(&self.driver.arguments)
+            .args(run)
+            .env("GLIBC_TUNABLES", COPYING)
+            // Python seeds the hashes of strings at random.
+            .env("PYTHONHASHSEED", "0")
+            .output()
+            .map_err(|error| format!("`valgrind` does not start: {error}"))?;
+        let said = String::from_utf8_lossy(&output.stderr);
+        let count = said.lines().find_map(|line| {
+            let (_, count) = line.split_once("Collected : ")?;
+            count.trim().parse().ok()
+        });
+        let failed = || format!("`{}` failed: {said}", run.join(" "));
+        let count = count
+            .filter(|_| output.status.success())
+            .ok_or_else(failed)?;
+        if let Some(file) = &written {
+            let text = std::fs::read(&file.0).map_err(|error| error.to_string())?;
+            let trace = Trace::read(&String::from_utf8_lossy(&text));
+            let trace = trace.ok_or("what callgrind wrote cannot be read")?;
+            self.past.add(function, trace);
+        }
+        Ok(count)
+    }
+}
+
+/// One cost to find.
+pub(crate) enum Job<'a> {
+    /// What a call of the function costs on an input.
+    Call(&'a Function, Case, Sizes),
+    /// What the first calls in a row cost together.
+    Row(&'a Function, u32),
+}
+
+/// Finds the costs, several at a time: they are counts of instructions, so neighbours do not
+/// disturb them.
+pub(crate) fn costs(counting: &Counting<'_>, jobs: &[Job<'_>]) -> Result<Vec<f64>, String> {
+    at_once(jobs, |job| counting.cost(job))
+}
+
+/// Does the work on all items, on all processors, and gives the results in the same order.
+fn at_once<T: Sync, R: Send>(
+    items: &[T],
+    work: impl Fn(&T) -> Result<R, String> + Sync,
+) -> Result<Vec<R>, String> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        while let Some((at, item)) = {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            items.get(at).map(|item| (at, item))
+        } {
+            done.push((at, work(item)?));
+        }
+        Ok::<_, String>(done)
+    };
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    let mut results = Vec::new();
+    thread::scope(|scope| {
+        let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+        for worker in workers {
+            let done = worker.join().map_err(|_| "a worker panicked".to_owned())?;
+            results.extend(done?);
+        }
+        Ok::<_, String>(())
+    })?;
+    results.sort_by_key(|(at, _)| *at);
+    Ok(results.into_iter().map(|(_, result)| result).collect())
+}
+
+/// Two numbers of rounds of a function on an input. What the runs differ by is what the rounds from
+/// the one to the other cost.
+struct Runs {
+    /// The one with more rounds, calling the function.
+    longer: Run,
+    from: u32,
+}
+
+impl Runs {
+    fn new(job: &Job<'_>) -> Self {
+        let (function, case, sizes, from, to) = match job {
+            Job::Call(function, case, sizes) => {
+                let rounds = function.rounds().max(1);
+                let to = rounds.saturating_mul(2);
+                (function, *case, sizes.clone(), rounds, to)
+            }
+            Job::Row(function, calls) => (function, Case::Amortized, Sizes::default(), 0, *calls),
+        };
+        Self {
+            longer: Run::new(function.name(), case, Part::Work, to, sizes),
+            from,
+        }
+    }
+
+    /// The runs in a text that [`read`](Self::read) reads.
+    fn written(&self) -> String {
+        serde_json::json!([self.from, self.longer.to_args()]).to_string()
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let (from, longer): (u32, Vec<String>) = serde_json::from_str(text).ok()?;
+        Some(Self {
+            longer: Run::from_args(&longer).ok()?,
+            from,
+        })
+    }
+
+    fn with(&self, part: Part, rounds: u32) -> Run {
+        let run = &self.longer;
+        Run::new(
+            run.function(),
+            run.case(),
+            part,
+            rounds,
+            run.sizes().clone(),
+        )
+    }
+}
+
+impl Counting<'_> {
+    /// See the documentation of `landaulet_protocol`.
+    fn count_all(&self, runs: &Runs) -> Result<f64, String> {
+        let more = |part| -> Result<f64, String> {
+            let count = |rounds| self.count(&runs.with(part, rounds)).map(float);
+            Ok(count(runs.longer.rounds())? - count(runs.from)?)
+        };
+        Ok(more(Part::Work)? - more(Part::Fresh)?)
+    }
+
+    fn cost(&self, job: &Job<'_>) -> Result<f64, String> {
+        let runs = Runs::new(job);
+        let (function, written) = (runs.longer.function(), runs.written());
+        let cost = if let Some(cost) = self.past.cost(function, &written) {
+            cost
+        } else {
+            let cost = self.count_all(&runs)?;
+            self.past.learn(function, written, cost);
+            cost
+        };
+        Ok(match job {
+            Job::Call(function, ..) => cost / f64::from(function.rounds().max(1)),
+            Job::Row(..) => cost,
+        })
+    }
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "a count past 2^53 would take months to reach"
+)]
+fn float(count: u64) -> f64 {
+    count as f64
+}

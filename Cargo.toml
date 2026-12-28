@@ -8,6 +8,8 @@ version = "0.0.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/perforate-org/landaulet"
 rust-version = "1.88"
+# Not on crates.io yet.
+publish = false
 
 [workspace.dependencies]
 landaulet = { path = "crates/rust" }

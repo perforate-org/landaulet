@@ -62,12 +62,9 @@ fn a_function_dearer_than_recorded_fails() {
     assert_eq!(output.status.code(), Some(0), "{}", said(&output));
 
     let text = std::fs::read_to_string(&record).unwrap();
-    // The formula measured comes after the one declared.
-    let cost = text
-        .lines()
-        .rfind(|line| line.contains(r#""cost""#))
-        .unwrap();
-    std::fs::write(&record, text.replace(cost, r#""cost": "n""#)).unwrap();
+    let mut costs: serde_json::Value = serde_json::from_str(&text).unwrap();
+    costs["functions"]["sum"]["average"]["measured"]["n = 256"] = 100.into();
+    std::fs::write(&record, costs.to_string()).unwrap();
     let output = landaulet(&["--only", "sum", "--against", path]);
     assert_eq!(output.status.code(), Some(1), "{}", said(&output));
     assert!(

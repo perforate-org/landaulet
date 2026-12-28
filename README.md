@@ -51,6 +51,18 @@ input of each function, and at which sizes. In Python it looks much the same:
 PYTHONPATH=python target/release/landaulet measure -- python3 python/examples/lookup.py
 ```
 
+To measure your own functions, install the command, depend on the library, and write a driver. None
+of it is on crates.io yet:
+
+```sh
+cargo install --locked --git https://github.com/perforate-org/landaulet landaulet-cli
+cargo add --git https://github.com/perforate-org/landaulet landaulet
+```
+
+The attribute changes nothing in the function: only the driver reads it. A library that wants no
+new dependency can leave its functions as they are and declare their costs in the driver, with
+`Declared::new("Graph::degree", "1, worst: ?")`.
+
 ## Declaring a cost
 
 | | |
@@ -117,6 +129,9 @@ what a cache miss costs, so it is no measure of time.
 landaulet measure --record costs.json -- path/to/driver    # writes the costs down
 landaulet measure --against costs.json -- path/to/driver   # fails when one is over 5% dearer
 ```
+
+The file keeps every measurement. Each is set against the one of the same sizes, so measure both on
+the same system: the compiler and the C library are part of what a function costs.
 
 If the costs were counted elsewhere, as the fuel of a Wasm runtime, `landaulet fit table.tsv` finds
 the formulas. The table has a line for each measurement: the function, its sizes and last the cost,

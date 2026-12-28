@@ -190,7 +190,8 @@ impl Series<'_> {
     }
 }
 
-/// The inputs with one on each side of where a part of the range ends, if any are.
+/// The inputs with one on each side of where a part of the range ends, if any are. Where a part ends
+/// is often where a structure is full: the one before shows whether the last is dearer by itself.
 fn with_both_sides(mut inputs: Vec<Sizes>, end: &End) -> Vec<Sizes> {
     let size = |sizes: &Sizes| sizes.get(end.size());
     let named: Vec<_> = inputs.iter().filter_map(size).collect();
@@ -199,7 +200,8 @@ fn with_both_sides(mut inputs: Vec<Sizes>, end: &End) -> Vec<Sizes> {
     if !reached || named.iter().any(|size| size.fract() > 0.0) {
         return inputs;
     }
-    for side in [last, next] {
+    let before = named.iter().any(|size| *size < last).then_some(last - 1.0);
+    for side in before.into_iter().chain([last, next]) {
         for input in inputs.clone() {
             let with = |(name, size)| (name, if name == end.size() { side } else { size });
             let input: Sizes = input.iter().map(with).collect();

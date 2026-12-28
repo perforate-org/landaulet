@@ -80,6 +80,17 @@ fn cuts_the_range_where_the_growth_changes() {
         .map(|part| part.shape().closest().unwrap().cost().to_string())
         .collect();
     assert_eq!(shown, ["12 * n + 600", "1100"]);
+    let at = |n: f64| Sizes::from_iter([("n", n)]);
+    let has = |n| {
+        parts
+            .iter()
+            .map(|part| part.has(&at(n)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!([has(1.0), has(64.0)], [[true, false], [true, false]]);
+    assert_eq!([has(128.0), has(65536.0)], [[false, true], [false, true]]);
+    assert_eq!([has(100.0), has(0.5)], [[false, false], [false, false]]);
+    assert!(!parts[0].has(&Sizes::from_iter([("m", 1.0)])));
     assert_eq!(parts[0].to().get("n"), Some(64.0));
     assert_eq!(parts[1].from().get("n"), Some(128.0));
 }
@@ -252,6 +263,117 @@ fn a_term_that_adds_next_to_nothing_is_no_growth() {
     assert_eq!(order("10 * m + 4 * n + 2000"), "O(n + m)");
 }
 
+#[test]
+fn if_the_size_after_the_largest_is_cheaper_each_is_compared_with_one_beside_it() {
+    let point = |n: f64, cost| Point::new(Sizes::from_iter([("n", n)]), cost);
+    let after_first = |first, cost| {
+        let mut costs = [1300.0; 20];
+        costs[0] = first;
+        let mut points = doubling(&costs);
+        points.push(point(2f64.powi(19) + 1.0, cost));
+        let sizes = beside(&points).unwrap();
+        let sizes: Vec<_> = sizes.iter().map(|sizes| sizes.get("n").unwrap()).collect();
+        sizes
+    };
+    let after = |cost| after_first(1300.0, cost);
+    assert_eq!(after(1300.0), []);
+    assert_eq!(after(1190.0), []);
+    // Too little for the formula to notice, and yet the last is the only one that has a neighbour.
+    let mut beside: Vec<_> = (2..19).map(|by| 2f64.powi(by) + 1.0).collect();
+    beside.push(2f64.powi(19) - 1.0);
+    assert_eq!(after(1175.0), beside);
+    // No input is smaller than 1, and 1290 is the usual.
+    beside.pop();
+    assert_eq!(after_first(9000.0, 1290.0), beside);
+}
+
+#[test]
+fn a_bound_is_about_what_the_larger_half_follows() {
+    let whole = cost("10 * n + 2000");
+    // The smaller ones, up to 32 of 1024, cost a tenth less.
+    let shares = [vec![0.9; 6], vec![1.0; 5]].concat();
+    let points = along("10 * n + 2000", 0, 10);
+    let points: Vec<_> = points
+        .iter()
+        .zip(shares)
+        .map(|(point, by)| Point::new(point.sizes().clone(), point.cost() * by))
+        .collect();
+    let n = cost("n").order();
+    let bound = Bound::find(&points, &n).unwrap().unwrap();
+    for (found, share) in [(bound.least(), 0.9), (bound.most(), 1.0)] {
+        for point in &points {
+            let off = found.eval(point.sizes()).unwrap() / whole.eval(point.sizes()).unwrap();
+            assert!((off - share).abs() < 1e-6, "{bound:?}");
+        }
+    }
+}
+
+#[test]
+fn a_peak_costs_more_than_both_its_neighbours() {
+    let points = [(7.0, 100.0), (8.0, 200.0), (9.0, 100.0)];
+    let count = |points: &[(f64, f64)]| {
+        let points = points.iter();
+        let points: Vec<_> = points
+            .map(|(n, cost)| Point::new(Sizes::from_iter([("n", *n)]), *cost))
+            .collect();
+        peaks(&points).1.len()
+    };
+    assert_eq!(count(&points), 1);
+    assert_eq!(
+        count(&[points[0], points[1], (9.0, 250.0), (10.0, 260.0)]),
+        0
+    );
+    // What comes after it is not known.
+    assert_eq!(count(&[points[0], points[1], (16.0, 100.0)]), 0);
+    assert_eq!(count(&points[..2]), 1);
+    // As much as the one that makes a peak, and no more.
+    assert_eq!(count(&[points[0], (8.0, 110.0), points[2]]), 0);
+}
+
+#[test]
+fn growth_is_looked_for_in_even_steps_of_the_logarithm() {
+    let points = [(1.0, 900.0), (16.0, 500.0), (256.0, 450.0), (4096.0, 10.0)];
+    let points = points.map(|(n, cost)| Point::new(Sizes::from_iter([("n", n)]), cost));
+    let next = between(&points).unwrap();
+    let next: Vec<_> = next.iter().map(|sizes| sizes.get("n").unwrap()).collect();
+    assert_eq!(next, [4.0, 64.0, 1024.0]);
+}
+
+#[test]
+fn two_in_a_row_between_peaks_tell_whether_a_remainder_matters() {
+    let asked = |usual: &[f64], peaks: &[f64]| -> Vec<_> {
+        let points = |sizes: &[f64]| -> Vec<_> {
+            let points = sizes.iter();
+            points
+                .map(|n| Point::new(Sizes::from_iter([("n", *n)]), 1.0))
+                .collect()
+        };
+        let wanted = apart(&points(usual), &points(peaks));
+        wanted.iter().map(|sizes| sizes.get("n").unwrap()).collect()
+    };
+    let between = [32.0, 33.0, 128.0, 129.0];
+    for usual in [
+        &[2.0, 4.0, 6.0],
+        &[1.0, 3.0, 5.0],
+        &[1.0, 2.0, 3.0],
+        &[2.0, 4.0, 5.0],
+    ] {
+        assert_eq!(asked(usual, &[16.0, 64.0, 256.0]), between, "{usual:?}");
+    }
+    assert_eq!(asked(&[1.0, 2.0, 3.0, 4.0], &[16.0, 64.0, 256.0]), []);
+    assert_eq!(asked(&[], &[4.0, 6.0]), [5.0]);
+    assert_eq!(asked(&[], &[4.0, 5.0]), []);
+}
+
+#[test]
+fn a_size_that_stays_the_same_is_kept_as_it_is() {
+    let point = |n: f64| Point::new(Sizes::from_iter([("n", n), ("k", 5.0)]), 9.0 * n + 40.0);
+    let points = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0].map(point);
+    assert_eq!(found(&points), "9 * n + 40");
+    let after = Sizes::from_iter([("n", 33.0), ("k", 5.0)]);
+    assert_eq!(beside(&points).unwrap(), [after]);
+}
+
 /// The costs at 1, 2, 4 and so on.
 fn doubling(costs: &[f64]) -> Vec<Point> {
     let sizes = (0..).map(|by| Sizes::from_iter([("n", 2f64.powi(by))]));
@@ -399,6 +521,23 @@ fn even_and_odd_sizes_are_told_apart_only_where_that_is_what_matters() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(wanted.join(" "), "");
+}
+
+#[test]
+fn a_remainder_matters_only_if_enough_inputs_say_so() {
+    let is_split = |even: &[i32], odd: &[i32]| {
+        let points = by_parity(&[even, odd].concat(), "5 * n", "12");
+        !split(&points).unwrap().is_empty()
+    };
+    let (even, odd) = ([20, 24, 40, 44, 50], [21, 25, 41, 45, 51]);
+    assert!(is_split(&even, &odd));
+    assert!(!is_split(&even[1..], &odd));
+    assert!(!is_split(&even, &odd[1..]));
+    // Where many a structure is full, and right beside it, they do not count.
+    assert!(is_split(&[16, 32, 20, 24, 40], &odd));
+    assert!(!is_split(&[16, 32, 64, 20, 24], &odd));
+    assert!(is_split(&even, &[17, 33, 21, 25, 41]));
+    assert!(!is_split(&even, &[17, 33, 65, 21, 25]));
 }
 
 /// Every way to grow with one size that landaulet tells from the others.

@@ -51,6 +51,8 @@ fn what_cannot_be_read_is_refused() {
         "f(n)^2",
         "1.2.3",
         "n * -",
+        "log(n, m)",
+        "sqrt()",
     ] {
         assert!(text.parse::<Formula>().is_err(), "{text}");
     }

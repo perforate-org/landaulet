@@ -63,6 +63,12 @@ fn a_mean_of_two_terms_is_within_their_sum() {
     for (term, sum, is_within) in [
         ("n * m", "n^2 + m^2", true),
         ("n * m * log2(n)", "n^2 + m^2", false),
+        (
+            "m * log2(m) * log2(n)",
+            "m * sqrt(m) + sqrt(n) * log2(n)^2",
+            true,
+        ),
+        ("n * log2(n) * sqrt(m) * log2(m)", "n^2 * sqrt(n) + m", true),
         ("n * m * log2(n)", "n^2 * log2(n)^2 + m^2", true),
         ("n * m * log2(n)", "n^2 * log2(n) + m^2", false),
         ("n^2 * m", "n^3 + m^3", true),

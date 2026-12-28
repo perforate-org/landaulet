@@ -290,20 +290,22 @@ fn if_the_size_after_the_largest_is_cheaper_each_is_compared_with_one_beside_it(
 #[test]
 fn a_bound_is_about_what_the_larger_half_follows() {
     let whole = cost("10 * n + 2000");
-    // The smaller ones, up to 32 of 1024, cost a tenth less.
     let shares = [vec![0.9; 6], vec![1.0; 5]].concat();
-    let points = along("10 * n + 2000", 0, 10);
-    let points: Vec<_> = points
-        .iter()
-        .zip(shares)
-        .map(|(point, by)| Point::new(point.sizes().clone(), point.cost() * by))
-        .collect();
     let n = cost("n").order();
-    let bound = Bound::find(&points, &n).unwrap().unwrap();
-    for (found, share) in [(bound.least(), 0.9), (bound.most(), 1.0)] {
-        for point in &points {
-            let off = found.eval(point.sizes()).unwrap() / whole.eval(point.sizes()).unwrap();
-            assert!((off - share).abs() < 1e-6, "{bound:?}");
+    // The smaller ones, up to 32 of 1024 or 256 of 8192, cost a tenth less.
+    for (from, to) in [(0, 10), (3, 13)] {
+        let points = along("10 * n + 2000", from, to);
+        let points: Vec<_> = points
+            .iter()
+            .zip(&shares)
+            .map(|(point, by)| Point::new(point.sizes().clone(), point.cost() * by))
+            .collect();
+        let bound = Bound::find(&points, &n).unwrap().unwrap();
+        for (found, share) in [(bound.least(), 0.9), (bound.most(), 1.0)] {
+            for point in &points {
+                let off = found.eval(point.sizes()).unwrap() / whole.eval(point.sizes()).unwrap();
+                assert!((off - share).abs() < 1e-6, "{bound:?}");
+            }
         }
     }
 }

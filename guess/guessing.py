@@ -13,6 +13,7 @@ import itertools
 import json
 import sys
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 
 QUESTION = (
     "Which problem does this function solve? What counts is what it returns or changes, "
@@ -20,6 +21,9 @@ QUESTION = (
 )
 NOTHING = "nothing"
 NOTHING_MEANS = "does something else than all of these"
+
+# How many functions to ask about side by side.
+AT_ONCE = 8
 
 # How many of a group go on to the last question.
 KEPT = 3
@@ -70,9 +74,12 @@ def _ask_all(
 
 def main(ask: Ask, most: int = 255) -> None:
     asked = json.load(sys.stdin)
-    guesses = {}
-    for name, code in asked["functions"].items():
-        problem, probability = guess(ask, code, asked["problems"], most)
-        if problem != NOTHING:
-            guesses[name] = {"problem": problem, "probability": probability}
+    functions = asked["functions"]
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        told = pool.map(lambda code: guess(ask, code, asked["problems"], most), functions.values())
+        guesses = {
+            name: {"problem": problem, "probability": probability}
+            for name, (problem, probability) in zip(functions, told)
+            if problem != NOTHING
+        }
     json.dump(guesses, sys.stdout)

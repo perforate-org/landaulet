@@ -221,8 +221,11 @@ way, elsewhere or on your machine:
 
 A model that chooses among fewer options than there are problems is asked in groups. For one that is
 asked in another way, write [a program that answers the same questions](crates/protocol/src/guess.rs).
-`python3 guess/check.py python3 guess/systemone.py` tells how often a model is right, over functions
-whose problem is known.
+
+`python3 guess/check.py python3 guess/systemone.py` tells how often a model is right, over 55
+functions, 12 of which solve no known problem. In December 2026, `jev-1.16` named the problem of all
+the other 43 and of none of the 12. It was sure of the right one for 38 of 54 pieces of code from
+cp-algorithms, and wrong about 2 of 500 functions of Python's standard library.
 
 ## Checking for changes
 

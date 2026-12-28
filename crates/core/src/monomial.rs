@@ -35,7 +35,7 @@ impl fmt::Display for Sizes {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (at, (name, size)) in self.iter().enumerate() {
             let comma = if at == 0 { "" } else { ", " };
-            write!(out, "{comma}{name}={size}")?;
+            write!(out, "{comma}{name} = {size}")?;
         }
         Ok(())
     }
@@ -152,7 +152,7 @@ impl Monomial {
     }
 
     /// Each size with how often the product holds its square root and its logarithm.
-    pub(super) fn factors(&self) -> impl Iterator<Item = (&str, u32, u32)> {
+    pub(crate) fn factors(&self) -> impl Iterator<Item = (&str, u32, u32)> {
         self.0
             .iter()
             .map(|(name, power)| (name.as_str(), power.halves, power.logs))

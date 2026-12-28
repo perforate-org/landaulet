@@ -1,80 +1,21 @@
-//! Setting what functions cost against what they declare.
+//! Measuring a driver's functions and checking what they cost.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use landaulet_core::{
-    Call, Case, Cost, Declaration, ExpandError, Explained, Fit, Formula, Order, Piece, Point,
-    Shape, Sizes, TOLERANCE, Worst, explain, pieces,
-};
+use landaulet_core::{Case, Declaration, Sizes};
 
-use crate::Failure;
 use crate::args::{File, Measure};
-use crate::count::{Measured, count};
-use crate::record::{Entry, Range, Record};
-use crate::report;
-
-/// How much dearer, as a share of the cost recorded, a function may become.
-const DRIFT: f64 = 0.05;
+use crate::finding::Finding;
+use crate::known::Known;
+use crate::limits::Limit;
+use crate::record::{Entry, Record};
+use crate::{Failure, measured, report};
 
 /// Whether every function costs what it declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Holds,
     Broken,
-}
-
-/// How the measurements in a case stand to the order declared for it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Verdict {
-    /// The cost grows as declared, or slower.
-    Holds,
-    /// Some of the formulas that the measurements allow do, others do not; or none follows them.
-    Unclear,
-    /// It grows faster than this.
-    Exceeds(Order),
-    /// The order declared cannot be told.
-    Untold(String),
-    /// None is declared.
-    Undeclared,
-}
-
-/// What was found of a function in one case.
-pub(crate) struct Finding {
-    pub(crate) case: Case,
-    pub(crate) points: Vec<Point>,
-    pub(crate) pieces: Vec<Piece>,
-    pub(crate) verdict: Verdict,
-    /// The formula declared, filled in with what the functions called cost, where that is known.
-    pub(crate) explained: Option<Explained>,
-    /// Where it costs more than recorded, the inputs and by what share.
-    pub(crate) dearer: Vec<(Sizes, f64)>,
-}
-
-impl Finding {
-    /// The formula declared, where the measurements alone point to none and it follows them.
-    pub(crate) fn declared(&self) -> Option<&Explained> {
-        let shape = self.pieces.last()?.shape();
-        let told = matches!(shape, Shape::Known(_));
-        self.explained
-            .as_ref()
-            .filter(|explained| !told && explained.error() <= TOLERANCE)
-    }
-
-    /// What to keep of the cost.
-    fn ranges(&self) -> Vec<Range> {
-        match (self.declared(), self.pieces.last()) {
-            (Some(explained), Some(last)) => vec![Range::new(last.to(), explained.cost())],
-            _ => self.pieces.iter().filter_map(Range::of).collect(),
-        }
-    }
-
-    fn outcome(&self) -> Outcome {
-        match self.verdict {
-            Verdict::Exceeds(_) | Verdict::Untold(_) => Outcome::Broken,
-            _ if !self.dearer.is_empty() => Outcome::Broken,
-            Verdict::Holds | Verdict::Unclear | Verdict::Undeclared => Outcome::Holds,
-        }
-    }
 }
 
 /// Measures a driver's functions and reports what they cost.
@@ -108,8 +49,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         return Err("the driver has no such function".into());
     }
     let functions = callees_first(functions, |(_, declaration)| declaration);
-    let chosen: Vec<_> = functions.iter().map(|(function, _)| *function).collect();
-    let measured = count(&measure.driver, &chosen)?;
+    let measured = measured::all(&measure.driver, &functions)?;
 
     let mut outcome = Outcome::Holds;
     let mut record = match &measure.file {
@@ -125,21 +65,23 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             _ => None,
         };
         let findings = known.find(declaration, &measured, before)?;
-        print!("{}", report::function(declaration, &findings));
-        if findings
-            .iter()
-            .any(|finding| finding.outcome() == Outcome::Broken)
-        {
+        let limits = Limit::all(declaration, &findings);
+        print!("{}", report::function(declaration, &findings, &limits));
+        let of_findings = findings.iter().map(Finding::outcome);
+        let mut outcomes = of_findings.chain(limits.iter().map(Limit::outcome));
+        if outcomes.any(|outcome| outcome == Outcome::Broken) {
             outcome = Outcome::Broken;
         }
         let ranges = |case| {
             let of_case = findings.iter().filter(move |finding| finding.case == case);
-            of_case.flat_map(Finding::ranges).collect()
+            let ranges = of_case.map(Finding::ranges);
+            Ok::<_, Failure>(ranges.collect::<Result<Vec<_>, _>>()?.concat())
         };
         let entry = Entry {
             declares: function.declared().clone(),
-            average: ranges(Case::Average),
-            worst: ranges(Case::Worst),
+            average: ranges(Case::Average)?,
+            worst: ranges(Case::Worst)?,
+            amortized: ranges(Case::Amortized)?,
         };
         known.learn(function.name(), entry.clone())?;
         record.functions.insert(function.name().to_owned(), entry);
@@ -148,171 +90,6 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         record.write(path)?;
     }
     Ok(outcome)
-}
-
-/// What is known of functions: the driver's own, the recorded and the standard library's.
-#[derive(Default)]
-struct Known {
-    declarations: BTreeMap<String, Declaration>,
-    costs: BTreeMap<String, Entry>,
-}
-
-impl Known {
-    fn declare(&mut self, declaration: Declaration) {
-        self.declarations
-            .insert(declaration.name().to_owned(), declaration);
-    }
-
-    fn learn(&mut self, name: &str, entry: Entry) -> Result<(), Failure> {
-        self.declare(entry.declares.read(name)?.on(entry.sizes()));
-        self.costs.insert(name.to_owned(), entry);
-        Ok(())
-    }
-
-    fn find(
-        &self,
-        declaration: &Declaration,
-        measured: &Measured,
-        before: Option<&Entry>,
-    ) -> Result<Vec<Finding>, Failure> {
-        let mut findings = Vec::new();
-        let cases = [
-            (Case::Average, &measured.average),
-            (Case::Worst, &measured.worst),
-        ];
-        for (case, points) in cases {
-            if points.is_empty() {
-                continue;
-            }
-            let pieces = pieces(points)?;
-            let explained = self.explain(declaration, case, points)?;
-            findings.push(Finding {
-                case,
-                verdict: self.verdict(declaration, case, &pieces, explained.as_ref()),
-                explained,
-                points: points.clone(),
-                dearer: before.map_or(Ok(Vec::new()), |entry| dearer(entry, case, points))?,
-                pieces,
-            });
-        }
-        Ok(findings)
-    }
-
-    /// The last part of the range speaks for large inputs.
-    fn verdict(
-        &self,
-        declaration: &Declaration,
-        case: Case,
-        pieces: &[Piece],
-        explained: Option<&Explained>,
-    ) -> Verdict {
-        if case == Case::Worst && *declaration.worst() == Worst::Unknown {
-            return Verdict::Undeclared;
-        }
-        let find = |name: &str| self.declarations.get(name);
-        let declared = match declaration.expand(case, &find) {
-            Ok(cost) => cost.order(),
-            Err(error) => return Verdict::Untold(error.to_string()),
-        };
-        let Some(shape) = pieces.last().map(Piece::shape) else {
-            return Verdict::Unclear;
-        };
-        if let Shape::Unfit(_) = shape {
-            // Too many terms or sizes to find the formula, yet not to check the one declared.
-            return match explained {
-                Some(explained) if explained.error() <= TOLERANCE => Verdict::Holds,
-                _ => Verdict::Unclear,
-            };
-        }
-        let allowed = shape.allowed().iter();
-        let within = |fit: &Fit| fit.cost().order().is_within(&declared);
-        match allowed.clone().filter(|fit| within(fit)).count() {
-            0 => Verdict::Exceeds(declared),
-            count if count == allowed.len() => Verdict::Holds,
-            _ => Verdict::Unclear,
-        }
-    }
-
-    /// Splits the cost into the functions called and the rest, where the former have all been
-    /// measured.
-    fn explain(
-        &self,
-        declaration: &Declaration,
-        case: Case,
-        points: &[Point],
-    ) -> Result<Option<Explained>, Failure> {
-        let Some(formula) = declaration.formula(case) else {
-            return Ok(None);
-        };
-        let Ok(calls) = self.called(formula, case) else {
-            return Ok(None);
-        };
-        let called = |sizes: &Sizes| -> Result<f64, Failure> {
-            // Each function called on an input of the sizes it is given there.
-            let mut sum = 0.0;
-            for call in formula.calls() {
-                let given = call.sizes().iter().map(|size| size.eval(sizes));
-                let given = given.collect::<Result<Vec<_>, _>>()?;
-                let callee = self.declarations.get(call.name());
-                let names = callee.map(Declaration::sizes).unwrap_or_default();
-                let given: Sizes = names.into_iter().zip(given).collect();
-                let entry = self.costs.get(call.name());
-                let case = self.charged(call, case);
-                let near = entry.and_then(|entry| entry.at(case, &given)?.eval(&given).ok());
-                // The formula may leave out a size that only matters to a small input.
-                let large = || {
-                    entry
-                        .and_then(|entry| entry.at_large(case))
-                        .unwrap_or_default()
-                };
-                let cost = near.map_or_else(|| large().eval(&given), Ok)?;
-                sum += call.times().eval(sizes)? * cost;
-            }
-            Ok(sum)
-        };
-        explain(formula, calls, called, points).map(Some)
-    }
-
-    /// What the functions called cost together.
-    fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
-        let mut sum = Cost::default();
-        for call in formula.calls() {
-            let unknown = || ExpandError::Unknown(call.name().to_owned());
-            let callee = self.declarations.get(call.name()).ok_or_else(unknown)?;
-            let entry = self.costs.get(call.name()).ok_or_else(unknown)?;
-            let cost = entry
-                .at_large(self.charged(call, case))
-                .ok_or_else(unknown)?;
-            sum = sum.plus(&call.times().times(&callee.at_call(call, &cost)?));
-        }
-        Ok(sum)
-    }
-
-    /// The case whose measurements say what a call costs: many calls in a row were measured in a
-    /// row as well.
-    fn charged(&self, call: &Call, case: Case) -> Case {
-        let callee = self.declarations.get(call.name());
-        if callee.is_some_and(|callee| callee.amortizes(call)) {
-            Case::Average
-        } else {
-            case
-        }
-    }
-}
-
-/// The inputs on which a function costs more than recorded.
-fn dearer(entry: &Entry, case: Case, points: &[Point]) -> Result<Vec<(Sizes, f64)>, Failure> {
-    let mut dearer = Vec::new();
-    for point in points {
-        let Some(cost) = entry.at(case, point.sizes()) else {
-            continue;
-        };
-        let by = point.cost() / cost.eval(point.sizes())?.max(1.0) - 1.0;
-        if by > DRIFT {
-            dearer.push((point.sizes().clone(), by));
-        }
-    }
-    Ok(dearer)
 }
 
 /// The functions in an order in which each comes after those it calls.

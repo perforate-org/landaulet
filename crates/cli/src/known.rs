@@ -1,0 +1,198 @@
+//! What functions are known to cost, and what that says of the ones that call them.
+
+use std::collections::BTreeMap;
+
+use landaulet_core::{
+    Bound, Call, Case, Cost, Declaration, ExpandError, Explained, Fit, Formula, Order, Piece,
+    Point, Sizes, TOLERANCE, explain, peaks, pieces,
+};
+
+use crate::Failure;
+use crate::finding::{Finding, Part, Verdict, dearer};
+use crate::measured::Measured;
+use crate::record::Entry;
+
+/// What is known of functions: the driver's own, the recorded and the standard library's.
+#[derive(Default)]
+pub(crate) struct Known {
+    declarations: BTreeMap<String, Declaration>,
+    costs: BTreeMap<String, Entry>,
+}
+
+impl Known {
+    pub(crate) fn declare(&mut self, declaration: Declaration) {
+        self.declarations
+            .insert(declaration.name().to_owned(), declaration);
+    }
+
+    pub(crate) fn learn(&mut self, name: &str, entry: Entry) -> Result<(), Failure> {
+        self.declare(entry.declares.read(name)?.on(entry.sizes()));
+        self.costs.insert(name.to_owned(), entry);
+        Ok(())
+    }
+
+    pub(crate) fn find(
+        &self,
+        declaration: &Declaration,
+        measured: &Measured,
+        before: Option<&Entry>,
+    ) -> Result<Vec<Finding>, Failure> {
+        let mut findings = Vec::new();
+        let cases = [
+            (Case::Average, &measured.average),
+            (Case::Worst, &measured.worst),
+            (Case::Amortized, &measured.row),
+        ];
+        for (case, points) in cases {
+            if points.is_empty() {
+                continue;
+            }
+            let cost = declaration.cost(case);
+            let mut parts = Vec::new();
+            for part in 0..=cost.map_or(0, |cost| cost.ends().count()) {
+                let of_part =
+                    |point: &&Point| cost.is_none_or(|cost| cost.part_of(point.sizes()) == part);
+                let points: Vec<_> = points.iter().filter(of_part).cloned().collect();
+                if !points.is_empty() {
+                    let formula = cost.and_then(|cost| cost.formulas().nth(part));
+                    parts.push(self.part(declaration, case, (part, formula), &points)?);
+                }
+            }
+            findings.push(Finding {
+                case,
+                parts,
+                dearest: measured.dearest.clone().filter(|_| case == Case::Amortized),
+                dearer: before.map_or(Ok(Vec::new()), |entry| dearer(entry, case, points))?,
+            });
+        }
+        Ok(findings)
+    }
+
+    /// What the measurements say of a part of the range, for which the formula is declared.
+    fn part(
+        &self,
+        declaration: &Declaration,
+        case: Case,
+        (part, formula): (usize, Option<&Formula>),
+        points: &[Point],
+    ) -> Result<Part, Failure> {
+        let (points, peaks) = peaks(points);
+        let pieces = pieces(&points)?;
+        let explained = match formula {
+            Some(formula) => self.explain(formula, case, &points)?,
+            None => None,
+        };
+        let find = |name: &str| self.declarations.get(name);
+        let declared = declaration.expand(case, part, &find);
+        let verdict = match (formula, declared) {
+            (None, _) => Verdict::Undeclared,
+            (_, Err(error)) => Verdict::Untold(error.to_string()),
+            (_, Ok(cost)) => verdict(cost.order(), &points, &pieces, explained.as_ref())?,
+        };
+        Ok(Part {
+            points,
+            peaks,
+            pieces,
+            verdict,
+            formula: formula.cloned(),
+            explained,
+        })
+    }
+
+    /// Splits the cost into the functions called and the rest, where the former have all been
+    /// measured.
+    fn explain(
+        &self,
+        formula: &Formula,
+        case: Case,
+        points: &[Point],
+    ) -> Result<Option<Explained>, Failure> {
+        let Ok(calls) = self.called(formula, case) else {
+            return Ok(None);
+        };
+        let called = |sizes: &Sizes| -> Result<f64, Failure> {
+            // Each function called on an input of the sizes it is given there.
+            let mut sum = 0.0;
+            for call in formula.calls() {
+                let given = call.sizes().iter().map(|size| size.eval(sizes));
+                let given = given.collect::<Result<Vec<_>, _>>()?;
+                let callee = self.declarations.get(call.name());
+                let names = callee.map_or(&[][..], Declaration::sizes);
+                let given: Sizes = names.iter().cloned().zip(given).collect();
+                let entry = self.costs.get(call.name());
+                let case = self.charged(call, case);
+                let near = entry.and_then(|entry| entry.at(case, &given)?.eval(&given).ok());
+                // The formula may leave out a size that only matters to a small input.
+                let large = || {
+                    entry
+                        .and_then(|entry| entry.at_large(case))
+                        .unwrap_or_default()
+                };
+                let cost = near.map_or_else(|| large().eval(&given), Ok)?;
+                sum += call.times().eval(sizes)? * cost;
+            }
+            Ok(sum)
+        };
+        explain(formula, calls, called, points).map(Some)
+    }
+
+    /// What the functions called cost together.
+    fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
+        let mut sum = Cost::default();
+        for call in formula.calls() {
+            let unknown = || ExpandError::Unknown(call.name().to_owned());
+            let callee = self.declarations.get(call.name()).ok_or_else(unknown)?;
+            let entry = self.costs.get(call.name()).ok_or_else(unknown)?;
+            let cost = entry
+                .at_large(self.charged(call, case))
+                .ok_or_else(unknown)?;
+            sum = sum.plus(&call.times().times(&callee.at_call(call, &cost)?));
+        }
+        Ok(sum)
+    }
+
+    /// The case whose measurements say what a call costs, which for one of many calls is what each
+    /// of many costs.
+    fn charged(&self, call: &Call, case: Case) -> Case {
+        let once = call.times().order().is_within(&Cost::default().order());
+        let entry = self.costs.get(call.name());
+        if !once && entry.is_some_and(|entry| entry.at_large(Case::Amortized).is_some()) {
+            return Case::Amortized;
+        }
+        let callee = self.declarations.get(call.name());
+        match case {
+            Case::Worst if callee.is_some_and(|callee| callee.amortizes(call)) => Case::Average,
+            Case::Average | Case::Worst => case,
+            Case::Amortized => Case::Average,
+        }
+    }
+}
+
+/// How the measurements stand to an order. Their last part speaks for large inputs.
+fn verdict(
+    declared: Order,
+    points: &[Point],
+    pieces: &[Piece],
+    explained: Option<&Explained>,
+) -> Result<Verdict, Failure> {
+    let Some(shape) = pieces.last().map(Piece::shape) else {
+        return Ok(Verdict::Unclear(declared));
+    };
+    let allowed = shape.allowed().iter();
+    let within = |fit: &&Fit| fit.cost().order().is_within(&declared);
+    let count = allowed.clone().filter(within).count();
+    if count > 0 && count == allowed.len() {
+        return Ok(Verdict::Holds(declared));
+    }
+    if count == 0 && allowed.len() > 0 {
+        return Ok(Verdict::Exceeds(declared));
+    }
+    // Too many terms or sizes to find the formula, yet not to check the one declared.
+    if explained.is_some_and(|explained| explained.error() <= TOLERANCE) {
+        return Ok(Verdict::Holds(declared));
+    }
+    Ok(match Bound::find(points, &declared)? {
+        Some(bound) => Verdict::Bounded(declared, bound),
+        None => Verdict::Unclear(declared),
+    })
+}

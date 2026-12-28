@@ -2,143 +2,179 @@
   "functions": {
     "BTreeMap::get": {
       "declares": {
-        "average": "log2(n)"
+        "cost": "log(n)"
       },
       "average": [
         {
           "to": {
             "n": 262144.0
           },
-          "cost": "16.6 * log2(n) - 12.4"
+          "cost": "16.6 * log2(n) - 12.4",
+          "up_to": 1.028
         }
       ]
     },
     "BTreeMap::insert": {
       "declares": {
-        "average": "log2(n)"
+        "cost": "log(n)"
       },
       "average": [
         {
           "to": {
             "n": 262144.0
           },
-          "cost": "14.4 * log2(n) + 259"
+          "cost": "14.4 * log2(n) + 259",
+          "up_to": 1.037
         }
       ]
     },
     "BTreeMap::remove": {
       "declares": {
-        "average": "log2(n)"
+        "cost": "log(n)"
       },
       "average": [
         {
           "to": {
             "n": 262144.0
           },
-          "cost": "13.9 * log2(n) + 181"
+          "cost": "13.9 * log2(n) + 181",
+          "up_to": 1.025
         }
       ]
     },
     "BinaryHeap::pop": {
       "declares": {
-        "average": "log2(n)"
+        "cost": "log(n)"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "11.5 * log2(n) + 22.3"
+          "cost": "11.5 * log2(n) + 22.3",
+          "up_to": 1.008
         }
       ]
     },
     "BinaryHeap::push": {
       "declares": {
-        "average": "1",
-        "worst": "n",
-        "amortized": "log2(n)"
+        "cost": "1, amortized: log(n), worst: n"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "35.4"
+          "cost": "35.4",
+          "up_to": 1.013
+        }
+      ],
+      "amortized": [
+        {
+          "to": {
+            "n": 512.0
+          },
+          "cost": "57.8",
+          "up_to": 3.821
+        },
+        {
+          "to": {
+            "n": 65536.0
+          },
+          "cost": "36.4",
+          "up_to": 1.042
         }
       ]
     },
     "HashMap::get": {
       "declares": {
-        "average": "1",
-        "worst": "n"
+        "cost": "expected: 1, worst: n"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "116"
+          "cost": "116",
+          "up_to": 1.001
         }
       ]
     },
     "HashMap::insert": {
       "declares": {
-        "average": "1",
-        "worst": "n",
-        "amortized": "1"
+        "cost": "amortized: 1, worst: n"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "152"
+          "cost": "152",
+          "up_to": 1.004
+        }
+      ],
+      "amortized": [
+        {
+          "to": {
+            "n": 32.0
+          },
+          "cost": "442",
+          "up_to": 1.536
+        },
+        {
+          "to": {
+            "n": 65536.0
+          },
+          "cost": "359",
+          "up_to": 1.071
         }
       ]
     },
     "HashMap::remove": {
       "declares": {
-        "average": "1",
-        "worst": "n"
+        "cost": "expected: 1, worst: n"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "143"
+          "cost": "143",
+          "up_to": 1.001
         }
       ]
     },
     "Vec::clone": {
       "declares": {
-        "average": "n"
+        "cost": "n"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "0.751 * n + 413"
+          "cost": "0.751 * n + 413",
+          "up_to": 1.002
         }
       ]
     },
     "Vec::insert": {
       "declares": {
-        "average": "n"
+        "cost": "n"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "0.375 * n + 119"
+          "cost": "0.375 * n + 119",
+          "up_to": 1.001
         }
       ]
     },
     "Vec::pop": {
       "declares": {
-        "average": "1"
+        "cost": "1"
       },
       "average": [
         {
@@ -151,9 +187,7 @@
     },
     "Vec::push": {
       "declares": {
-        "average": "1",
-        "worst": "n",
-        "amortized": "1"
+        "cost": "amortized: 1, worst: n"
       },
       "average": [
         {
@@ -168,13 +202,30 @@
           "to": {
             "n": 8192.0
           },
-          "cost": "0.369 * n + 555"
+          "cost": "0.371 * n + 558",
+          "up_to": 1.03
+        }
+      ],
+      "amortized": [
+        {
+          "to": {
+            "n": 2048.0
+          },
+          "cost": "15.7",
+          "up_to": 13.478
+        },
+        {
+          "to": {
+            "n": 65536.0
+          },
+          "cost": "9.45",
+          "up_to": 1.031
         }
       ]
     },
     "Vec::remove": {
       "declares": {
-        "average": "n"
+        "cost": "n"
       },
       "average": [
         {
@@ -187,7 +238,7 @@
     },
     "VecDeque::pop_front": {
       "declares": {
-        "average": "1"
+        "cost": "1"
       },
       "average": [
         {
@@ -200,7 +251,7 @@
     },
     "VecDeque::push_back": {
       "declares": {
-        "average": "1"
+        "cost": "amortized: 1, worst: n"
       },
       "average": [
         {
@@ -209,24 +260,41 @@
           },
           "cost": "14"
         }
+      ],
+      "amortized": [
+        {
+          "to": {
+            "n": 2048.0
+          },
+          "cost": "22.8",
+          "up_to": 10.341
+        },
+        {
+          "to": {
+            "n": 65536.0
+          },
+          "cost": "14.5",
+          "up_to": 1.022
+        }
       ]
     },
     "slice::binary_search": {
       "declares": {
-        "average": "log2(n)"
+        "cost": "log(n)"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "9 * log2(n) + 16"
+          "cost": "9 * log2(n) + 16",
+          "up_to": 1.001
         }
       ]
     },
     "slice::contains": {
       "declares": {
-        "average": "n"
+        "cost": "n"
       },
       "average": [
         {
@@ -239,7 +307,7 @@
     },
     "slice::reverse": {
       "declares": {
-        "average": "n"
+        "cost": "n"
       },
       "average": [
         {
@@ -252,27 +320,29 @@
     },
     "slice::sort": {
       "declares": {
-        "average": "n * log2(n)"
+        "cost": "n * log(n)"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "11.2 * n * log2(n) + 16064"
+          "cost": "11.2 * n * log2(n) + 16064",
+          "up_to": 1.012
         }
       ]
     },
     "slice::sort_unstable": {
       "declares": {
-        "average": "n * log2(n)"
+        "cost": "n * log(n)"
       },
       "average": [
         {
           "to": {
             "n": 131072.0
           },
-          "cost": "9.13 * n * log2(n) + 3008"
+          "cost": "9.13 * n * log2(n) + 3008",
+          "up_to": 1.006
         }
       ]
     }

@@ -1,14 +1,22 @@
 import json
 import unittest
 
-from landaulet import Declared, Suite, at, by, cost, doubling
+from landaulet import Declared, Row, Suite, at, by, cost, doubling
+
+
+FEW = 4
+N = 2
+
+
+class Table:
+    MOST = 8
 
 
 class SuiteTest(unittest.TestCase):
     def setUp(self) -> None:
         self.calls: list[tuple[list[int], int]] = []
 
-        @cost("n", worst="n^2", name="total")
+        @cost("if n <= FEW { n } else { 1 }, worst: n^2", name="total")
         def total(numbers: list[int], seen: list[int]) -> int:
             self.calls.append((list(numbers), len(seen)))
             return sum(numbers)
@@ -21,6 +29,7 @@ class SuiteTest(unittest.TestCase):
             fresh=lambda _, seen: seen.append(0),
             worst=(at("n", [3]), lambda n: ([9] * n, [])),
             rounds=8,
+            in_a_row=Row("n", 9, lambda: ([], [])),
         )
 
     def test_describes_its_functions(self) -> None:
@@ -31,11 +40,12 @@ class SuiteTest(unittest.TestCase):
             [
                 {
                     "name": "total",
-                    "average": "n",
-                    "worst": "n^2",
+                    "cost": "if n <= FEW { n } else { 1 }, worst: n^2",
+                    "constants": {"FEW": 4},
                     "rounds": 8,
                     "points": [{"n": 1}, {"n": 2}, {"n": 4}],
                     "worst_points": [{"n": 3}],
+                    "row": {"size": "n", "calls": 9},
                 }
             ],
         )
@@ -51,6 +61,18 @@ class SuiteTest(unittest.TestCase):
     def test_the_worst_has_its_own_input(self) -> None:
         self.suite.answer(["run", "total", "worst", "work", "1", "n=3"])
         self.assertEqual(self.calls, [([9, 9, 9], 1)])
+
+    def test_calls_in_a_row_start_on_an_empty_input(self) -> None:
+        self.suite.answer(["run", "total", "amortized", "work", "2"])
+        self.assertEqual(self.calls, [([], 1), ([], 2)])
+
+    def test_finds_the_constants(self) -> None:
+        @cost("if n <= Table.MOST { n } else { f(x.len) * N }")
+        def found() -> None: ...
+
+        self.assertEqual(found.__cost__.constants, {"Table.MOST": 8, "N": 2})
+        with self.assertRaises(NameError):
+            cost("n * MISSING")(found)
 
     def test_refuses_what_it_does_not_know(self) -> None:
         for arguments in ([], ["run", "total"], ["run", "other", "worst", "work", "1"]):

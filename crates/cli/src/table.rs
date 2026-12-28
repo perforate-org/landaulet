@@ -41,7 +41,12 @@ pub(crate) fn fit(table: &str) -> Result<String, Failure> {
     let mut out = String::new();
     for (name, points) in functions {
         _ = writeln!(out, "{name}");
-        for line in report::pieces(&pieces(&points)?) {
+        let sizes = points
+            .first()
+            .into_iter()
+            .flat_map(|point| point.sizes().iter());
+        let cost = report::cost_of(sizes.map(|(name, _)| name));
+        for line in report::pieces(&pieces(&points)?, &cost, 1) {
             _ = writeln!(out, "  {line}");
         }
     }

@@ -3,7 +3,8 @@
 use std::fmt;
 use std::hint::black_box;
 
-use landaulet_protocol::{Function, Part};
+use landaulet_core::Case;
+use landaulet_protocol::{Function, Part, Row};
 
 use crate::declared::Declared;
 use crate::points::{Points, Sizes};
@@ -16,6 +17,7 @@ pub struct Bench<I> {
     points: Points,
     input: Build<I>,
     worst: Option<(Points, Build<I>)>,
+    row: Option<(Row, Build<I>)>,
     fresh: Box<dyn Fn(&mut I)>,
     rounds: u32,
 }
@@ -38,6 +40,7 @@ impl<I: 'static> Bench<I> {
             points,
             input: Box::new(input),
             worst: None,
+            row: None,
             fresh: Box::new(|_| ()),
             rounds: 256,
         }
@@ -62,6 +65,19 @@ impl<I: 'static> Bench<I> {
         }
     }
 
+    /// Measures up to `calls` calls in a row as well, each of which adds one to `size`, starting
+    /// with an empty input: what each costs on average, and the dearest of them. [`fresh`] must
+    /// then ready the same whether or not the call was made.
+    ///
+    /// [`fresh`]: Self::fresh
+    #[must_use]
+    pub fn in_a_row(self, size: &str, calls: u32, empty: impl Fn() -> I + 'static) -> Self {
+        Self {
+            row: Some((Row::new(size, calls), Box::new(move |_| empty()))),
+            ..self
+        }
+    }
+
     /// How many calls the cost is the mean of. 256 if not said.
     #[must_use]
     pub fn rounds(self, rounds: u32) -> Self {
@@ -77,16 +93,19 @@ impl<I: 'static> Bench<I> {
             .map_or(&[][..], |(points, _)| points.sizes());
         let described = Function::new(
             self.declared.name(),
-            self.declared.formulas(),
+            self.declared.read(),
             self.rounds,
             self.points.sizes(),
             worst,
         );
+        let described = described.in_a_row(self.row.as_ref().map(|(row, _)| row.clone()));
         let go = move |run: &landaulet_protocol::Run| {
-            let build = match (run.case(), &self.worst) {
-                (landaulet_core::Case::Worst, Some((_, build))) => build,
-                _ => &self.input,
+            let build = match run.case() {
+                Case::Average => None,
+                Case::Worst => self.worst.as_ref().map(|(_, build)| build),
+                Case::Amortized => self.row.as_ref().map(|(_, build)| build),
             };
+            let build = build.unwrap_or(&self.input);
             let mut input = black_box(build(&Sizes::new(run.sizes().clone())));
             for _ in 0..run.rounds() {
                 (self.fresh)(&mut input);

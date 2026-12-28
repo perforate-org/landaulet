@@ -17,6 +17,9 @@ const NOISE: f64 = 0.001;
 /// A term that adds less than this share of the cost over the whole range is no growth.
 const NEGLIGIBLE: f64 = 0.01;
 
+/// How many times as much as its neighbours a single size must cost to be a peak.
+const PEAK: f64 = 1.1;
+
 /// Fewer points than this let a formula with two terms fit anything.
 const FEWEST: usize = 5;
 
@@ -186,6 +189,10 @@ pub fn explore(points: &[Point]) -> Result<Shape, MissingSize> {
             fits.push(fit);
         }
     }
+    // Noise that a formula follows better by chance is no growth.
+    if fixed.error <= TOLERANCE {
+        fits.push(fixed.clone());
+    }
     fits.sort_by(|a, b| a.error.total_cmp(&b.error));
     let Some(best) = fits.first().filter(|best| best.error <= TOLERANCE) else {
         return Ok(Shape::Unfit(fits.into_iter().next().or(Some(fixed))));
@@ -288,6 +295,20 @@ impl Piece {
         &self.to
     }
 
+    /// Whether an input is in the part. Where several sizes differ there is only one part.
+    #[must_use]
+    pub fn has(&self, sizes: &Sizes) -> bool {
+        let ends = self.from.iter().zip(self.to.iter());
+        let differing = ends.filter(|((_, from), (_, to))| from.total_cmp(to).is_ne());
+        let differing: Vec<_> = differing.collect();
+        let [((name, from), (_, to))] = differing.as_slice() else {
+            return true;
+        };
+        sizes
+            .get(name)
+            .is_some_and(|size| (from..=to).contains(&&size))
+    }
+
     /// What the measurements in it say.
     #[must_use]
     pub fn shape(&self) -> &Shape {
@@ -372,4 +393,234 @@ fn cut(points: &[Point]) -> Result<Vec<Piece>, MissingSize> {
         cuts.extend(best);
     }
     Ok(cuts.pop().unwrap_or_default().pieces)
+}
+
+/// Where to measure next to learn where the growth changes and how the cost grows between: sizes
+/// halfway between two of those measured. None once each part has a formula and the parts meet.
+///
+/// Only an input with one size that differs, always a whole number, can be measured between.
+///
+/// # Errors
+///
+/// When a measurement lacks a size that another has.
+pub fn between(points: &[Point]) -> Result<Vec<Sizes>, MissingSize> {
+    let Some(line) = Line::of(points) else {
+        return Ok(Vec::new());
+    };
+    let pieces = pieces(points)?;
+    if settled(&pieces) {
+        return Ok(Vec::new());
+    }
+    let mut wanted = Vec::new();
+    for pair in line.points.windows(2) {
+        let [(low, _), (high, _)] = *pair else {
+            continue;
+        };
+        let within = |piece: &Piece| {
+            let followed = !matches!(piece.shape, Shape::Unfit(_));
+            followed && line.size(&piece.from) <= low && high <= line.size(&piece.to)
+        };
+        // A change is found in steps of halves, growth in even steps of the logarithm.
+        let changes = |piece: &Piece| line.size(&piece.to).total_cmp(&low).is_eq();
+        let middle = if pieces.iter().any(changes) {
+            f64::midpoint(low, high)
+        } else {
+            (low * high).sqrt()
+        };
+        let middle = middle.floor();
+        if !pieces.iter().any(within) && low < middle && middle < high {
+            wanted.push(line.at(middle));
+        }
+    }
+    Ok(wanted)
+}
+
+/// Whether one formula follows all the measurements.
+fn settled(pieces: &[Piece]) -> bool {
+    matches!(pieces, [piece] if !matches!(piece.shape, Shape::Unfit(_)))
+}
+
+/// Where to measure next to learn whether the sizes measured are special: right beside them. Sizes
+/// are often chosen to be powers of two, just where many a structure is full and grows.
+///
+/// It asks for the size after the largest, and if that costs something else, or no single formula
+/// follows the measurements, for one beside each of them.
+///
+/// # Errors
+///
+/// When a measurement lacks a size that another has.
+pub fn beside(points: &[Point]) -> Result<Vec<Sizes>, MissingSize> {
+    let Some(line) = Line::of(points) else {
+        return Ok(Vec::new());
+    };
+    let known = |size: f64| line.cost(size).is_some();
+    let Some((largest, _)) = line.points.last() else {
+        return Ok(Vec::new());
+    };
+    if !known(largest - 1.0) {
+        return Ok(vec![line.at(largest + 1.0)]);
+    }
+    let jumps = line.points.windows(2).any(|pair| match *pair {
+        [(low, a), (high, b)] => high - low <= 1.0 && a.max(b) > a.min(b) * PEAK,
+        _ => false,
+    });
+    if !jumps && settled(&pieces(points)?) {
+        return Ok(Vec::new());
+    }
+    let mut wanted = Vec::new();
+    for (size, cost) in &line.points {
+        let (before, after) = (line.cost(size - 1.0), line.cost(size + 1.0));
+        match (before, after) {
+            (None, None) => wanted.push(line.at(size + 1.0)),
+            (None, Some(after)) if *cost > after * PEAK && *size > 1.0 => {
+                wanted.push(line.at(size - 1.0));
+            }
+            _ => {}
+        }
+    }
+    Ok(wanted)
+}
+
+/// Splits off the peaks: measurements at a single size that cost more than those right before and
+/// right after it, as where a structure is full and moves. They say what one call can cost, not
+/// how the cost grows.
+#[must_use]
+pub fn peaks(points: &[Point]) -> (Vec<Point>, Vec<Point>) {
+    let Some(line) = Line::of(points) else {
+        return (points.to_vec(), Vec::new());
+    };
+    let is_peak = |point: &Point| {
+        let size = line.size(&point.sizes);
+        let beside = line.cost(size - 1.0).zip(line.cost(size + 1.0));
+        beside.is_some_and(|(before, after)| point.cost > before.max(after) * PEAK)
+    };
+    points.iter().cloned().partition(|point| !is_peak(point))
+}
+
+/// Measurements of inputs that differ in one size, a whole number.
+struct Line<'a> {
+    name: String,
+    /// The size and the cost, the smallest first.
+    points: Vec<(f64, f64)>,
+    first: &'a Sizes,
+}
+
+impl<'a> Line<'a> {
+    fn of(points: &'a [Point]) -> Option<Self> {
+        let varying = varying(points);
+        let [name] = varying.as_slice() else {
+            return None;
+        };
+        let size = |point: &Point| (point.sizes.get(name).unwrap_or_default(), point.cost);
+        let mut line: Vec<_> = points.iter().map(size).collect();
+        line.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        let whole = line.iter().all(|(size, _)| size.fract().abs() <= 0.0);
+        whole.then_some(Self {
+            name: name.clone(),
+            points: line,
+            first: points.first()?.sizes(),
+        })
+    }
+
+    fn size(&self, sizes: &Sizes) -> f64 {
+        sizes.get(&self.name).unwrap_or_default()
+    }
+
+    /// The input of that size, the others being as in the rest.
+    fn at(&self, size: f64) -> Sizes {
+        let with = |(name, other)| (name, if name == self.name { size } else { other });
+        self.first.iter().map(with).collect()
+    }
+
+    /// What was measured at a size.
+    fn cost(&self, size: f64) -> Option<f64> {
+        let at = self
+            .points
+            .binary_search_by(|(known, _)| known.total_cmp(&size));
+        self.points.get(at.ok()?).map(|(_, cost)| *cost)
+    }
+}
+
+/// How a cost that no formula follows stays between two multiples of some growth, as where it rises
+/// and falls.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bound {
+    growth: Cost,
+    least: f64,
+    mean: f64,
+    most: f64,
+}
+
+impl Bound {
+    /// The bounds of a cost as multiples of an order, or of 1 more than it, so that they mean
+    /// something for the smallest inputs too. None if the multiple is still rising at the largest
+    /// inputs, from the third to the last quarter of a doubling size, or there are too few to tell.
+    ///
+    /// # Errors
+    ///
+    /// When a measurement lacks a size that the order names.
+    pub fn find(points: &[Point], order: &Order) -> Result<Option<Self>, MissingSize> {
+        let growth = order.to_cost();
+        let growth = if growth.fixed() > 0.0 {
+            growth
+        } else {
+            growth.plus(&Cost::constant(1.0))
+        };
+        let varying = varying(points);
+        let [name] = varying.as_slice() else {
+            return Ok(None);
+        };
+        let mut multiples = Vec::new();
+        for point in points {
+            let size = point.sizes.get(name).unwrap_or_default();
+            let by = growth.eval(&point.sizes)?.max(1.0);
+            multiples.push((size.max(1.0).log2(), point.cost / by));
+        }
+        multiples.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        let (Some((first, _)), Some((last, _))) = (multiples.first(), multiples.last()) else {
+            return Ok(None);
+        };
+        let (middle, late) = (f64::midpoint(*first, *last), first + (last - first) * 0.75);
+        // At least three late ones: fewer may be low by chance.
+        let split = multiples.partition_point(|(size, _)| *size <= late);
+        let split = split.min(multiples.len().saturating_sub(FEWEST_EQUAL));
+        let (early, late) = multiples.split_at(split);
+        // The smallest inputs are apart: what the first call readies makes them dear.
+        let small = early.partition_point(|(size, _)| *size <= middle);
+        let small = small.min(early.len().saturating_sub(1));
+        let before = early.get(small..).unwrap_or_default();
+        let most = |of: &[(f64, f64)]| {
+            of.iter()
+                .map(|(_, by)| *by)
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        if early.len() < FEWEST_EQUAL || most(late) > most(before) {
+            return Ok(None);
+        }
+        let all = multiples.iter().map(|(_, by)| *by);
+        Ok(Some(Self {
+            least: all.clone().fold(f64::INFINITY, f64::min),
+            mean: mean(all),
+            most: most(early),
+            growth,
+        }))
+    }
+
+    /// The least that it costs.
+    #[must_use]
+    pub fn least(&self) -> Cost {
+        self.growth.times(&Cost::constant(self.least))
+    }
+
+    /// The mean of the multiples measured.
+    #[must_use]
+    pub fn mean(&self) -> Cost {
+        self.growth.times(&Cost::constant(self.mean))
+    }
+
+    /// The most that it costs.
+    #[must_use]
+    pub fn most(&self) -> Cost {
+        self.growth.times(&Cost::constant(self.most))
+    }
 }

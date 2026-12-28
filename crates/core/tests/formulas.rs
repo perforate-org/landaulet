@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use landaulet_core::{Case, Cost, Declaration, ExpandError, Formula, Order, Sizes};
+use landaulet_core::{Case, Cost, Declaration, End, ExpandError, Formula, Mean, Order, Sizes};
 use proptest::prelude::*;
 
 fn cost(text: &str) -> Cost {
@@ -57,7 +57,7 @@ fn what_cannot_be_read_is_refused() {
 fn the_order_is_what_outgrows_the_rest() {
     assert_eq!(
         order("9 * n * log2(n) + 100 * n + 14").to_string(),
-        "O(n * log2(n))"
+        "O(n log n)"
     );
     assert_eq!(order("0").to_string(), "O(1)");
     assert_eq!(
@@ -69,89 +69,194 @@ fn the_order_is_what_outgrows_the_rest() {
     assert!(!order("n").is_within(&order("m")));
 }
 
-fn declared(functions: &[(&str, &str, Option<&str>, Option<&str>)]) -> Vec<Declaration> {
-    let read =
-        |&(name, average, worst, amortized): &_| Declaration::new(name, average, worst, amortized);
-    functions
-        .iter()
-        .map(read)
-        .collect::<Result<_, _>>()
-        .unwrap()
+fn read(name: &str, text: &str) -> Declaration {
+    Declaration::read(name, text, &|_| None).unwrap()
 }
 
-fn expand(functions: &[Declaration], name: &str, case: Case) -> Result<String, ExpandError> {
+/// The order declared for a part of the range, that of large inputs being the last.
+fn expand(
+    functions: &[Declaration],
+    name: &str,
+    case: Case,
+    part: usize,
+) -> Result<String, ExpandError> {
     let find = |name: &str| functions.iter().find(|function| function.name() == name);
-    find(name)
-        .unwrap()
-        .expand(case, &find)
-        .map(|cost| cost.order().to_string())
+    let cost = find(name).unwrap().expand(case, part, &find);
+    cost.map(|cost| cost.order().to_string())
 }
 
 #[test]
 fn a_caller_costs_what_it_calls() {
-    let functions = declared(&[
-        ("sort", "n * log2(n)", None, None),
-        ("look", "log2(n)", None, None),
-        ("get", "1", Some("n"), None),
-        ("push", "1", Some("n"), Some("1")),
-        (
-            "join",
-            "sort(m) + m * look(n) + m * hit * push()",
-            None,
-            None,
-        ),
-        ("gather", "m * get(n)", None, None),
-        ("add", "push(n)", None, None),
-        ("odd", "m * mystery(n)", None, None),
-        ("loop", "loop(n)", None, None),
-        ("parse", "n", Some("unknown"), None),
-        ("load", "parse(n)", None, None),
-    ]);
-    let of = |name, case| expand(&functions, name, case);
+    let functions = [
+        read("sort", "n * log(n)"),
+        read("look", "log(n)"),
+        read("get", "1, worst: n"),
+        read("push", "amortized: 1, worst: n"),
+        read("join", "sort(m) + m * look(n) + m * hit * push()"),
+        read("gather", "m * get(n)"),
+        read("add", "push(n)"),
+        read("odd", "m * mystery(n)"),
+        read("loop", "loop(n)"),
+        read("parse", "n, worst: ?"),
+        read("load", "parse(n)"),
+    ];
+    let of = |name, case| expand(&functions, name, case, 0);
     assert_eq!(
         of("join", Case::Average).unwrap(),
-        "O(m * log2(m) + m * log2(n) + hit * m)"
+        "O(m log m + m log n + hit · m)"
     );
     // Many pushes in a row cost what each of them does amortized, not the worst of one.
     assert_eq!(of("join", Case::Worst), of("join", Case::Average));
     assert_eq!(of("add", Case::Worst).unwrap(), "O(n)");
     // The worst left out is the same formula with the worst of what it calls.
     assert_eq!(of("gather", Case::Average).unwrap(), "O(m)");
-    assert_eq!(of("gather", Case::Worst).unwrap(), "O(m * n)");
+    assert_eq!(of("gather", Case::Worst).unwrap(), "O(m · n)");
     assert_eq!(of("load", Case::Average).unwrap(), "O(n)");
-    assert_eq!(
-        of("load", Case::Worst),
-        Err(ExpandError::Unknown("parse".into()))
-    );
-    assert_eq!(
-        of("odd", Case::Average),
-        Err(ExpandError::Unknown("mystery".into()))
-    );
-    assert_eq!(
-        of("loop", Case::Average),
-        Err(ExpandError::Unknown("loop".into()))
-    );
+    let unknown = |name: &str| Err(ExpandError::Unknown(name.into()));
+    assert_eq!(of("load", Case::Worst), unknown("parse"));
+    assert_eq!(of("odd", Case::Average), unknown("mystery"));
+    assert_eq!(of("loop", Case::Average), unknown("loop"));
 }
 
 #[test]
 fn a_call_must_give_the_sizes_that_matter() {
-    let functions = declared(&[
-        ("push", "1", Some("n"), None),
-        ("add", "push()", None, None),
-    ]);
-    assert_eq!(expand(&functions, "add", Case::Average).unwrap(), "O(1)");
+    let functions = [read("push", "1, worst: n"), read("add", "push()")];
+    assert_eq!(expand(&functions, "add", Case::Average, 0).unwrap(), "O(1)");
     assert!(matches!(
-        expand(&functions, "add", Case::Worst),
+        expand(&functions, "add", Case::Worst, 0),
         Err(ExpandError::MissingSize { size, .. }) if size == "n"
     ));
 }
 
 #[test]
+fn a_call_costs_what_is_declared_for_the_size_given() {
+    let functions = [
+        read("look", "if d <= 32 { d } else { 1 }"),
+        read("common", "if d < 20 { d * look(d) } else { d * look(d) }"),
+        read("few", "n * look(8) + n * look(n)"),
+    ];
+    let common = |part| expand(&functions, "common", Case::Average, part).unwrap();
+    assert_eq!([common(0), common(1)], ["O(d²)", "O(d)"]);
+    assert_eq!(expand(&functions, "few", Case::Average, 0).unwrap(), "O(n)");
+}
+
+#[test]
 fn sizes_keep_the_order_in_which_they_are_written() {
-    let [function] = declared(&[("f", "y.len * log2(x) + a", Some("y.len * b"), None)])
-        .try_into()
-        .unwrap();
+    let function = read("f", "y.len * log(x) + a, worst: y.len * b");
     assert_eq!(function.sizes(), ["y.len", "x", "a", "b"]);
+    let get = read("get", "log(key.len)").on(["key.len", "map.len"]);
+    assert_eq!(get.sizes(), ["key.len", "map.len"]);
+}
+
+#[test]
+fn a_cost_may_change_with_the_size() {
+    let values = |name: &str| {
+        [("INLINE_MAX", 32.0), ("Self::MOST", 4096.0)]
+            .iter()
+            .find_map(|(known, value)| (*known == name).then_some(*value))
+    };
+    let text =
+        "if d <= INLINE_MAX { d } else if d < Self::MOST { log(d) + w } else { 1 }, worst: d";
+    let get = Declaration::read("get", text, &values).unwrap();
+    let average = get.cost(Case::Average).unwrap();
+    let part = |d| average.part_of(&Sizes::from_iter([("d", d)]));
+    assert_eq!(
+        [
+            part(1.0),
+            part(32.0),
+            part(33.0),
+            part(4095.0),
+            part(4096.0)
+        ],
+        [0, 0, 1, 1, 2]
+    );
+    let formulas: Vec<_> = average.formulas().map(ToString::to_string).collect();
+    assert_eq!(formulas, ["d", "log(d) + w", "1"]);
+    let ends: Vec<_> = average.ends().map(End::both_sides).collect();
+    assert_eq!(ends, [[32.0, 33.0], [4095.0, 4096.0]]);
+    assert_eq!(get.sizes(), ["d", "w"]);
+    assert_eq!(
+        Declaration::constants("get", text).unwrap(),
+        ["INLINE_MAX", "Self::MOST"]
+    );
+    assert!(Declaration::read("get", text, &|_| None).is_err());
+}
+
+#[test]
+fn a_declaration_has_a_cost_for_each_case_and_limits() {
+    let get = read(
+        "get",
+        "expected: 1, worst: ?, max: 2_000, half: 22, fixed: 0.5,",
+    );
+    assert_eq!(get.mean(), Mean::Expected);
+    assert_eq!(get.cost(Case::Worst), None);
+    assert_eq!(get.cost(Case::Amortized), get.cost(Case::Average));
+    let limits = get.limits();
+    let limits = [limits.max(), limits.half(), limits.fixed()];
+    assert_eq!(limits, [Some(2000.0), Some(22.0), Some(0.5)]);
+
+    let push = read("push", "amortized: 1, worst: n");
+    assert_eq!(push.mean(), Mean::Average);
+    assert_eq!(push.cost(Case::Average), push.cost(Case::Amortized));
+    assert_ne!(push.cost(Case::Worst), push.cost(Case::Average));
+}
+
+#[test]
+fn what_is_no_declaration_is_refused() {
+    for text in [
+        "",
+        "worst: n",
+        "n worst: n",
+        "n, n",
+        "n, best: 1",
+        "n, worst: 1, worst: n",
+        "n, expected: 1",
+        "n, max: m",
+        "?",
+        "if d <= 32 { d }",
+        "if d <= 32 { d } else 1",
+        "if d <= e { d } else { 1 }",
+        "if 32 <= d { d } else { 1 }",
+        "if d <= 32 { ? } else { 1 }",
+        "n * MOST",
+    ] {
+        assert!(Declaration::read("f", text, &|_| None).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_cost_is_shown_as_mathematics_writes_it() {
+    let shown = |text| cost(text).math().to_string();
+    assert_eq!(shown("21.7 * d + 485"), "21.7(d + 22.4)");
+    assert_eq!(shown("d + 485"), "d + 485");
+    assert_eq!(shown("0.375 * n - 15.6"), "0.375 n − 15.6");
+    assert_eq!(shown("50.4 * log(d) + 1221"), "50.4 log₂ d + 1221");
+    assert_eq!(
+        shown("9 * m * n^2 * log(n) - 3 * sqrt(m)"),
+        "9 m · n² log₂ n − 3 √m"
+    );
+    assert_eq!(
+        shown("2 * log(n)^2 + 20000000 * n"),
+        "2×10⁷ n + 2 (log₂ n)²"
+    );
+    assert_eq!(shown("0.00000765 * n^3"), "7.65×10⁻⁶ n³");
+    assert_eq!(shown("0"), "0");
+}
+
+#[test]
+fn half_is_where_the_growth_costs_as_much_as_the_rest() {
+    let half = |text| cost(text).half();
+    let close = |text, to: f64| {
+        let half = half(text).unwrap();
+        assert!((half - to).abs() < to * 1e-9, "{text}: {half}");
+    };
+    close("20 * d + 440", 22.0);
+    close("2 * n^2 + 50", 5.0);
+    close("10 * log(n) + 40", 16.0);
+    assert_eq!(half("3 * n"), Some(0.0));
+    assert_eq!(half("3 * n - 5"), Some(0.0));
+    assert_eq!(half("12"), None);
+    assert_eq!(half("m * n + 5"), None);
 }
 
 fn a_cost() -> impl Strategy<Value = Cost> {
@@ -197,11 +302,14 @@ proptest! {
     fn no_text_brings_the_reader_down(text in "[-a-z0-9.+*^(), ]{0,24}") {
         let _: Result<Formula, _> = text.parse();
     }
-}
 
-#[test]
-fn a_size_that_no_formula_names_comes_last_in_a_call() {
-    let get = Declaration::new("get", "log2(key.len)", None, None).unwrap();
-    let get = get.on(["key.len", "map.len"]);
-    assert_eq!(get.sizes(), ["key.len", "map.len"]);
+    #[test]
+    fn no_declaration_brings_the_reader_down(
+        parts in prop::collection::vec(prop::sample::select(vec![
+            "if", "else", "{", "}", "<=", "<", ":", "::", "worst", "amortized", "max", "?", ",",
+            "n", "MAX", "7", "+", "*", "(", ")", " ", "é",
+        ]), 0..16),
+    ) {
+        _ = Declaration::read("f", &parts.concat(), &|_| Some(1.0));
+    }
 }

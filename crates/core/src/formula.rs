@@ -1,19 +1,10 @@
 //! A cost as a person writes it: sizes, numbers, and the functions called.
-//!
-//! ```text
-//! sum     = [ "-" ] product { ( "+" | "-" ) product }
-//! product = power { "*" power }
-//! power   = atom [ "^" whole number ]
-//! atom    = number | "(" sum ")" | "log2" "(" sum ")" | "sqrt" "(" sum ")"
-//!         | name "(" [ sum { "," sum } ] ")"        a function called
-//!         | name                                    a size
-//! name    = letters, digits, "_", "." and "::", not starting with a digit
-//! ```
 
 use std::fmt;
 use std::str::FromStr;
 
 use crate::cost::{Cost, SubstituteError};
+use crate::parse::{Parser, is_name};
 
 /// A function that a formula calls.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +57,12 @@ pub enum ParseError {
     /// A call inside a call, a logarithm, a power or another call's count.
     #[error("the cost of `{0}` can only be added, or multiplied by sizes")]
     CallInside(String),
+    /// A constant whose value is not given.
+    #[error("the value of the constant `{0}` is not known")]
+    Constant(String),
+    /// A part of a declaration that is there already.
+    #[error("`{0}` is given twice")]
+    Twice(String),
     /// A logarithm or square root of a sum.
     #[error(transparent)]
     Unsupported(#[from] SubstituteError),
@@ -91,7 +88,32 @@ pub enum ExpandError {
     Unsupported(#[from] SubstituteError),
 }
 
+impl Call {
+    pub(crate) fn new(name: &str, sizes: Vec<Cost>) -> Self {
+        Self {
+            name: name.to_owned(),
+            times: Cost::constant(1.0),
+            sizes,
+        }
+    }
+
+    pub(crate) fn repeated(self, by: &Cost) -> Self {
+        Self {
+            times: self.times.times(by),
+            ..self
+        }
+    }
+}
+
 impl Formula {
+    pub(crate) fn new(text: &str, own: Cost, calls: Vec<Call>) -> Self {
+        Self {
+            text: text.to_owned(),
+            own,
+            calls,
+        }
+    }
+
     /// The formula without the functions it calls.
     #[must_use]
     pub fn own(&self) -> &Cost {
@@ -143,10 +165,6 @@ fn first_word(text: &str, name: &str) -> usize {
     text.len()
 }
 
-fn is_name(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '.' | ':')
-}
-
 impl fmt::Display for Formula {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(&self.text)
@@ -157,184 +175,9 @@ impl FromStr for Formula {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
-        let mut parser = Parser { rest: text.trim() };
-        let sum = parser.sum()?;
-        if !parser.rest.is_empty() {
-            return Err(parser.expected("`+`, `-`, `*`, `^` or the end"));
-        }
-        Ok(Self {
-            text: text.trim().to_owned(),
-            own: sum.own,
-            calls: sum.calls,
-        })
-    }
-}
-
-/// The value of a part of a formula: a cost and the calls added to it.
-#[derive(Default)]
-struct Part {
-    own: Cost,
-    calls: Vec<Call>,
-}
-
-impl Part {
-    fn plus(mut self, other: Self) -> Self {
-        self.own = self.own.plus(&other.own);
-        self.calls.extend(other.calls);
-        self
-    }
-
-    /// The product, unless it has calls on both sides.
-    fn times(self, other: Self) -> Result<Self, ParseError> {
-        let (sum, by) = if self.calls.is_empty() {
-            (other, self)
-        } else {
-            (self, other)
-        };
-        let by = by.plain()?;
-        let calls = sum.calls.into_iter().map(|call| Call {
-            times: call.times.times(&by),
-            ..call
-        });
-        Ok(Self {
-            own: sum.own.times(&by),
-            calls: calls.collect(),
-        })
-    }
-
-    /// The cost, if nothing is called.
-    fn plain(self) -> Result<Cost, ParseError> {
-        match self.calls.into_iter().next() {
-            Some(call) => Err(ParseError::CallInside(call.name)),
-            None => Ok(self.own),
-        }
-    }
-}
-
-impl From<Cost> for Part {
-    fn from(own: Cost) -> Self {
-        Self {
-            own,
-            calls: Vec::new(),
-        }
-    }
-}
-
-struct Parser<'a> {
-    rest: &'a str,
-}
-
-impl<'a> Parser<'a> {
-    fn sum(&mut self) -> Result<Part, ParseError> {
-        let mut sum = Part::default();
-        let mut sign = if self.eat("-") { -1.0 } else { 1.0 };
-        loop {
-            sum = sum.plus(self.product()?.times(Cost::constant(sign).into())?);
-            sign = match (self.eat("+"), self.eat("-")) {
-                (false, false) => return Ok(sum),
-                (_, true) => -1.0,
-                (true, false) => 1.0,
-            };
-        }
-    }
-
-    fn product(&mut self) -> Result<Part, ParseError> {
-        let mut product = self.power()?;
-        while self.eat("*") {
-            product = product.times(self.power()?)?;
-        }
-        Ok(product)
-    }
-
-    fn power(&mut self) -> Result<Part, ParseError> {
-        let base = self.atom()?;
-        if !self.eat("^") {
-            return Ok(base);
-        }
-        let digits = self.take(|c| c.is_ascii_digit());
-        // Past 16 no measurement tells one power from the next, and the terms of a sum's power
-        // grow in number with it.
-        let exponent = digits.parse().ok().filter(|exponent| *exponent <= 16);
-        let exponent = exponent.ok_or_else(|| self.expected("a whole number up to 16"))?;
-        Ok(base.plain()?.powi(exponent).into())
-    }
-
-    fn atom(&mut self) -> Result<Part, ParseError> {
-        if self.eat("(") {
-            let sum = self.sum()?;
-            self.close()?;
-            return Ok(sum);
-        }
-        if self.rest.starts_with(|c: char| c.is_ascii_digit()) {
-            let from = self.rest;
-            let number = self.take(|c| c.is_ascii_digit() || c == '.');
-            let number = number.parse().map_err(|_| expected("a number", from))?;
-            return Ok(Cost::constant(number).into());
-        }
-        let name = self.take(is_name);
-        if name.is_empty() {
-            return Err(self.expected("a size, a number or a function"));
-        }
-        if !self.eat("(") {
-            return Ok(Cost::size(name).into());
-        }
-        let sizes = self.arguments()?;
-        match (name, sizes.as_slice()) {
-            ("log2", [of]) => Ok(of.log2()?.into()),
-            ("sqrt", [of]) => Ok(of.sqrt()?.into()),
-            ("log2" | "sqrt", _) => Err(expected("one argument", name)),
-            _ => Ok(Part {
-                own: Cost::default(),
-                calls: vec![Call {
-                    name: name.to_owned(),
-                    times: Cost::constant(1.0),
-                    sizes,
-                }],
-            }),
-        }
-    }
-
-    fn arguments(&mut self) -> Result<Vec<Cost>, ParseError> {
-        if self.eat(")") {
-            return Ok(Vec::new());
-        }
-        let mut arguments = vec![self.sum()?.plain()?];
-        while self.eat(",") {
-            arguments.push(self.sum()?.plain()?);
-        }
-        self.close()?;
-        Ok(arguments)
-    }
-
-    fn close(&mut self) -> Result<(), ParseError> {
-        self.eat(")")
-            .then_some(())
-            .ok_or_else(|| self.expected("`)`"))
-    }
-
-    fn eat(&mut self, token: &str) -> bool {
-        let Some(rest) = self.rest.strip_prefix(token) else {
-            return false;
-        };
-        self.rest = rest.trim_start();
-        true
-    }
-
-    fn take(&mut self, belongs: impl Fn(char) -> bool) -> &'a str {
-        let end = self.rest.find(|c| !belongs(c)).unwrap_or(self.rest.len());
-        let (taken, rest) = self.rest.split_at(end);
-        self.rest = rest.trim_start();
-        taken
-    }
-
-    fn expected(&self, what: &'static str) -> ParseError {
-        expected(what, self.rest)
-    }
-}
-
-fn expected(expected: &'static str, found: &str) -> ParseError {
-    ParseError::Expected {
-        expected,
-        found: found.to_owned(),
+        let mut parser = Parser::new(text, &|_| None);
+        let formula = parser.formula()?;
+        parser.end("`+`, `-`, `*`, `^` or the end")?;
+        Ok(formula)
     }
 }

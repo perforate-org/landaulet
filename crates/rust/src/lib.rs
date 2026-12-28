@@ -7,38 +7,55 @@
 //! use landaulet::cost;
 //!
 //! // The worst grows as the average does: `worst` is left out.
-//! #[cost(average = "log2(y.len)")]
+//! #[cost(log(y.len))]
 //! fn look(y: &[u64], key: u64) -> bool {
 //!     y.binary_search(&key).is_ok()
 //! }
 //!
-//! #[cost(average = "x.len", worst = "x.len^2")]
+//! #[cost(x.len, worst: x.len^2)]
 //! fn sort(x: &mut [u64]) {
 //!     # x.sort_unstable();
 //! }
 //!
 //! // Nobody knows the worst.
-//! #[cost(average = "text.len", worst = "unknown")]
+//! #[cost(text.len, worst: ?)]
 //! fn parse(text: &str) -> usize {
 //!     # text.len()
 //! }
 //!
 //! // A caller names what it calls, with the sizes in the order the callee first names them.
-//! #[cost(average = "sort(x.len) + x.len * look(y.len)")]
+//! #[cost(sort(x.len) + x.len * look(y.len))]
 //! fn count(x: &mut [u64], y: &[u64]) -> usize {
 //!     sort(x);
 //!     x.iter().filter(|key| look(y, **key)).count()
 //! }
+//!
+//! // Another way for larger inputs. A name in capitals, or with `::`, is a constant.
+//! const FEW: usize = 32;
+//!
+//! #[cost(if y.len <= FEW { y.len } else { log(y.len) })]
+//! fn find(y: &[u64], key: u64) -> bool {
+//!     if y.len() <= FEW { y.contains(&key) } else { look(y, key) }
+//! }
 //! ```
 //!
-//! `amortized` is what each call costs at most when many are made in a row, where a single one
-//! can cost more, as with `Vec::push`. `name` replaces the function's own name.
+//! The first cost is the average over the usual inputs. After it can come:
+//!
+//! - `worst: n`, for the dearest input of a size.
+//! - `amortized: 1`, for each of many calls made in a row, where a single one can cost more, as with
+//!   `Vec::push`. The average can then be left out.
+//! - `expected: 1`, in place of the average: the mean over random choices that the function makes
+//!   itself, whatever the input, as with a hash map with a random seed.
+//! - `max: 2000`, the most instructions that a call takes on average, or each of many in a row.
+//! - `fixed: 500`, the most instructions that a call takes whatever the size of the input.
+//! - `half: 22`, the greatest n½: the size at which the growing part costs as much as the fixed one.
+//! - `name: Table::get`, the function's name in other formulas, where it is not enough by itself.
 //!
 //! A driver is a program that says how to build the input of each function:
 //!
 //! ```no_run
 //! use landaulet::{Bench, Points, Suite, of};
-//! # #[landaulet::cost(average = "log2(y.len)")]
+//! # #[landaulet::cost(log(y.len))]
 //! # fn look(y: &[u64], key: u64) -> bool { y.binary_search(&key).is_ok() }
 //!
 //! fn main() -> std::process::ExitCode {
@@ -59,7 +76,7 @@ mod points;
 mod suite;
 
 pub use bench::{Bench, Measured};
-pub use declared::Declared;
+pub use declared::{Constant, Declared};
 /// Declares what a function costs: see the [crate](self).
 pub use landaulet_macros::cost;
 /// The [`Declared`] cost of a function that has the [`cost`] attribute: `of!(look)`,

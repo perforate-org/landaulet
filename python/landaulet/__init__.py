@@ -4,7 +4,7 @@
 
     from landaulet import Suite, cost, doubling
 
-    @cost("list.sort(x) + x * bisect.bisect_left(y)")
+    @cost("list.sort(x) + x * bisect_left(y)")
     def count(xs, ys): ...
 
     suite = Suite()
@@ -19,51 +19,61 @@
 
 from __future__ import annotations
 
+import functools
 import gc
 import json
+import re
 import sys
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Declared", "Suite", "at", "by", "cost", "doubling"]
+__all__ = ["Declared", "Row", "Suite", "at", "by", "cost", "doubling"]
 
 Sizes = dict[str, float]
 
 
 @dataclass(frozen=True)
 class Declared:
-    """The formulas that a function declares.
+    """What a function declares that it costs: ``"if n <= FEW { n } else { log(n) }, worst: n"``.
 
-    Without ``worst``, the worst grows as the average does; ``"unknown"`` says that nobody knows.
-    ``amortized`` is what each call costs at most when many are made in a row.
+    ``landaulet`` has one way to write it for every language: see its README. A name in capitals,
+    also after a dot, is a constant, whose value ``constants`` gives.
     """
 
     name: str
-    average: str
-    worst: str | None = None
-    amortized: str | None = None
+    cost: str
+    constants: Mapping[str, float] = field(default_factory=dict)
 
-    def formulas(self) -> dict[str, str]:
-        given = {"average": self.average, "worst": self.worst, "amortized": self.amortized}
-        return {part: formula for part, formula in given.items() if formula is not None}
+    def describe(self) -> dict[str, Any]:
+        return {"name": self.name, "cost": self.cost, "constants": dict(self.constants)}
 
 
 def cost(
-    average: str,
-    *,
-    worst: str | None = None,
-    amortized: str | None = None,
-    name: str | None = None,
+    declared: str, *, name: str | None = None
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Declares what a function costs. The function itself stays as it is."""
+    """Declares what a function costs. The function itself stays as it is.
+
+    Constants are looked up in the function's module when the function is defined.
+    """
 
     def declare(function: Callable[..., Any]) -> Callable[..., Any]:
+        constants = {}
+        for constant in _CONSTANT.findall(declared):
+            first, *rest = constant.split(".")
+            known = getattr(function, "__globals__", {})
+            if first not in known:
+                raise NameError(f"the cost of {function.__qualname__}: no constant `{constant}`")
+            constants[constant] = functools.reduce(getattr, rest, known[first])
         shown = name or function.__qualname__
-        function.__cost__ = Declared(shown, average, worst, amortized)  # type: ignore[attr-defined]
+        function.__cost__ = Declared(shown, declared, constants)  # type: ignore[attr-defined]
         return function
 
     return declare
+
+
+# A name whose part after the last dot is in capitals.
+_CONSTANT = re.compile(r"(?<![\w.])(?:[^\W\d]\w*\.)*[A-Z_][A-Z0-9_]*(?![\w.(])")
 
 
 def at(name: str, values: Iterable[float]) -> list[Sizes]:
@@ -88,6 +98,19 @@ def by(first: list[Sizes], second: list[Sizes]) -> list[Sizes]:
 
 
 @dataclass(frozen=True)
+class Row:
+    """Up to ``calls`` calls in a row, each of which adds one to ``size``.
+
+    ``empty`` returns the arguments of the first. The function's ``fresh`` must ready the same
+    whether or not the call was made.
+    """
+
+    size: str
+    calls: int
+    empty: Callable[[], tuple[Any, ...]]
+
+
+@dataclass(frozen=True)
 class _Bench:
     declared: Declared
     call: Callable[..., Any]
@@ -97,18 +120,23 @@ class _Bench:
     worst_points: list[Sizes]
     worst_build: Callable[..., tuple[Any, ...]] | None
     rounds: int
+    row: Row | None
 
     def describe(self) -> dict[str, Any]:
         return {
-            "name": self.declared.name,
-            **self.declared.formulas(),
+            **self.declared.describe(),
             "rounds": self.rounds,
             "points": self.points,
             "worst_points": self.worst_points,
+            "row": self.row and {"size": self.row.size, "calls": self.row.calls},
         }
 
     def run(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
-        build = self.worst_build if case == "worst" and self.worst_build else self.build
+        build = self.build
+        if case == "worst" and self.worst_build:
+            build = self.worst_build
+        elif case == "amortized" and self.row:
+            build = self.row.empty
         arguments = build(**{name: _whole(size) for name, size in sizes.items()})
         # When the collector runs depends on everything allocated before.
         gc.disable()
@@ -147,12 +175,14 @@ class Suite:
         fresh: Callable[..., Any] = _nothing,
         worst: tuple[list[Sizes], Callable[..., tuple[Any, ...]]] | None = None,
         rounds: int = 256,
+        in_a_row: Row | None = None,
     ) -> None:
         """Measures a function at ``points``.
 
         ``build`` is given the sizes by name and returns the function's arguments, once for a run.
         ``fresh`` is given the arguments before each call and may change them; what it costs is
-        not counted. ``worst`` has the points and the arguments of the dearest inputs. A function
+        not counted. ``worst`` has the points and the arguments of the dearest inputs.
+        ``in_a_row`` says how to call it many times, each on what the one before left. A function
         without the ``cost`` decorator, such as a built-in one, is ``declared`` here.
         """
         declared = declared or getattr(function, "__cost__", None)
@@ -160,7 +190,7 @@ class Suite:
             raise ValueError(f"{function!r} declares no cost")
         worst_points, worst_build = worst or ([], None)
         self._benches[declared.name] = _Bench(
-            declared, function, points, build, fresh, worst_points, worst_build, rounds
+            declared, function, points, build, fresh, worst_points, worst_build, rounds, in_a_row
         )
 
     def answer(self, arguments: list[str]) -> str:
@@ -169,7 +199,7 @@ class Suite:
             case ["describe"]:
                 functions = [bench.describe() for bench in self._benches.values()]
                 return json.dumps({"language": "python", "functions": functions})
-            case ["run", name, ("average" | "worst") as case, ("fresh" | "work") as part, rounds, *sizes]:
+            case ["run", name, ("average" | "worst" | "amortized") as case, ("fresh" | "work") as part, rounds, *sizes]:
                 if name not in self._benches:
                     raise SystemExit(f"no function `{name}`")
                 pairs = (size.partition("=") for size in sizes)
@@ -178,7 +208,7 @@ class Suite:
                 return ""
             case _:
                 raise SystemExit(
-                    "expected `run <function> <average|worst> <fresh|work> <rounds> "
+                    "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> "
                     "[<size>=<value> ...]` or `describe`"
                 )
 

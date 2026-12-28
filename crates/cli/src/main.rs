@@ -13,6 +13,7 @@ mod measured;
 mod outcome;
 mod record;
 mod report;
+mod row;
 mod table;
 
 use std::process::ExitCode;

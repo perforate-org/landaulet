@@ -47,22 +47,7 @@ impl Known {
             if points.is_empty() {
                 continue;
             }
-            let cost = declaration.cost(case);
-            let mut parts = Vec::new();
-            for part in 0..cost.map_or(1, |cost| cost.formulas().count()) {
-                let of_part =
-                    |point: &&Point| cost.is_none_or(|cost| cost.part_of(point.sizes()) == part);
-                let points: Vec<_> = points.iter().filter(of_part).cloned().collect();
-                if points.is_empty() {
-                    continue;
-                }
-                let formula = cost.and_then(|cost| cost.formulas().nth(part));
-                let classes = cost.map_or_else(Vec::new, |cost| cost.classes(part));
-                for (classes, points) in by_class(classes, points)? {
-                    let found = self.part(declaration, case, (part, formula), &points)?;
-                    parts.push(Part { classes, ..found });
-                }
-            }
+            let parts = self.parts(declaration, case, points)?;
             findings.push(Finding {
                 case,
                 parts,
@@ -71,6 +56,32 @@ impl Known {
             });
         }
         Ok(findings)
+    }
+
+    /// The parts of the inputs, by the formulas declared and the remainders found to matter.
+    fn parts(
+        &self,
+        declaration: &Declaration,
+        case: Case,
+        points: &[Point],
+    ) -> Result<Vec<Part>, Failure> {
+        let cost = declaration.cost(case);
+        let mut parts = Vec::new();
+        for part in 0..cost.map_or(1, |cost| cost.formulas().count()) {
+            let of_part =
+                |point: &&Point| cost.is_none_or(|cost| cost.part_of(point.sizes()) == part);
+            let points: Vec<_> = points.iter().filter(of_part).cloned().collect();
+            if points.is_empty() {
+                continue;
+            }
+            let formula = cost.and_then(|cost| cost.formulas().nth(part));
+            let classes = cost.map_or_else(Vec::new, |cost| cost.classes(part));
+            for (classes, points) in by_class(classes, points)? {
+                let found = self.part(declaration, case, (part, formula), &points)?;
+                parts.push(Part { classes, ..found });
+            }
+        }
+        Ok(parts)
     }
 
     /// What the measurements say of a part of the range, for which the formula is declared.

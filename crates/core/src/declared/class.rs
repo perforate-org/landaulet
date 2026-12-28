@@ -145,21 +145,18 @@ impl Class {
     /// How many of all inputs are in all the classes, as a share.
     #[must_use]
     pub fn share(classes: &[Self]) -> f64 {
-        let mut share = 1.0;
-        for (at, class) in classes.iter().enumerate() {
-            let before = classes.get(..at).unwrap_or_default();
-            let mut left = 0.0;
-            let mut of = 0.0;
-            for size in (0..IN_A_ROW).map(f64::from) {
-                let mut same = before.iter().filter(|other| other.size == class.size);
-                if same.all(|other| other.has_size(size)) {
-                    of += 1.0;
-                    left += if class.has_size(size) { 1.0 } else { 0.0 };
-                }
-            }
-            share *= left / f64::max(of, 1.0);
-        }
-        share
+        let mut names: Vec<_> = classes.iter().map(Self::size).collect();
+        names.sort_unstable();
+        names.dedup();
+        let of_size = |name: &str| {
+            let has = |size: &f64| {
+                let mut classes = classes.iter().filter(|class| class.size == name);
+                classes.all(|class| class.has_size(*size))
+            };
+            let within = (0..IN_A_ROW).map(f64::from).filter(has);
+            within.map(|_| 1.0 / f64::from(IN_A_ROW)).sum::<f64>()
+        };
+        names.into_iter().map(of_size).product()
     }
 
     /// The class as mathematics writes it: `n ≡ 0 (mod 2)`.

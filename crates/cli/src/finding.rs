@@ -4,9 +4,9 @@ use landaulet_core::{
     Bound, Case, Class, Cost, Explained, Fit, Formula, Order, Piece, Point, Shape, Sizes, TOLERANCE,
 };
 
-use crate::measured::Dearest;
 use crate::outcome::Outcome;
 use crate::record::{Costs, Entry, Range};
+use crate::row::Dearest;
 
 /// How much dearer, as a share of the cost recorded, a function may become.
 const DRIFT: f64 = 0.05;
@@ -109,6 +109,24 @@ impl Part {
         let last = self.pieces.last().map(Piece::shape);
         let fits = last.map_or(&[][..], Shape::allowed);
         fits.iter().map(Fit::cost).cloned().collect()
+    }
+
+    /// How it may grow, by the measurements, or if they do not tell, as declared.
+    pub(crate) fn orders(&self) -> Vec<Order> {
+        let allowed: Vec<_> = self.allowed().iter().map(Cost::order).collect();
+        match &self.verdict {
+            Verdict::Holds(order) | Verdict::Unclear(order) | Verdict::Bounded(order, _)
+                if allowed.is_empty() =>
+            {
+                vec![order.clone()]
+            }
+            Verdict::Holds(_)
+            | Verdict::Unclear(_)
+            | Verdict::Bounded(..)
+            | Verdict::Exceeds(_)
+            | Verdict::Untold(_)
+            | Verdict::Undeclared => allowed,
+        }
     }
 
     fn ranges(&self) -> Vec<Range> {

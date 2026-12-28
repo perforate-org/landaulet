@@ -8,6 +8,7 @@
 //!         | ( "average" | "expected" | "amortized" ) ":" ranged
 //!         | "worst" ":" ( ranged | "?" )
 //!         | ( "max" | "half" | "fixed" ) ":" number
+//!         | "solves" ":" name "(" [ sum { "," sum } ] ")"     the problem, by a known name
 //!         | "keep" "(" name ")" ":" text            why it calls that function all the same
 //! ranged  = sum
 //!         | "if" name when "{" sum "}" "else" ( ranged | "{" sum "}" )
@@ -95,6 +96,15 @@ impl Limits {
     }
 }
 
+/// The problem that a function solves, as if it were a function called: `convex_hull(n)`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// It says so.
+    Said(Call),
+    /// Its own name may be that of a problem.
+    Named(Call),
+}
+
 /// A function that is called on purpose, though another way is known to cost less.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
@@ -138,6 +148,7 @@ pub struct Declaration {
     worst: Worst,
     amortized: Option<Ranged>,
     limits: Limits,
+    solves: Option<Call>,
     kept: Vec<Kept>,
     /// The sizes in the order in which a call gives them.
     sizes: Vec<String>,
@@ -166,7 +177,7 @@ impl Declaration {
     /// own random choices, and both may be left out where `amortized` says it. `worst` is left out where it grows as the average does, and `worst: ?` says that nobody
     /// knows. `amortized` is what each call costs at most when many are made in a row.
     /// `constants` gives the value of a name in capitals or with `::`. `max`, `half` and `fixed`
-    /// are [`Limits`]. `keep(find): "..."` says why it calls `find` though something else would
+    /// are [`Limits`]. `solves: convex_hull(n)` names the problem that it solves. `keep(find): "..."` says why it calls `find` though something else would
     /// cost less.
     ///
     /// # Errors
@@ -209,10 +220,12 @@ impl Declaration {
         let (mut mean, mut worst, mut amortized) = (None, None, None);
         let mut limits = Limits::default();
         let mut kept = Vec::new();
+        let mut solves = None;
         let mut first = true;
         while first || !reader.is_done() {
             let other = reader.expected(
-                "`average`, `expected`, `amortized`, `worst`, `max`, `half`, `fixed` or `keep`",
+                "`average`, `expected`, `amortized`, `worst`, `max`, `half`, `fixed`, \
+                 `solves` or `keep`",
             );
             match reader.label() {
                 None if !first && reader.eat_word("keep") => kept.push(Kept::read(&mut reader)?),
@@ -232,6 +245,7 @@ impl Declaration {
                 Some("amortized") => put(&mut amortized, Ranged::read(&mut reader)?, "amortized")?,
                 Some("max") => put(&mut limits.max, reader.number()?, "max")?,
                 Some("half") => put(&mut limits.half, reader.number()?, "half")?,
+                Some("solves") => put(&mut solves, problem(&mut reader)?, "solves")?,
                 Some("fixed") => put(&mut limits.fixed, reader.number()?, "fixed")?,
                 _ => return Err(other),
             }
@@ -250,6 +264,7 @@ impl Declaration {
             worst: worst.unwrap_or(Worst::AsAverage),
             amortized,
             limits,
+            solves,
             kept,
             sizes: Vec::new(),
         };
@@ -289,6 +304,17 @@ impl Declaration {
     #[must_use]
     pub fn limits(&self) -> Limits {
         self.limits
+    }
+
+    /// The problem that it solves.
+    #[must_use]
+    pub fn problem(&self) -> Problem {
+        if let Some(call) = &self.solves {
+            return Problem::Said(call.clone());
+        }
+        let name = self.name.rsplit(['.', ':']).next().unwrap_or_default();
+        let sizes = self.sizes.iter().map(|size| Cost::size(size));
+        Problem::Named(Call::new(name, sizes.collect()))
     }
 
     /// The functions that it calls on purpose: those among the ones given, for which something
@@ -421,6 +447,14 @@ impl Declaration {
         let (formula, largest) = cost.part(part);
         expand(formula, &largest, case, find, &mut vec![&self.name])
     }
+}
+
+/// Reads `convex_hull(n)`.
+fn problem(from: &mut Reader<'_>) -> Result<Call, ParseError> {
+    let (text, formula) = from.text_of(Formula::read)?;
+    let call = formula.only_call().filter(|call| call.is_single());
+    call.cloned()
+        .ok_or_else(|| ParseError::NoProblem(text.to_owned()))
 }
 
 fn unknown(name: &str) -> ExpandError {

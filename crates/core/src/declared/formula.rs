@@ -8,6 +8,7 @@ use super::reader::{ParseError, Reader, is_constant, is_name};
 use crate::cost::{Cost, SubstituteError};
 use crate::math::Math;
 use crate::monomial::{MissingSize, Monomial, Sizes};
+use crate::order::Order;
 
 /// A function that a formula calls.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,7 +197,8 @@ pub enum ExpandError {
 }
 
 impl Call {
-    fn new(name: &str, sizes: Vec<Cost>) -> Self {
+    /// One call.
+    pub(crate) fn new(name: &str, sizes: Vec<Cost>) -> Self {
         Self {
             name: name.to_owned(),
             times: Cost::constant(1.0),
@@ -208,6 +210,11 @@ impl Call {
     #[must_use]
     pub fn is_repeated(&self) -> bool {
         !self.times.order().is_within(&Cost::default().order())
+    }
+
+    /// Whether it is made just once.
+    pub(crate) fn is_single(&self) -> bool {
+        self.times == Cost::constant(1.0)
     }
 
     /// The call in the sizes of a caller: each that `with` names is replaced by the cost beside it.
@@ -232,7 +239,7 @@ impl Call {
             .collect();
         let one = format!("T_{}({})", self.name, sizes.join(", "));
         match &self.times {
-            times if *times == Cost::constant(1.0) => one,
+            _ if self.is_single() => one,
             times if times.terms().count() == 1 => format!("{} · {one}", Math::sum(times)),
             times => format!("({}) · {one}", Math::sum(times)),
         }
@@ -261,6 +268,12 @@ impl Formula {
     #[must_use]
     pub fn own(&self) -> &Cost {
         &self.own
+    }
+
+    /// How the formula grows without the functions it calls.
+    #[must_use]
+    pub fn own_order(&self) -> Order {
+        self.own.order()
     }
 
     /// The function called, if the formula is nothing but calls of one.

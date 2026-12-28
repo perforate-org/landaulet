@@ -132,7 +132,30 @@ fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
         few.contains("slice::contains on purpose: never more than 16, \"really\""),
         "{said}"
     );
+    assert!(few.contains("intersection on purpose: the same"), "{said}");
     assert!(!said_of("among", &said).contains("in place of"), "{said}");
+
+    let named = said_of("longest_increasing_subsequence", &said);
+    assert!(
+        named.contains("O(n log n) in place of O(n²) to solve longest_increasing_subsequence(n)")
+            && named.contains("if it finds the longest rising subsequence"),
+        "{said}"
+    );
+
+    for (function, even, odd) in [("pairs", "O(n)", "O(1)"), ("pairs_unsaid", "O(n)", "O(n)")] {
+        let lines = said_of(function, &said);
+        let (first, second) = lines.split_once("n ≡ 0 (mod 2)").unwrap();
+        assert!(first.contains("T(n) = "), "{said}");
+        assert!(second.contains("n ≡ 1 (mod 2)  (±0.0%)"), "{said}");
+        assert!(
+            second.contains(&format!("T(n) ∈ {even}, as declared")),
+            "{said}"
+        );
+        assert!(
+            second.ends_with(&format!("T(n) ∈ {odd}, as declared")),
+            "{said}"
+        );
+    }
 }
 
 #[test]

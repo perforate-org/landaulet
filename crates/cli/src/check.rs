@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use landaulet_core::Declaration;
 use landaulet_protocol::{Description, Function};
 
-use crate::advice::Advisor;
+use crate::advice::advisor::Advisor;
 use crate::args::{File, Measure};
 use crate::finding::Finding;
 use crate::known::Known;

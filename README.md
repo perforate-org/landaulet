@@ -73,6 +73,7 @@ new dependency can leave its functions as they are and declare their costs in th
 | `#[cost(amortized: 1, worst: n)]` | Each of many calls in a row costs this, though a single one can cost more, as with `Vec::push`. |
 | `#[cost(expected: 1, worst: n)]` | The mean over random choices that the function makes itself, whatever the input, as with a hash map with a random seed. |
 | `#[cost(if d <= INLINE_MAX { d } else { 1 })]` | The cost changes with the size. More parts follow with `else if`. |
+| `#[cost(if n % 2 == 0 { n } else { 1 })]` | The cost changes with a remainder, as where a step handles 8 elements at a time. `!=` works too. |
 | `#[cost(sort(m) + m * look(n))]` | It costs what the functions it calls do. |
 
 A formula is a sum of products of sizes, `log(...)`, `sqrt(...)`, powers such as `n^2`, and calls.
@@ -90,6 +91,9 @@ These numbers of instructions, or of inputs, can be promised too:
 | `max: 2000` | T(n) ≤ 2000, for a call on average and for each of many in a row. |
 | `fixed: 500` | The part that a call costs whatever its input. |
 | `half: 22` | n½, the size at which the growing part costs as much as the fixed one. |
+
+`solves: convex_hull(n)` names [the problem that a function solves](#a-faster-way), so that landaulet
+can tell whether that can be done faster.
 
 `keep(slice::contains): "never more than 16"` says why a function is called though landaulet
 [knows something faster](#a-faster-way).
@@ -111,6 +115,8 @@ faster than `n`.
   R. W. Hockney's.
 - `for 1 ≤ d ≤ 32` says where the formula holds. landaulet cuts the range where the growth changes,
   and measures more inputs around there to find the exact size.
+- `n ≡ 1 (mod 2)` says that it holds for the odd sizes. landaulet finds that itself where the cost
+  differs with the remainder by 2, 3, 4 or 8, and one formula follows it for each.
 - `or as well one in O(√n)` lists other orders that follow the measurements as closely. Measure over
   a wider range to tell them apart.
 - `1026 ≤ T(d) ≤ 1941, rising and falling` stands where no formula fits but the cost does not outgrow
@@ -128,7 +134,9 @@ what a cache miss costs, so it is no measure of time.
 
 ## A faster way
 
-landaulet knows some calls that are needlessly dear when made many times, and what to do instead:
+landaulet knows some calls that are needlessly dear when made many times, and what to do instead.
+It also knows [some 90 problems](crates/cli/advice/problems.json) with the best ways to solve them,
+from range sums and longest increasing subsequences to shortest paths and convex hulls:
 
 ```text
 count
@@ -139,11 +147,22 @@ count
   faster    O(n log n) in place of O(n²) for n · T_slice::contains(n):
             sort the elements once and use binary search, if all the calls search the same elements, which have an order
             costs about 79% less at n = 257, and less at 12 of 19 inputs measured
+longest_increasing_subsequence
+  average   T(n) = 4.23 n² + 813  for 16 ≤ n ≤ 43  (±1.6%, n½ = 13.9)
+            T(n) = 3.51 n² + 2201  for 44 ≤ n ≤ 257  (±1.8%, n½ = 25)
+            T(n) ∈ O(n²), as declared
+  faster    O(n log n) in place of O(n²) to solve longest_increasing_subsequence(n):
+            keep the least last element for each length, and find the length by binary search, if it finds the longest rising subsequence
 ```
 
+A problem is known by the name of the function, `lis` as well, or by what it declares:
+`#[cost(n^2, solves: longest_increasing_subsequence(n))]`. Give it the sizes in the order of
+[the list](crates/cli/advice/problems.json).
+
 - What stands after `if` is for you to judge: landaulet sees the formula, not the code.
-- It is an estimate, from what the functions cost that would be called instead. Nothing is said of a
-  way that saves less than 10% at every size you measured.
+- What it saves is an estimate, from what the functions cost that would be called instead. Nothing is
+  said of a way that saves less than 10% at every size you measured. For a problem only the orders
+  are compared: whether the other way pays at your sizes shows once you measure it.
 - Calls are found through the functions you declared too, as where `count` calls `among`, which calls
   `slice::contains`.
 - It fails no check.
@@ -161,8 +180,10 @@ If you chose the call on purpose, write why, and the line becomes your reason:
 Only that function is left out: other calls in the same formula are still looked at. Once nothing
 faster is known for it, landaulet says that the `keep` can go.
 
-What it knows is in [`crates/cli/advice`](crates/cli/advice/rust.json), written in formulas. It knows
-Rust's standard library so far.
+`keep(convex_hull): "..."` does the same for a problem.
+
+What it knows of calls is in [`rust.json`](crates/cli/advice/rust.json), for Rust's standard library
+so far. The problems are the same in every language.
 
 ## Checking for changes
 

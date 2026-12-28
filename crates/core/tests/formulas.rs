@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Case, Cost, Declaration, End, ExpandError, Formula, Math, Mean, Order, Rule, Sizes,
+    Case, Class, Cost, Declaration, End, ExpandError, Formula, Math, Mean, Order, Problem, Rule,
+    Sizes,
 };
 use proptest::prelude::*;
 
@@ -384,4 +385,66 @@ fn what_is_kept_needs_a_reason() {
     }
     // A function of that name is no such note.
     assert_eq!(declaration("f", "keep(n)").calls().next(), Some("keep"));
+}
+
+#[test]
+fn a_cost_can_change_with_a_remainder() {
+    let text =
+        "if n % 2 == 0 { 1 } else if n <= 9 { n } else if n % 4 == 1 { n^2 } else { log(n) }";
+    let declared = declaration("f", text);
+    let average = declared.cost(Case::Average).unwrap();
+    let at = |n: f64| Sizes::from_iter([("n", n)]);
+    let part = |n| average.part_of(&at(n));
+    assert_eq!([part(4.0), part(9.0), part(13.0), part(11.0)], [0, 1, 2, 3]);
+    let classes = |part| {
+        let classes = average.classes(part);
+        classes.iter().map(Class::math).collect::<Vec<_>>()
+    };
+    assert_eq!(classes(0), ["n ≡ 0 (mod 2)"]);
+    assert_eq!(classes(1), ["n ≡ 1 (mod 2)"]);
+    assert_eq!(classes(2), ["n ≡ 1 (mod 4)"]);
+    assert_eq!(classes(3), ["n ≡ 1 (mod 2)", "n ≢ 1 (mod 4)"]);
+    let shares: Vec<_> = [0, 2, 3]
+        .iter()
+        .map(|part| Class::share(&average.classes(*part)))
+        .collect();
+    assert_eq!(shares, [0.5, 0.25, 0.25]);
+    assert_eq!(average.nearest(3, &at(16.0)), Some(at(15.0)));
+    assert_eq!(average.nearest(0, &at(16.5)), None);
+
+    // A caller may give it a size of any remainder, so the dearest counts.
+    let caller = declaration("g", "f(m)");
+    let find = |name: &str| (name == "f").then_some(&declared);
+    let order = caller.expand(Case::Average, 0, &find).unwrap().order();
+    assert_eq!(order.to_string(), "O(m²)");
+}
+
+#[test]
+fn a_remainder_reads_as_it_is_written() {
+    for (text, written) in [("n % 8 != 3", "n % 8 != 3"), ("n % 2 != 0", "n % 2 == 1")] {
+        assert_eq!(text.parse::<Class>().unwrap().to_string(), written);
+    }
+    for text in [
+        "n % 1 == 0",
+        "n % 2 == 2",
+        "n % 2.5 == 1",
+        "n % 2 < 1",
+        "n",
+        "n % 2 == 0 1",
+    ] {
+        assert!(text.parse::<Class>().is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_problem_is_said_or_taken_from_the_name() {
+    let said = declaration("f", "x * y, solves: edit_distance(x, y)");
+    assert!(
+        matches!(said.problem(), Problem::Said(call) if call.to_string() == "edit_distance(x, y)")
+    );
+    let named = declaration("Text::lcs", "x * y");
+    assert!(matches!(named.problem(), Problem::Named(call) if call.to_string() == "lcs(x, y)"));
+    for text in ["n, solves: n", "n, solves: 2 * lcs(n, n)", "n, solves: lcs"] {
+        assert!(Declaration::read("f", text, &|_| None).is_err(), "{text}");
+    }
 }

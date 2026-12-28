@@ -8,10 +8,13 @@ use landaulet_core::{
     Sizes, number,
 };
 
-use crate::advice::{Advice, Advised};
+use crate::advice::advisor::Advised;
+use crate::advice::way::Advice;
 use crate::finding::{Finding, Part, Verdict};
 use crate::limits::{Limit, Stands, What};
-use crate::measured::{Dearest, Found};
+
+use crate::advice::problems::Solved;
+use crate::row::{Dearest, Found};
 
 /// A function's costs and how they stand to what it declares.
 pub(crate) fn function(
@@ -44,6 +47,12 @@ pub(crate) fn function(
     }
     let limits: Vec<_> = limits.iter().map(|it| limit(it, &cost)).collect();
     write(&mut out, "limits", &limits);
+    let problem = match &advised.problem {
+        Solved::Nothing => None,
+        Solved::Best(call) => Some(format!("{call}, for which landaulet knows nothing faster")),
+        Solved::Unknown(call) => Some(format!("{call}, of which landaulet knows nothing")),
+    };
+    write(&mut out, "solves", &Vec::from_iter(problem));
     let faster: Vec<_> = advised.faster.iter().flat_map(faster).collect();
     write(&mut out, "faster", &faster);
     let kept = advised.kept.iter();
@@ -63,15 +72,17 @@ fn faster(advice: &Advice) -> Vec<String> {
         to,
         saves,
     } = advice;
+    let what = if saves.is_empty() {
+        format!("to solve {call}")
+    } else {
+        let calls = Formula::from(call.clone()).composition();
+        format!("for {}", calls.unwrap_or_default())
+    };
+    let condition = way.only_if.as_ref();
+    let condition = condition.map_or_else(String::new, |it| format!(", if {it}"));
     let mut lines = vec![
-        format!(
-            "{} in place of {from} for {}:",
-            to,
-            Formula::from(call.clone())
-                .composition()
-                .unwrap_or_default()
-        ),
-        format!("{}, if {}", way.how, way.only_if),
+        format!("{to} in place of {from} {what}:"),
+        format!("{}{condition}", way.how),
     ];
     let less = saves.iter().filter(|(_, by)| *by > 0.0).count();
     let most = saves.last().map(|(sizes, by)| (sizes, by * 100.0));

@@ -61,10 +61,29 @@ fn pairs_unsaid(numbers: &[u64]) -> u64 {
 }
 
 /// The same, knowing better.
-#[cost(n * among(n), keep(slice::contains): "never more than 16, \"really\"")]
+#[cost(
+    n * among(n),
+    solves: intersection(n, n),
+    keep(slice::contains): "never more than 16, \"really\"",
+    keep(intersection): "the same",
+)]
 #[inline(never)]
 fn count_few(numbers: &[u64]) -> usize {
     count(numbers)
+}
+
+/// Named as what it is.
+#[cost(n^2)]
+#[inline(never)]
+fn longest_increasing_subsequence(numbers: &[u64]) -> usize {
+    let mut lengths: Vec<usize> = Vec::with_capacity(numbers.len());
+    for (at, number) in numbers.iter().enumerate() {
+        let before = numbers.iter().take(at).zip(&lengths);
+        let shorter = before.filter(|(other, _)| *other < number);
+        let longest = shorter.map(|(_, length)| *length).max();
+        lengths.push(longest.unwrap_or(0).saturating_add(1));
+    }
+    lengths.into_iter().max().unwrap_or(0)
 }
 
 const MOST: usize = 24;
@@ -114,6 +133,7 @@ fn main() -> ExitCode {
     let contains = Bench::new(of!(contains), points(), input).rounds(8);
     let pairs = Bench::new(of!(pairs), points(), input).rounds(8);
     let pairs_unsaid = Bench::new(of!(pairs_unsaid), points(), input).rounds(8);
+    let rising = Bench::new(of!(longest_increasing_subsequence), points(), input).rounds(8);
     let capped = Bench::new(of!(capped), Points::doubling("n", 4, 256), input).rounds(8);
     let roomy = |sizes: &Sizes| Pile {
         numbers: Vec::with_capacity(1024),
@@ -131,6 +151,7 @@ fn main() -> ExitCode {
         .with(among.run(|numbers| self::among(numbers, 1)))
         .with(pairs.run(|numbers| self::pairs(numbers)))
         .with(pairs_unsaid.run(|numbers| self::pairs_unsaid(numbers)))
+        .with(rising.run(|numbers| longest_increasing_subsequence(numbers)))
         .with(contains.run(|numbers| self::contains(numbers, 1)))
         .with(sum.run(|numbers| self::sum(numbers)))
         .main()

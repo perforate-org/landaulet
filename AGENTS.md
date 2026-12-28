@@ -9,7 +9,8 @@ Code, comments, commit messages and pull requests are in English.
 - `crates/protocol`: what a driver, a program in any language, tells landaulet, and what landaulet
   asks of it.
 - `crates/cli`: the `landaulet` command, which counts with Valgrind. `costs/` has the costs of the
-  standard libraries, and `advice/` what to call instead of them.
+  standard libraries, and `advice/` what to call instead of them,
+  and the best ways to solve well-known problems.
 - `crates/rust` and `crates/macros`: a driver's part in Rust. `python`: the same in Python.
 
 What one language needs stays in its part. Another language is another directory that speaks the

@@ -25,7 +25,7 @@ mod order;
 pub use compose::{Explained, explain};
 pub use cost::{Cost, SubstituteError};
 pub use declared::class::Class;
-pub use declared::declaration::{Case, Declaration, DeclarationError, Kept, Limits, Mean};
+pub use declared::declaration::{Case, Declaration, DeclarationError, Kept, Limits, Mean, Problem};
 pub use declared::formula::{Call, ExpandError, Formula};
 pub use declared::ranged::{End, Ranged};
 pub use declared::reader::ParseError;

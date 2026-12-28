@@ -23,6 +23,9 @@ pub enum ParseError {
     /// A part of a declaration that is there already.
     #[error("`{0}` is given twice")]
     Twice(String),
+    /// What a function solves is not named like a function called once.
+    #[error("`{0}` names no problem, such as `convex_hull(n)`")]
+    NoProblem(String),
     /// A function is kept as it is for no reason.
     #[error("say why `{0}` is kept")]
     NoReason(String),

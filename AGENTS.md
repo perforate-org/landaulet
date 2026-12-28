@@ -16,6 +16,9 @@ Code, comments, commit messages and pull requests are in English.
 - `guess`: a program that asks a model which known problem a function solves, and the functions that
   tell how often it is right. `landaulet` runs it, or any other that answers the same, for `--guess`.
 
+- `lean`: proofs that the rules by which orders are compared are right. A change of `Order` or of how
+  `Cost` is put together changes them too.
+
 What one language needs stays in its part. Another language is another directory that speaks the
 protocol, and a file in `costs/` and in `advice/`.
 
@@ -49,6 +52,7 @@ qlty smells --all                            # must find nothing
 cargo deny check
 cargo machete
 gitleaks git .
+lean/check.sh                                # needs Lean, `lean/README.md`
 zizmor --offline .github
 ```
 

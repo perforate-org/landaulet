@@ -103,6 +103,30 @@ jobs:
           $RUNNER_TEMP/qlty smells --all --sarif --no-upgrade-check --no-cloud-config |
             jq --exit-status '[.runs[].results[]] == []'
 
+  # That the rules by which orders are compared are right (`lean/README.md`).
+  proofs:
+    runs-on: ubuntu-latest
+    env:
+      SHA256: dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Lean
+        run: |
+          version="$(cut --delimiter : --fields 2 lean/lean-toolchain)"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/lean.tar.zst" \
+            "https://github.com/leanprover/lean4/releases/download/$version/lean-${version#v}-linux.tar.zst"
+          echo "$SHA256  $RUNNER_TEMP/lean.tar.zst" | sha256sum --check
+          mkdir "$RUNNER_TEMP/lean"
+          tar --extract --zstd --file "$RUNNER_TEMP/lean.tar.zst" --directory "$RUNNER_TEMP/lean" --strip-components 1
+          rm "$RUNNER_TEMP/lean.tar.zst"
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+      # Mathlib as its own CI compiled it.
+      - run: lake exe cache get
+        working-directory: lean
+      - run: lean/check.sh
+
   # Known vulnerabilities, licenses that fit ours, and crates.io as the only source (`deny.toml`);
   # and no dependency that nothing uses.
   dependencies:

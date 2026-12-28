@@ -2,6 +2,7 @@
 //!
 //! See `README.md` for how to use it.
 
+mod advice;
 mod args;
 mod check;
 mod count;
@@ -12,6 +13,7 @@ mod measured;
 mod outcome;
 mod record;
 mod report;
+mod row;
 mod table;
 
 use std::process::ExitCode;

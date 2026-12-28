@@ -89,6 +89,13 @@ class SuiteTest(unittest.TestCase):
         described = json.loads(self.suite.answer(["describe"]))
         self.assertEqual([each["name"] for each in described["functions"]], ["total", "sum"])
 
+    def test_a_reason_names_no_constant(self) -> None:
+        @cost('n * list.index(n), keep(list.index): "never over FEW, or \\"16\\""')
+        def count(numbers: list[int]) -> int:
+            return len(numbers)
+
+        self.assertEqual(count.__cost__.constants, {})
+
     def test_sizes_combine(self) -> None:
         self.assertEqual(
             by(at("m", [1, 2]), at("n", [3])), [{"m": 1, "n": 3}, {"m": 2, "n": 3}]

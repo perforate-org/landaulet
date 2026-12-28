@@ -23,6 +23,12 @@ pub enum ParseError {
     /// A part of a declaration that is there already.
     #[error("`{0}` is given twice")]
     Twice(String),
+    /// What a function solves is not named like a function called once.
+    #[error("`{0}` names no problem, such as `convex_hull(n)`")]
+    NoProblem(String),
+    /// A function is kept as it is for no reason.
+    #[error("say why `{0}` is kept")]
+    NoReason(String),
     /// A logarithm or square root of a sum.
     #[error(transparent)]
     Unsupported(#[from] SubstituteError),
@@ -147,6 +153,23 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn is_at_digit(&self) -> bool {
         self.rest.starts_with(|c: char| c.is_ascii_digit())
+    }
+
+    /// Text between quotation marks, where a backslash stands before one that belongs to it.
+    pub(crate) fn quoted(&mut self) -> Result<String, ParseError> {
+        let from = self.rest;
+        let mut text = String::new();
+        let mut left = from.strip_prefix('"').unwrap_or_default().chars();
+        loop {
+            match left.next() {
+                Some('"') => break,
+                Some('\\') => text.extend(left.next()),
+                Some(other) => text.push(other),
+                None => return Err(expected("text between quotation marks", from)),
+            }
+        }
+        self.rest = left.as_str().trim_start();
+        Ok(text)
     }
 
     /// What `read` reads, with the text of it.

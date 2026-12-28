@@ -1,5 +1,6 @@
 //! A cost as a person writes it: sizes, numbers, and the functions called.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -7,6 +8,7 @@ use super::reader::{ParseError, Reader, is_constant, is_name};
 use crate::cost::{Cost, SubstituteError};
 use crate::math::Math;
 use crate::monomial::{MissingSize, Monomial, Sizes};
+use crate::order::Order;
 
 /// A function that a formula calls.
 #[derive(Clone, Debug, PartialEq)]
@@ -195,12 +197,37 @@ pub enum ExpandError {
 }
 
 impl Call {
-    fn new(name: &str, sizes: Vec<Cost>) -> Self {
+    /// One call.
+    pub(crate) fn new(name: &str, sizes: Vec<Cost>) -> Self {
         Self {
             name: name.to_owned(),
             times: Cost::constant(1.0),
             sizes,
         }
+    }
+
+    /// Whether it is made more often the larger the input is.
+    #[must_use]
+    pub fn is_repeated(&self) -> bool {
+        !self.times.order().is_within(&Cost::default().order())
+    }
+
+    /// Whether it is made just once.
+    pub(crate) fn is_single(&self) -> bool {
+        self.times == Cost::constant(1.0)
+    }
+
+    /// The call in the sizes of a caller: each that `with` names is replaced by the cost beside it.
+    pub(crate) fn substitute(
+        &self,
+        with: &BTreeMap<String, Cost>,
+    ) -> Result<Self, SubstituteError> {
+        let sizes = self.sizes.iter().map(|size| size.substitute(with));
+        Ok(Self {
+            name: self.name.clone(),
+            times: self.times.substitute(with)?,
+            sizes: sizes.collect::<Result<_, _>>()?,
+        })
     }
 
     /// `d · T_look(d)`.
@@ -212,13 +239,13 @@ impl Call {
             .collect();
         let one = format!("T_{}({})", self.name, sizes.join(", "));
         match &self.times {
-            times if *times == Cost::constant(1.0) => one,
+            _ if self.is_single() => one,
             times if times.terms().count() == 1 => format!("{} · {one}", Math::sum(times)),
             times => format!("({}) · {one}", Math::sum(times)),
         }
     }
 
-    fn repeated(self, by: &Cost) -> Self {
+    pub(crate) fn repeated(self, by: &Cost) -> Self {
         Self {
             times: self.times.times(by),
             ..self
@@ -241,6 +268,49 @@ impl Formula {
     #[must_use]
     pub fn own(&self) -> &Cost {
         &self.own
+    }
+
+    /// How the formula grows without the functions it calls.
+    #[must_use]
+    pub fn own_order(&self) -> Order {
+        self.own.order()
+    }
+
+    /// The function called, if the formula is nothing but calls of one.
+    pub(crate) fn only_call(&self) -> Option<&Call> {
+        let [call] = self.calls.as_slice() else {
+            return None;
+        };
+        (self.own == Cost::default()).then_some(call)
+    }
+
+    /// What it calls.
+    pub(crate) fn each_call(&self) -> impl Iterator<Item = &Call> {
+        self.calls.iter()
+    }
+
+    /// The formula in other sizes: each that `with` names is replaced by the cost beside it.
+    pub(crate) fn substitute(
+        &self,
+        with: &BTreeMap<String, Cost>,
+    ) -> Result<Self, SubstituteError> {
+        let calls = self.calls.iter().map(|call| call.substitute(with));
+        Ok(Self::from_parts(
+            self.own.substitute(with)?,
+            calls.collect::<Result<_, _>>()?,
+        ))
+    }
+
+    fn from_parts(own: Cost, calls: Vec<Call>) -> Self {
+        let mut parts: Vec<_> = calls.iter().map(Call::to_string).collect();
+        if own != Cost::default() || parts.is_empty() {
+            parts.push(own.to_string());
+        }
+        Self {
+            text: parts.join(" + "),
+            own,
+            calls,
+        }
     }
 
     /// The names of the functions called, each as often as the formula calls it.
@@ -333,6 +403,23 @@ fn first_word(text: &str, name: &str) -> usize {
         at += word.len();
     }
     text.len()
+}
+
+impl From<Call> for Formula {
+    /// The call and nothing else.
+    fn from(call: Call) -> Self {
+        Self::from_parts(Cost::default(), vec![call])
+    }
+}
+
+impl fmt::Display for Call {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.times != Cost::constant(1.0) {
+            write!(out, "({}) * ", self.times)?;
+        }
+        let sizes: Vec<_> = self.sizes.iter().map(Cost::to_string).collect();
+        write!(out, "{}({})", self.name, sizes.join(", "))
+    }
 }
 
 impl fmt::Display for Formula {

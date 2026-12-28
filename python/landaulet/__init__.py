@@ -59,7 +59,7 @@ def cost(
 
     def declare(function: Callable[..., Any]) -> Callable[..., Any]:
         constants = {}
-        for constant in _CONSTANT.findall(declared):
+        for constant in _CONSTANT.findall(_QUOTED.sub("", declared)):
             first, *rest = constant.split(".")
             known = getattr(function, "__globals__", {})
             if first not in known:
@@ -72,6 +72,8 @@ def cost(
     return declare
 
 
+# Why a function is kept: `keep(list.index): "..."`.
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 # A name whose part after the last dot is in capitals.
 _CONSTANT = re.compile(r"(?<![\w.])(?:[^\W\d]\w*\.)*[A-Z_][A-Z0-9_]*(?![\w.(])")
 

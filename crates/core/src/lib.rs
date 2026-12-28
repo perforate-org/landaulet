@@ -9,6 +9,7 @@
 //! - [`explore`] and [`pieces`] find the formula that measurements follow, and say so when several
 //!   follow them equally well.
 //! - [`explain`] sets the measurements of a function against the functions it calls.
+//! - A [`Rule`] is a known way to do for less what many calls of a function do.
 //!
 //! Nothing here knows of a programming language or of how a cost was counted.
 
@@ -23,17 +24,20 @@ mod order;
 
 pub use compose::{Explained, explain};
 pub use cost::{Cost, SubstituteError};
-pub use declared::declaration::{Case, Declaration, DeclarationError, Limits, Mean};
+pub use declared::class::Class;
+pub use declared::declaration::{Case, Declaration, DeclarationError, Kept, Limits, Mean, Problem};
 pub use declared::formula::{Call, ExpandError, Formula};
 pub use declared::ranged::{End, Ranged};
 pub use declared::reader::ParseError;
+pub use declared::rule::{Rule, RuleError};
 pub use math::Math;
 pub use measured::bound::Bound;
 pub use measured::fit::{Fit, Shape, TOLERANCE, explore};
 pub use measured::line::peaks;
-pub use measured::next::{beside, between};
+pub use measured::next::{apart, beside, between};
 pub use measured::piece::{Piece, pieces};
 pub use measured::point::Point;
+pub use measured::split::split;
 pub use monomial::{MissingSize, Monomial, Sizes};
 pub use notation::number;
 pub use order::Order;

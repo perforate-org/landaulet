@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Bound, Call, Case, Cost, Declaration, ExpandError, Explained, Fit, Formula, MissingSize, Order,
-    Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces,
+    Bound, Call, Case, Class, Cost, Declaration, ExpandError, Explained, Fit, Formula, MissingSize,
+    Order, Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces, split,
 };
 
 use crate::Failure;
@@ -47,17 +47,7 @@ impl Known {
             if points.is_empty() {
                 continue;
             }
-            let cost = declaration.cost(case);
-            let mut parts = Vec::new();
-            for part in 0..=cost.map_or(0, |cost| cost.ends().count()) {
-                let of_part =
-                    |point: &&Point| cost.is_none_or(|cost| cost.part_of(point.sizes()) == part);
-                let points: Vec<_> = points.iter().filter(of_part).cloned().collect();
-                if !points.is_empty() {
-                    let formula = cost.and_then(|cost| cost.formulas().nth(part));
-                    parts.push(self.part(declaration, case, (part, formula), &points)?);
-                }
-            }
+            let parts = self.parts(declaration, case, points)?;
             findings.push(Finding {
                 case,
                 parts,
@@ -66,6 +56,32 @@ impl Known {
             });
         }
         Ok(findings)
+    }
+
+    /// The parts of the inputs, by the formulas declared and the remainders found to matter.
+    fn parts(
+        &self,
+        declaration: &Declaration,
+        case: Case,
+        points: &[Point],
+    ) -> Result<Vec<Part>, Failure> {
+        let cost = declaration.cost(case);
+        let mut parts = Vec::new();
+        for part in 0..cost.map_or(1, |cost| cost.formulas().count()) {
+            let of_part =
+                |point: &&Point| cost.is_none_or(|cost| cost.part_of(point.sizes()) == part);
+            let points: Vec<_> = points.iter().filter(of_part).cloned().collect();
+            if points.is_empty() {
+                continue;
+            }
+            let formula = cost.and_then(|cost| cost.formulas().nth(part));
+            let classes = cost.map_or_else(Vec::new, |cost| cost.classes(part));
+            for (classes, points) in by_class(classes, points)? {
+                let found = self.part(declaration, case, (part, formula), &points)?;
+                parts.push(Part { classes, ..found });
+            }
+        }
+        Ok(parts)
     }
 
     /// What the measurements say of a part of the range, for which the formula is declared.
@@ -90,6 +106,7 @@ impl Known {
             (_, Ok(cost)) => verdict(cost.order(), &points, &pieces, explained.as_ref())?,
         };
         Ok(Part {
+            classes: Vec::new(),
             points,
             peaks,
             pieces,
@@ -110,10 +127,28 @@ impl Known {
         let Ok(calls) = self.called(formula, case) else {
             return Ok(None);
         };
-        let called = |sizes: &Sizes| -> Result<f64, Failure> {
-            formula.called_at(sizes, |call, given| Ok(self.called_on(call, case, given)?))
-        };
-        explain(formula, calls, called, points).map(Some)
+        let called = |sizes: &Sizes| self.called_at(formula, case, sizes);
+        Ok(explain(formula, calls, called, points).map(Some)?)
+    }
+
+    /// Every call that a function makes, itself or in one that it calls. None if they cannot be
+    /// told.
+    pub(crate) fn reached(&self, declaration: &Declaration) -> Vec<Call> {
+        let find = |name: &str| self.declarations.get(name);
+        self.declarations
+            .get(declaration.name())
+            .and_then(|known| known.reached(&find).ok())
+            .unwrap_or_default()
+    }
+
+    /// What the functions called cost together on an input.
+    pub(crate) fn called_at(
+        &self,
+        formula: &Formula,
+        case: Case,
+        sizes: &Sizes,
+    ) -> Result<f64, MissingSize> {
+        formula.called_at(sizes, |call, given| self.called_on(call, case, given))
     }
 
     /// What a call costs on an input of the sizes that it is given.
@@ -130,7 +165,7 @@ impl Known {
     }
 
     /// What the functions called cost together.
-    fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
+    pub(crate) fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
         formula.called(|call| {
             let unknown = || ExpandError::Unknown(call.name().to_owned());
             let callee = self.declarations.get(call.name()).ok_or_else(unknown)?;
@@ -143,9 +178,10 @@ impl Known {
     /// The case whose measurements say what a call costs, which for one of many calls is what each
     /// of many costs.
     fn charged(&self, call: &Call, case: Case) -> Case {
-        let once = call.times().order().is_within(&Cost::default().order());
         let entry = self.costs.get(call.name());
-        if !once && entry.is_some_and(|entry| entry.at_large(Case::Amortized).is_some()) {
+        if call.is_repeated()
+            && entry.is_some_and(|entry| entry.at_large(Case::Amortized).is_some())
+        {
             return Case::Amortized;
         }
         let callee = self.declarations.get(call.name());
@@ -155,6 +191,31 @@ impl Known {
             Case::Amortized => Case::Average,
         }
     }
+}
+
+/// Measurements, with the remainders that their inputs have in common.
+pub(crate) type OfClasses = (Vec<Class>, Vec<Point>);
+
+/// The measurements of a part, apart by the remainder of the size if the cost differs with it and
+/// no remainder is declared.
+pub(crate) fn by_class(
+    declared: Vec<Class>,
+    points: Vec<Point>,
+) -> Result<Vec<OfClasses>, MissingSize> {
+    let found = if declared.is_empty() {
+        split(&points)?
+    } else {
+        Vec::new()
+    };
+    if found.is_empty() {
+        return Ok(vec![(declared, points)]);
+    }
+    let of_class = |class: Class| {
+        let points = points.iter().filter(|point| class.has(point.sizes()));
+        let points = points.cloned().collect();
+        (vec![class], points)
+    };
+    Ok(found.into_iter().map(of_class).collect())
 }
 
 /// How the measurements stand to an order. Their last part speaks for large inputs.

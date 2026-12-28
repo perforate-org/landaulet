@@ -37,7 +37,7 @@ impl Limit {
     /// Every limit that a function declares.
     pub(crate) fn all(declaration: &Declaration, findings: &[Finding]) -> Vec<Self> {
         let declared = declaration.limits();
-        let costs = average(findings);
+        let large = average(findings);
         let limit = |what, most: Option<f64>, stands: &dyn Fn(f64) -> Stands| {
             let most = most?;
             Some(Self {
@@ -49,10 +49,10 @@ impl Limit {
         let limits = [
             limit(What::Max, declared.max(), &|most| max(findings, most)),
             limit(What::Half, declared.half(), &|most| {
-                of_formulas(&costs, Cost::half, most)
+                of_formulas(&large, Cost::half, most)
             }),
             limit(What::Fixed, declared.fixed(), &|most| {
-                of_formulas(&costs, |cost| Some(cost.fixed()), most)
+                of_formulas(&large, |cost| Some(cost.fixed()), most)
             }),
         ];
         limits.into_iter().flatten().collect()
@@ -66,13 +66,14 @@ impl Limit {
     }
 }
 
-/// The formulas that the measurements allow for the average cost of large inputs.
-fn average(findings: &[Finding]) -> Vec<Cost> {
+/// The formulas that the measurements allow for the average cost of large inputs, of each part that
+/// has some.
+fn average(findings: &[Finding]) -> Vec<Vec<Cost>> {
     let average = findings
         .iter()
         .find(|finding| finding.case == Case::Average);
-    let last = average.and_then(|finding| finding.parts.last());
-    last.map(Part::allowed).unwrap_or_default()
+    let large = average.into_iter().flat_map(Finding::large);
+    large.map(Part::allowed).collect()
 }
 
 fn max(findings: &[Finding], most: f64) -> Stands {
@@ -95,7 +96,18 @@ fn max(findings: &[Finding], most: f64) -> Stands {
     }
 }
 
-fn of_formulas(costs: &[Cost], of: impl Fn(&Cost) -> Option<f64>, most: f64) -> Stands {
+/// The limit holds if it does for every part.
+fn of_formulas(parts: &[Vec<Cost>], of: impl Fn(&Cost) -> Option<f64>, most: f64) -> Stands {
+    let stands = parts.iter().map(|costs| of_part(costs, &of, most));
+    let worse = |one: Stands, other: Stands| match (&one, &other) {
+        (Stands::Broken(is, _), Stands::Broken(also, _)) if is < also => other,
+        (Stands::Broken(..), _) | (Stands::Untold, Stands::Holds | Stands::Untold) => one,
+        (Stands::Untold | Stands::Holds, _) => other,
+    };
+    stands.reduce(worse).unwrap_or(Stands::Untold)
+}
+
+fn of_part(costs: &[Cost], of: impl Fn(&Cost) -> Option<f64>, most: f64) -> Stands {
     let Some(numbers) = costs.iter().map(of).collect::<Option<Vec<_>>>() else {
         return Stands::Untold;
     };

@@ -22,6 +22,70 @@ fn twice(numbers: &[u64]) -> u64 {
     sum(numbers) ^ sum(numbers)
 }
 
+/// How many of the numbers are among them, which they all are.
+#[cost(n * among(n), keep(slice::sort): "it was sorted once")]
+#[inline(never)]
+fn count(numbers: &[u64]) -> usize {
+    let is_among = |number: &&u64| among(numbers, **number);
+    numbers.iter().filter(is_among).count()
+}
+
+#[cost(slice::contains(n))]
+#[inline(never)]
+fn among(numbers: &[u64], number: u64) -> bool {
+    contains(numbers, number)
+}
+
+/// Stands in for the standard library's, which costs much more in a build for tests.
+#[cost(n, name: slice::contains)]
+#[inline(never)]
+fn contains(numbers: &[u64], number: u64) -> bool {
+    numbers.iter().filter(|other| **other == number).count() > 0
+}
+
+/// The sum, if each of the numbers has another beside it.
+#[cost(if n % 2 == 0 { n } else { 1 })]
+#[inline(never)]
+fn pairs(numbers: &[u64]) -> u64 {
+    if numbers.len() % 2 == 1 {
+        return 0;
+    }
+    sum(numbers)
+}
+
+/// The same, which does not say that it differs.
+#[cost(n)]
+#[inline(never)]
+fn pairs_unsaid(numbers: &[u64]) -> u64 {
+    pairs(numbers)
+}
+
+/// The same, knowing better.
+#[cost(
+    n * among(n),
+    solves: intersection(n, n),
+    keep(slice::contains): "never more than 16, \"really\"",
+    keep(intersection): "the same",
+)]
+#[inline(never)]
+fn count_few(numbers: &[u64]) -> usize {
+    count(numbers)
+}
+
+/// Named as what it is.
+#[cost(n^2)]
+#[inline(never)]
+fn longest_increasing_subsequence(numbers: &[u64]) -> usize {
+    let mut lengths: Vec<usize> = Vec::with_capacity(numbers.len());
+    for (at, number) in numbers.iter().enumerate() {
+        let before = numbers.iter().take(at).zip(&lengths);
+        let shorter = before.filter(|(other, _)| *other < number);
+        let longest = shorter.map(|(_, length)| *length).max();
+        lengths.push(longest.unwrap_or(0).saturating_add(1));
+    }
+    lengths.into_iter().max().unwrap_or(0)
+}
+
 const MOST: usize = 24;
 
 /// The sum of the first numbers.
@@ -63,6 +127,13 @@ fn main() -> ExitCode {
         .rounds(8);
     let liar = Bench::new(of!(liar), points(), input).rounds(8);
     let sum = Bench::new(of!(sum), points(), input).rounds(8);
+    let count = Bench::new(of!(count), points(), input).rounds(8);
+    let count_few = Bench::new(of!(count_few), points(), input).rounds(8);
+    let among = Bench::new(of!(among), points(), input).rounds(8);
+    let contains = Bench::new(of!(contains), points(), input).rounds(8);
+    let pairs = Bench::new(of!(pairs), points(), input).rounds(8);
+    let pairs_unsaid = Bench::new(of!(pairs_unsaid), points(), input).rounds(8);
+    let rising = Bench::new(of!(longest_increasing_subsequence), points(), input).rounds(8);
     let capped = Bench::new(of!(capped), Points::doubling("n", 4, 256), input).rounds(8);
     let roomy = |sizes: &Sizes| Pile {
         numbers: Vec::with_capacity(1024),
@@ -75,6 +146,13 @@ fn main() -> ExitCode {
         .with(add.run(|pile| pile.add(1)))
         .with(twice.run(|numbers| self::twice(numbers)))
         .with(liar.run(|numbers| self::liar(numbers)))
+        .with(count.run(|numbers| self::count(numbers)))
+        .with(count_few.run(|numbers| self::count_few(numbers)))
+        .with(among.run(|numbers| self::among(numbers, 1)))
+        .with(pairs.run(|numbers| self::pairs(numbers)))
+        .with(pairs_unsaid.run(|numbers| self::pairs_unsaid(numbers)))
+        .with(rising.run(|numbers| longest_increasing_subsequence(numbers)))
+        .with(contains.run(|numbers| self::contains(numbers, 1)))
         .with(sum.run(|numbers| self::sum(numbers)))
         .main()
 }

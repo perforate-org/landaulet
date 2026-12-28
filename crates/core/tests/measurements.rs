@@ -3,8 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "a test stops at the first surprise")]
 
 use landaulet_core::{
-    Bound, Cost, Fit, Formula, Order, Point, Shape, Sizes, beside, between, explain, explore,
-    peaks, pieces,
+    Bound, Cost, Fit, Formula, Order, Point, Shape, Sizes, apart, beside, between, explain,
+    explore, peaks, pieces, split,
 };
 
 fn cost(text: &str) -> Cost {
@@ -263,4 +263,51 @@ fn a_dear_size_is_told_from_those_around_it() {
         .collect();
     // The last has none after it, as where a part of the range ends.
     assert_eq!(dear, [24.0, 64.0]);
+}
+
+/// What `even` and `odd` cost at the sizes given.
+fn by_parity(sizes: &[i32], even: &str, odd: &str) -> Vec<Point> {
+    let point = |n: &i32| {
+        let text = if n % 2 == 0 { even } else { odd };
+        let sizes = Sizes::from_iter([("n", f64::from(*n))]);
+        Point::new(sizes.clone(), cost(text).eval(&sizes).unwrap())
+    };
+    sizes.iter().map(point).collect()
+}
+
+#[test]
+fn even_and_odd_sizes_are_told_apart_only_where_that_is_what_matters() {
+    let sizes = [
+        16, 17, 22, 23, 32, 33, 45, 46, 64, 65, 90, 91, 128, 129, 181, 182,
+    ];
+    let classes = |points: &[Point]| {
+        let classes = split(points).unwrap();
+        classes.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let both = ["n % 2 == 0", "n % 2 == 1"];
+    assert_eq!(classes(&by_parity(&sizes, "5 * n + 20", "12")), both);
+    // Nothing differs.
+    assert_eq!(classes(&by_parity(&sizes, "5 * n", "5 * n")), [""; 0]);
+    // It is only full at powers of two, which are even.
+    let full = |point: &Point| {
+        let size = point.sizes().get("n").unwrap();
+        let cost = if size.log2().fract() > 0.0 {
+            12.0
+        } else {
+            5.0 * size
+        };
+        Point::new(point.sizes().clone(), cost)
+    };
+    let full: Vec<_> = by_parity(&sizes, "1", "1").iter().map(full).collect();
+    assert_eq!(classes(&full), [""; 0]);
+    // The powers of two and their neighbours do not tell which of the two it is.
+    let beside = [16, 17, 32, 33, 64, 65, 128, 129, 256, 257];
+    let beside = by_parity(&beside, "5 * n", "12");
+    assert_eq!(classes(&beside), [""; 0]);
+    let (usual, peaks) = peaks(&beside);
+    let wanted: Vec<_> = apart(&usual, &peaks)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(wanted.join(" "), "");
 }

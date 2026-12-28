@@ -4,18 +4,24 @@
 use std::fmt::Write as _;
 
 use landaulet_core::{
-    Case, Cost, Declaration, Explained, Formula, Math, Mean, Piece, Point, Shape, Sizes, number,
+    Case, Class, Cost, Declaration, Explained, Formula, Kept, Math, Mean, Piece, Point, Shape,
+    Sizes, number,
 };
 
+use crate::advice::advisor::Advised;
+use crate::advice::way::{Advice, Bound};
 use crate::finding::{Finding, Part, Verdict};
 use crate::limits::{Limit, Stands, What};
-use crate::measured::{Dearest, Found};
+
+use crate::advice::problems::Solved;
+use crate::row::{Dearest, Found};
 
 /// A function's costs and how they stand to what it declares.
 pub(crate) fn function(
     declaration: &Declaration,
     findings: &[Finding],
     limits: &[Limit],
+    advised: &Advised,
 ) -> String {
     let cost = cost_of(declaration.sizes().iter().map(String::as_str));
     let mut out = format!("{}\n", declaration.name());
@@ -41,7 +47,57 @@ pub(crate) fn function(
     }
     let limits: Vec<_> = limits.iter().map(|it| limit(it, &cost)).collect();
     write(&mut out, "limits", &limits);
+    let problem = match &advised.problem {
+        Solved::Nothing => None,
+        Solved::Best(call) => Some(format!("{call}, for which landaulet knows nothing faster")),
+        Solved::Unknown(call) => Some(format!("{call}, of which landaulet knows nothing")),
+    };
+    write(&mut out, "solves", &Vec::from_iter(problem));
+    let faster: Vec<_> = advised.faster.iter().flat_map(faster).collect();
+    write(&mut out, "faster", &faster);
+    let kept = advised.kept.iter();
+    let kept = kept.map(|it| format!("{} on purpose: {}", it.callee(), it.reason()));
+    let stale = advised.stale.iter().map(Kept::callee);
+    let stale = stale.map(|it| format!("nothing faster is known now, so keep({it}) can go"));
+    write(&mut out, "kept", &kept.chain(stale).collect::<Vec<_>>());
     out
+}
+
+/// What could be done for less, what must hold for that, and what it saves.
+fn faster(advice: &Advice) -> Vec<String> {
+    let Advice {
+        call,
+        way,
+        from,
+        to,
+        saves,
+    } = advice;
+    let what = if saves.is_empty() {
+        format!("to solve {call}")
+    } else {
+        let calls = Formula::from(call.clone()).composition();
+        format!("for {}", calls.unwrap_or_default())
+    };
+    let condition = way.only_if.as_ref();
+    let condition = condition.map_or_else(String::new, |it| format!(", if {it}"));
+    let bound = match way.bound {
+        Bound::Worst => "",
+        Bound::Expected => " expected",
+    };
+    let mut lines = vec![
+        format!("{to}{bound} in place of {from} {what}:"),
+        format!("{}{condition}", way.how),
+    ];
+    let less = saves.iter().filter(|(_, by)| *by > 0.0).count();
+    let most = saves.last().map(|(sizes, by)| (sizes, by * 100.0));
+    lines.extend(most.map(|(sizes, by)| {
+        format!(
+            "costs about {by:.0}% less at {sizes}, and less at {less} of {} inputs measured",
+            saves.len()
+        )
+    }));
+    lines.extend(way.source.iter().map(|it| format!("see {it}")));
+    lines
 }
 
 fn write(out: &mut String, label: &str, lines: &[String]) {
@@ -60,7 +116,7 @@ pub(crate) fn cost_of<'a>(sizes: impl Iterator<Item = &'a str>) -> String {
 /// What was found over one of the `parts` of the range.
 fn part(part: &Part, case: Case, cost: &str, parts: usize) -> Vec<String> {
     let whole = || match (part.pieces.first(), part.pieces.last()) {
-        (Some(first), Some(last)) if parts > 1 => within(first.from(), last.to()),
+        (Some(first), Some(last)) if parts > 1 => within(first.from(), last.to(), &part.classes),
         _ => String::new(),
     };
     let mut lines = match (part.declared(), &part.verdict) {
@@ -78,7 +134,7 @@ fn part(part: &Part, case: Case, cost: &str, parts: usize) -> Vec<String> {
         )],
         (None, _) => {
             let shown = after_the_start(case, &part.pieces);
-            let mut lines = pieces(shown, cost, parts.max(part.pieces.len()));
+            let mut lines = pieces(shown, cost, parts.max(part.pieces.len()), &part.classes);
             let unfit = shown.iter();
             let unfit = unfit.filter(|piece| matches!(piece.shape(), Shape::Unfit(_)));
             lines.extend(unfit.map(|piece| measured(&part.points, piece)));
@@ -110,10 +166,10 @@ fn after_the_start(case: Case, pieces: &[Piece]) -> &[Piece] {
 
 /// The formula of each piece of one of the `parts` of the range, with where it holds unless it is
 /// the only one.
-pub(crate) fn pieces(pieces: &[Piece], cost: &str, parts: usize) -> Vec<String> {
+pub(crate) fn pieces(pieces: &[Piece], cost: &str, parts: usize, classes: &[Class]) -> Vec<String> {
     let line = |piece: &Piece| {
         let range = if parts > 1 || pieces.len() > 1 {
-            within(piece.from(), piece.to())
+            within(piece.from(), piece.to(), classes)
         } else {
             String::new()
         };
@@ -122,8 +178,8 @@ pub(crate) fn pieces(pieces: &[Piece], cost: &str, parts: usize) -> Vec<String> 
     pieces.iter().map(line).collect()
 }
 
-/// ` for 1 ≤ d ≤ 32`.
-fn within(from: &Sizes, to: &Sizes) -> String {
+/// ` for 1 ≤ d ≤ 32, d ≡ 0 (mod 2)`.
+fn within(from: &Sizes, to: &Sizes, classes: &[Class]) -> String {
     let ranges = from.iter().zip(to.iter()).map(|((name, from), (_, to))| {
         if from.total_cmp(&to).is_eq() {
             format!("{name} = {from}")
@@ -131,6 +187,7 @@ fn within(from: &Sizes, to: &Sizes) -> String {
             format!("{from} ≤ {name} ≤ {to}")
         }
     });
+    let ranges = ranges.chain(classes.iter().map(Class::math));
     format!("  for {}", ranges.collect::<Vec<_>>().join(", "))
 }
 

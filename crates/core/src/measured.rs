@@ -7,3 +7,4 @@ pub(crate) mod next;
 pub(crate) mod piece;
 pub(crate) mod point;
 pub(crate) mod solve;
+pub(crate) mod split;

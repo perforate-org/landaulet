@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Case, Cost, Declaration, End, ExpandError, Formula, Math, Mean, Order, Sizes,
+    Case, Class, Cost, Declaration, End, ExpandError, Formula, Math, Mean, Order, Problem, Rule,
+    Sizes,
 };
 use proptest::prelude::*;
 
@@ -313,5 +314,137 @@ proptest! {
         ]), 0..16),
     ) {
         _ = Declaration::read("f", &parts.concat(), &|_| Some(1.0));
+    }
+}
+
+fn declaration(name: &str, text: &str) -> Declaration {
+    Declaration::read(name, text, &|_| None).unwrap()
+}
+
+#[test]
+fn a_rule_is_about_calls_that_grow_in_number() {
+    let rule = Rule::read("m * contains(n)", "n * insert(n) + m * get(n)").unwrap();
+    let instead = |text: &str| {
+        let caller = declaration("caller", text);
+        let calls = caller.reached(&|_| None).unwrap();
+        let instead = rule.instead_of(calls.first().unwrap()).unwrap();
+        instead.map(|instead| instead.to_string())
+    };
+    assert_eq!(
+        instead("x^2 * contains(2 * y)").unwrap(),
+        "(2 * y) * insert(2 * y) + (x^2) * get(2 * y)"
+    );
+    assert_eq!(instead("3 * contains(y)"), None);
+    assert_eq!(instead("x * find(y)"), None);
+    assert!(Rule::read("m * n", "n").is_err());
+    assert!(Rule::read("2 * contains(n)", "n").is_err());
+    assert!(Rule::read("m * contains(n) + 1", "n").is_err());
+}
+
+#[test]
+fn calls_are_reached_through_what_is_called() {
+    let look = declaration("look", "contains(y) + 1");
+    let again = declaration("again", "2 * look(z) + again(z)");
+    let count = declaration("count", "x * again(x + 1)");
+    let find = |name: &str| match name {
+        "look" => Some(&look),
+        "again" => Some(&again),
+        _ => None,
+    };
+    let calls = count.reached(&find).unwrap();
+    let calls: Vec<_> = calls.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        calls,
+        [
+            "(x) * again(x + 1)",
+            "(2 * x) * look(x + 1)",
+            "(2 * x) * contains(x + 1)",
+            "(x) * again(x + 1)",
+        ]
+    );
+}
+
+#[test]
+fn what_is_kept_needs_a_reason() {
+    let kept = declaration(
+        "f",
+        r#"n * find(n), keep(Vec::find): "few, \"16\" at most", max: 9"#,
+    );
+    let (kept, stale) = kept.kept_among(&["Vec::find"]);
+    assert!(stale.is_empty());
+    let said: Vec<_> = kept.iter().map(|it| (it.callee(), it.reason())).collect();
+    assert_eq!(said, [("Vec::find", "few, \"16\" at most")]);
+    for text in [
+        "n, keep(find)",
+        "n, keep(find): few",
+        "n, keep(find): \"few",
+        "n, keep(find): \" \"",
+        "keep(find): \"few\", n",
+    ] {
+        assert!(Declaration::read("f", text, &|_| None).is_err(), "{text}");
+    }
+    // A function of that name is no such note.
+    assert_eq!(declaration("f", "keep(n)").calls().next(), Some("keep"));
+}
+
+#[test]
+fn a_cost_can_change_with_a_remainder() {
+    let text =
+        "if n % 2 == 0 { 1 } else if n <= 9 { n } else if n % 4 == 1 { n^2 } else { log(n) }";
+    let declared = declaration("f", text);
+    let average = declared.cost(Case::Average).unwrap();
+    let at = |n: f64| Sizes::from_iter([("n", n)]);
+    let part = |n| average.part_of(&at(n));
+    assert_eq!([part(4.0), part(9.0), part(13.0), part(11.0)], [0, 1, 2, 3]);
+    let classes = |part| {
+        let classes = average.classes(part);
+        classes.iter().map(Class::math).collect::<Vec<_>>()
+    };
+    assert_eq!(classes(0), ["n ≡ 0 (mod 2)"]);
+    assert_eq!(classes(1), ["n ≡ 1 (mod 2)"]);
+    assert_eq!(classes(2), ["n ≡ 1 (mod 4)"]);
+    assert_eq!(classes(3), ["n ≡ 1 (mod 2)", "n ≢ 1 (mod 4)"]);
+    let shares: Vec<_> = [0, 2, 3]
+        .iter()
+        .map(|part| Class::share(&average.classes(*part)))
+        .collect();
+    assert_eq!(shares, [0.5, 0.25, 0.25]);
+    assert_eq!(average.nearest(3, &at(16.0)), Some(at(15.0)));
+    assert_eq!(average.nearest(0, &at(16.5)), None);
+
+    // A caller may give it a size of any remainder, so the dearest counts.
+    let caller = declaration("g", "f(m)");
+    let find = |name: &str| (name == "f").then_some(&declared);
+    let order = caller.expand(Case::Average, 0, &find).unwrap().order();
+    assert_eq!(order.to_string(), "O(m²)");
+}
+
+#[test]
+fn a_remainder_reads_as_it_is_written() {
+    for (text, written) in [("n % 8 != 3", "n % 8 != 3"), ("n % 2 != 0", "n % 2 == 1")] {
+        assert_eq!(text.parse::<Class>().unwrap().to_string(), written);
+    }
+    for text in [
+        "n % 1 == 0",
+        "n % 2 == 2",
+        "n % 2.5 == 1",
+        "n % 2 < 1",
+        "n",
+        "n % 2 == 0 1",
+    ] {
+        assert!(text.parse::<Class>().is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_problem_is_said_or_taken_from_the_name() {
+    let said = declaration("f", "x * y, solves: edit_distance(x, y)");
+    assert!(
+        matches!(said.problem(), Problem::Said(call) if call.to_string() == "edit_distance(x, y)")
+    );
+    let named = declaration("Text::lcs", "x * y");
+    assert!(matches!(named.problem(), Problem::Named(call) if call.to_string() == "lcs(x, y)"));
+    for text in ["n, solves: n", "n, solves: 2 * lcs(n, n)", "n, solves: lcs"] {
+        assert!(Declaration::read("f", text, &|_| None).is_err(), "{text}");
     }
 }

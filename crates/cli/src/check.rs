@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use landaulet_core::Declaration;
 use landaulet_protocol::{Description, Function};
 
+use crate::advice::advisor::Advisor;
 use crate::args::{File, Measure};
 use crate::finding::Finding;
 use crate::known::Known;
@@ -22,6 +23,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     for (name, entry) in library.functions.iter().chain(&recorded.functions) {
         known.learn(name, entry.clone())?;
     }
+    let advisor = Advisor::of_language(description.language())?;
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
     let measured = measured::all(&measure.driver, &functions)?;
 
@@ -31,7 +33,11 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let limits = Limit::all(declaration, &findings);
-        print!("{}", report::function(declaration, &findings, &limits));
+        let advice = advisor.advise(&known, declaration, &findings);
+        print!(
+            "{}",
+            report::function(declaration, &findings, &limits, &advice)
+        );
         outcomes.extend(findings.iter().map(Finding::outcome));
         outcomes.extend(limits.iter().map(Limit::outcome));
         let entry = Entry::new(function.declared().clone(), |case| {

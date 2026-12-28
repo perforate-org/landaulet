@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use landaulet_core::{Point, Sizes, pieces};
 
+use crate::known::by_class;
 use crate::{Failure, report};
 
 /// The formula of each function in a tab-separated table, whose first line names the columns: the
@@ -46,8 +47,12 @@ pub(crate) fn fit(table: &str) -> Result<String, Failure> {
             .into_iter()
             .flat_map(|point| point.sizes().iter());
         let cost = report::cost_of(sizes.map(|(name, _)| name));
-        for line in report::pieces(&pieces(&points)?, &cost, 1) {
-            _ = writeln!(out, "  {line}");
+        let classes = by_class(Vec::new(), points)?;
+        let parts = classes.len();
+        for (class, points) in classes {
+            for line in report::pieces(&pieces(&points)?, &cost, parts, &class) {
+                _ = writeln!(out, "  {line}");
+            }
         }
     }
     Ok(out)

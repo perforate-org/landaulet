@@ -1,10 +1,10 @@
 //! A function's cost set against the functions it calls.
 
 use crate::cost::Cost;
-use crate::fit::Point;
-use crate::formula::Formula;
-use crate::monomial::{MissingSize, Monomial, Sizes};
-use crate::solve::least_squares;
+use crate::declared::formula::Formula;
+use crate::measured::point::Point;
+use crate::measured::solve::least_squares;
+use crate::monomial::{MissingSize, Sizes};
 
 /// A function's cost, split into what it calls and what it does itself.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,13 +63,7 @@ pub fn explain<E: From<MissingSize>>(
     mut called: impl FnMut(&Sizes) -> Result<f64, E>,
     points: &[Point],
 ) -> Result<Explained, E> {
-    let counts = formula.calls().iter().flat_map(|call| call.times().terms());
-    let mut terms = vec![Monomial::one()];
-    for (term, _) in counts.chain(formula.own().terms()) {
-        if !terms.contains(term) {
-            terms.push(term.clone());
-        }
-    }
+    let terms = formula.own_terms();
     let mut columns = vec![Vec::new(); terms.len()];
     let (mut left, mut shares) = (Vec::new(), Vec::new());
     for point in points {

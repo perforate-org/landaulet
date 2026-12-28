@@ -14,22 +14,26 @@
 
 mod compose;
 mod cost;
-mod declaration;
-mod fit;
-mod formula;
+mod declared;
+mod math;
+mod measured;
 mod monomial;
 mod notation;
 mod order;
-mod parse;
-mod solve;
 
 pub use compose::{Explained, explain};
 pub use cost::{Cost, SubstituteError};
-pub use declaration::{Case, Declaration, DeclarationError, End, Limits, Mean, Ranged};
-pub use fit::{
-    Bound, Fit, Piece, Point, Shape, TOLERANCE, beside, between, explore, peaks, pieces,
-};
-pub use formula::{Call, ExpandError, Formula, ParseError};
+pub use declared::declaration::{Case, Declaration, DeclarationError, Limits, Mean};
+pub use declared::formula::{Call, ExpandError, Formula};
+pub use declared::ranged::{End, Ranged};
+pub use declared::reader::ParseError;
+pub use math::Math;
+pub use measured::bound::Bound;
+pub use measured::fit::{Fit, Shape, TOLERANCE, explore};
+pub use measured::line::peaks;
+pub use measured::next::{beside, between};
+pub use measured::piece::{Piece, pieces};
+pub use measured::point::Point;
 pub use monomial::{MissingSize, Monomial, Sizes};
-pub use notation::{Math, number};
+pub use notation::number;
 pub use order::Order;

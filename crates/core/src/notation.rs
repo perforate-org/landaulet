@@ -1,70 +1,8 @@
-//! Costs as mathematics writes them: `9 n log₂ n + 14`.
+//! Numbers and terms as mathematics writes them: `1.95×10⁷`, `n² log₂ m`.
 
 use std::fmt;
 
-use crate::cost::Cost;
 use crate::monomial::Monomial;
-
-/// A cost for a person to read; [`Cost`]'s own `Display` can be read back as a formula.
-#[derive(Clone, Copy, Debug)]
-pub struct Math<'a>(&'a Cost);
-
-impl Cost {
-    /// The cost as mathematics writes it. Where it grows in proportion to one size, the
-    /// coefficient is taken out, so that the fixed part shows as so much input: `21.7(d + 22.4)`.
-    #[must_use]
-    pub fn math(&self) -> Math<'_> {
-        Math(self)
-    }
-
-    /// The cost as mathematics writes it, always as a sum of terms: `21.7 d + 485`.
-    #[must_use]
-    pub fn sum(&self) -> String {
-        let mut terms: Vec<_> = self.terms().collect();
-        terms.reverse();
-        if terms.is_empty() {
-            return number(0.0);
-        }
-        let shown = terms.iter().enumerate().map(|(at, (term, by))| {
-            let sign = match (at, *by < 0.0) {
-                (0, false) => "",
-                (0, true) => "−",
-                (_, false) => " + ",
-                (_, true) => " − ",
-            };
-            let by = number(by.abs());
-            match by.as_str() {
-                _ if term.is_one() => format!("{sign}{by}"),
-                "1" => format!("{sign}{}", Factors::exact(term)),
-                _ => format!("{sign}{by} {}", Factors::exact(term)),
-            }
-        });
-        shown.collect()
-    }
-
-    /// The coefficient, the size and the fixed part as so much of the size.
-    fn proportional(&self) -> Option<(f64, &str, f64)> {
-        let fixed = self.fixed();
-        let mut growing = self.terms().filter(|(term, _)| !term.is_one());
-        let (term, by) = growing.next().filter(|_| growing.next().is_none())?;
-        let (name, 2, 0) = term.factors().next()? else {
-            return None;
-        };
-        let single = term.sizes().count() == 1;
-        (single && fixed > 0.0 && by > 0.0).then(|| (by, name, fixed / by))
-    }
-}
-
-impl fmt::Display for Math<'_> {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0.proportional() {
-            Some((by, name, fixed)) if number(by) != "1" => {
-                write!(out, "{}({name} + {})", number(by), number(fixed))
-            }
-            _ => out.write_str(&self.0.sum()),
-        }
-    }
-}
 
 /// The factors of a term: `n² log₂ m`.
 pub(crate) struct Factors<'a> {
@@ -73,7 +11,7 @@ pub(crate) struct Factors<'a> {
 }
 
 impl<'a> Factors<'a> {
-    fn exact(term: &'a Monomial) -> Self {
+    pub(crate) fn exact(term: &'a Monomial) -> Self {
         Self {
             term, log: "log₂"
         }

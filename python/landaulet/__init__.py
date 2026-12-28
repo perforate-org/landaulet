@@ -2,13 +2,13 @@
 
 ::
 
-    from landaulet import Suite, cost, doubling
+    from landaulet import Bench, Inputs, Suite, cost, doubling
 
     @cost("list.sort(x) + x * bisect_left(y)")
     def count(xs, ys): ...
 
     suite = Suite()
-    suite.add(count, doubling("x", 64, 4096), lambda x: ...)
+    suite.add(Bench(count, Inputs(doubling("x", 64, 4096), lambda x: ...)))
 
     if __name__ == "__main__":
         suite.main()
@@ -25,10 +25,10 @@ import json
 import re
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any
 
-__all__ = ["Declared", "Row", "Suite", "at", "by", "cost", "doubling"]
+__all__ = ["Bench", "Declared", "Inputs", "Row", "Suite", "at", "by", "cost", "doubling"]
 
 Sizes = dict[str, float]
 
@@ -110,37 +110,66 @@ class Row:
     empty: Callable[[], tuple[Any, ...]]
 
 
+def _nothing(*_arguments: Any) -> None:
+    """What a round that only readies the input calls: calling is no work of the function's."""
+
+
 @dataclass(frozen=True)
-class _Bench:
-    declared: Declared
-    call: Callable[..., Any]
+class Inputs:
+    """Inputs of the sizes ``points``.
+
+    ``build`` is given the sizes by name and returns the function's arguments, once for a run.
+    """
+
     points: list[Sizes]
     build: Callable[..., tuple[Any, ...]]
-    fresh: Callable[..., Any]
-    worst_points: list[Sizes]
-    worst_build: Callable[..., tuple[Any, ...]] | None
-    rounds: int
-    row: Row | None
+
+
+@dataclass(frozen=True)
+class Bench:
+    """A function and how to measure it on its usual inputs.
+
+    ``worst`` has its dearest inputs. ``fresh`` is given the arguments before each call and may
+    change them; what it costs is not counted. ``in_a_row`` says how to call the function many
+    times, each on what the one before left. A function without the ``cost`` decorator, such as a
+    built-in one, is ``declared`` here.
+    """
+
+    function: Callable[..., Any]
+    inputs: Inputs
+    _: KW_ONLY
+    declared: Declared | None = None
+    worst: Inputs | None = None
+    fresh: Callable[..., Any] = _nothing
+    rounds: int = 256
+    in_a_row: Row | None = None
+
+    def cost(self) -> Declared:
+        declared = self.declared or getattr(self.function, "__cost__", None)
+        if declared is None:
+            raise ValueError(f"{self.function!r} declares no cost")
+        return declared
 
     def describe(self) -> dict[str, Any]:
+        row = self.in_a_row
         return {
-            **self.declared.describe(),
+            **self.cost().describe(),
             "rounds": self.rounds,
-            "points": self.points,
-            "worst_points": self.worst_points,
-            "row": self.row and {"size": self.row.size, "calls": self.row.calls},
+            "points": self.inputs.points,
+            "worst_points": self.worst.points if self.worst else [],
+            "row": row and {"size": row.size, "calls": row.calls},
         }
 
     def run(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
-        build = self.build
-        if case == "worst" and self.worst_build:
-            build = self.worst_build
-        elif case == "amortized" and self.row:
-            build = self.row.empty
+        build = self.inputs.build
+        if case == "worst" and self.worst:
+            build = self.worst.build
+        elif case == "amortized" and self.in_a_row:
+            build = self.in_a_row.empty
         arguments = build(**{name: _whole(size) for name, size in sizes.items()})
         # When the collector runs depends on everything allocated before.
         gc.disable()
-        fresh, call = self.fresh, self.call
+        fresh, call = self.fresh, self.function
         if part == "work":
             for _ in range(rounds):
                 fresh(*arguments)
@@ -151,10 +180,6 @@ class _Bench:
                 _nothing(*arguments)
 
 
-def _nothing(*_arguments: Any) -> None:
-    """What a round that only readies the input calls: calling is no work of the function's."""
-
-
 def _whole(size: float) -> float:
     return int(size) if float(size).is_integer() else size
 
@@ -163,35 +188,10 @@ class Suite:
     """The functions of a driver."""
 
     def __init__(self) -> None:
-        self._benches: dict[str, _Bench] = {}
+        self._benches: dict[str, Bench] = {}
 
-    def add(
-        self,
-        function: Callable[..., Any],
-        points: list[Sizes],
-        build: Callable[..., tuple[Any, ...]],
-        *,
-        declared: Declared | None = None,
-        fresh: Callable[..., Any] = _nothing,
-        worst: tuple[list[Sizes], Callable[..., tuple[Any, ...]]] | None = None,
-        rounds: int = 256,
-        in_a_row: Row | None = None,
-    ) -> None:
-        """Measures a function at ``points``.
-
-        ``build`` is given the sizes by name and returns the function's arguments, once for a run.
-        ``fresh`` is given the arguments before each call and may change them; what it costs is
-        not counted. ``worst`` has the points and the arguments of the dearest inputs.
-        ``in_a_row`` says how to call it many times, each on what the one before left. A function
-        without the ``cost`` decorator, such as a built-in one, is ``declared`` here.
-        """
-        declared = declared or getattr(function, "__cost__", None)
-        if declared is None:
-            raise ValueError(f"{function!r} declares no cost")
-        worst_points, worst_build = worst or ([], None)
-        self._benches[declared.name] = _Bench(
-            declared, function, points, build, fresh, worst_points, worst_build, rounds, in_a_row
-        )
+    def add(self, bench: Bench) -> None:
+        self._benches[bench.cost().name] = bench
 
     def answer(self, arguments: list[str]) -> str:
         """Does what the arguments ask for, and returns what to print."""

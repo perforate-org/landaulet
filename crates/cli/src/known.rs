@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Bound, Call, Case, Cost, Declaration, ExpandError, Explained, Fit, Formula, Order, Piece,
-    Point, Sizes, TOLERANCE, explain, peaks, pieces,
+    Bound, Call, Case, Cost, Declaration, ExpandError, Explained, Fit, Formula, MissingSize, Order,
+    Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces,
 };
 
 use crate::Failure;
@@ -26,7 +26,7 @@ impl Known {
     }
 
     pub(crate) fn learn(&mut self, name: &str, entry: Entry) -> Result<(), Failure> {
-        self.declare(entry.declares.read(name)?.on(entry.sizes()));
+        self.declare(entry.declaration(name)?);
         self.costs.insert(name.to_owned(), entry);
         Ok(())
     }
@@ -111,44 +111,33 @@ impl Known {
             return Ok(None);
         };
         let called = |sizes: &Sizes| -> Result<f64, Failure> {
-            // Each function called on an input of the sizes it is given there.
-            let mut sum = 0.0;
-            for call in formula.calls() {
-                let given = call.sizes().iter().map(|size| size.eval(sizes));
-                let given = given.collect::<Result<Vec<_>, _>>()?;
-                let callee = self.declarations.get(call.name());
-                let names = callee.map_or(&[][..], Declaration::sizes);
-                let given: Sizes = names.iter().cloned().zip(given).collect();
-                let entry = self.costs.get(call.name());
-                let case = self.charged(call, case);
-                let near = entry.and_then(|entry| entry.at(case, &given)?.eval(&given).ok());
-                // The formula may leave out a size that only matters to a small input.
-                let large = || {
-                    entry
-                        .and_then(|entry| entry.at_large(case))
-                        .unwrap_or_default()
-                };
-                let cost = near.map_or_else(|| large().eval(&given), Ok)?;
-                sum += call.times().eval(sizes)? * cost;
-            }
-            Ok(sum)
+            formula.called_at(sizes, |call, given| Ok(self.called_on(call, case, given)?))
         };
         explain(formula, calls, called, points).map(Some)
     }
 
+    /// What a call costs on an input of the sizes that it is given.
+    fn called_on(&self, call: &Call, case: Case, given: &[f64]) -> Result<f64, MissingSize> {
+        let callee = self.declarations.get(call.name());
+        let names = callee.map_or(&[][..], Declaration::sizes);
+        let given: Sizes = names.iter().cloned().zip(given.iter().copied()).collect();
+        let entry = self.costs.get(call.name());
+        let case = self.charged(call, case);
+        let near = entry.and_then(|entry| entry.at(case, &given)?.eval(&given).ok());
+        // The formula may leave out a size that only matters to a small input.
+        let large = || entry.and_then(|entry| entry.at_large(case));
+        near.map_or_else(|| large().unwrap_or_default().eval(&given), Ok)
+    }
+
     /// What the functions called cost together.
     fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
-        let mut sum = Cost::default();
-        for call in formula.calls() {
+        formula.called(|call| {
             let unknown = || ExpandError::Unknown(call.name().to_owned());
             let callee = self.declarations.get(call.name()).ok_or_else(unknown)?;
             let entry = self.costs.get(call.name()).ok_or_else(unknown)?;
-            let cost = entry
-                .at_large(self.charged(call, case))
-                .ok_or_else(unknown)?;
-            sum = sum.plus(&call.times().times(&callee.at_call(call, &cost)?));
-        }
-        Ok(sum)
+            let cost = entry.at_large(self.charged(call, case));
+            callee.at_call(call, &cost.ok_or_else(unknown)?)
+        })
     }
 
     /// The case whose measurements say what a call costs, which for one of many calls is what each

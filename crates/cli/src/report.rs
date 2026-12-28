@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use landaulet_core::{
-    Call, Case, Cost, Declaration, Explained, Formula, Mean, Piece, Point, Shape, Sizes, number,
+    Case, Cost, Declaration, Explained, Formula, Math, Mean, Piece, Point, Shape, Sizes, number,
 };
 
 use crate::finding::{Finding, Part, Verdict};
@@ -66,14 +66,14 @@ fn part(part: &Part, case: Case, cost: &str, parts: usize) -> Vec<String> {
     let mut lines = match (part.declared(), &part.verdict) {
         (Some(explained), _) => vec![format!(
             "{cost} = {}{}  ({}), the formula declared",
-            explained.cost().math(),
+            Math::of(&explained.cost()),
             whole(),
             quality(&explained.cost(), explained.error()),
         )],
         (None, Verdict::Bounded(_, bound)) => vec![format!(
             "{} ≤ {cost} ≤ {}{}, rising and falling",
-            bound.least().sum(),
-            bound.most().sum(),
+            Math::sum(&bound.least()),
+            Math::sum(&bound.most()),
             whole(),
         )],
         (None, _) => {
@@ -89,10 +89,9 @@ fn part(part: &Part, case: Case, cost: &str, parts: usize) -> Vec<String> {
         let peaks = listed(part.peaks.iter().collect());
         lines.push(format!("but dearer at single sizes: {peaks}"));
     }
-    let formula = part.formula.as_ref();
-    let calls = formula.filter(|formula| !formula.calls().is_empty());
-    if let Some((explained, formula)) = part.explained.as_ref().zip(calls) {
-        lines.push(made_up(formula, explained, cost));
+    let calls = part.formula.as_ref().and_then(Formula::composition);
+    if let Some((explained, calls)) = part.explained.as_ref().zip(calls) {
+        lines.push(made_up(&calls, explained, cost));
     }
     lines.push(verdict(&part.verdict, cost));
     lines
@@ -151,14 +150,14 @@ fn shape(shape: &Shape, cost: &str, range: &str) -> String {
             let others = others.join(", ");
             format!(
                 "{cost} = {}{range}  ({quality}), or as well one in {others}",
-                found.math()
+                Math::of(found)
             )
         }
         Shape::Unfit(_) => format!(
             "no formula fits{range}, the closest is {}  ({quality})",
-            found.math()
+            Math::of(found)
         ),
-        Shape::Known(_) | _ => format!("{cost} = {}{range}  ({quality})", found.math()),
+        Shape::Known(_) | _ => format!("{cost} = {}{range}  ({quality})", Math::of(found)),
     }
 }
 
@@ -172,31 +171,18 @@ fn quality(cost: &Cost, error: f64) -> String {
 }
 
 /// The cost as a sum of those of the functions called and the rest.
-fn made_up(formula: &Formula, explained: &Explained, cost: &str) -> String {
-    let calls: Vec<_> = formula.calls().iter().map(call).collect();
-    let own = explained.own().sum();
+fn made_up(calls: &str, explained: &Explained, cost: &str) -> String {
+    let own = Math::sum(explained.own()).to_string();
     let own = match own.strip_prefix('−') {
         Some(less) => format!(" − {less}"),
         None if own == "0" => String::new(),
         None => format!(" + {own}"),
     };
     format!(
-        "{cost} = {}{own}  (±{:.1}%), calls {:.0}% of it",
-        calls.join(" + "),
+        "{cost} = {calls}{own}  (±{:.1}%), calls {:.0}% of it",
         explained.error() * 100.0,
         explained.share() * 100.0,
     )
-}
-
-/// `d · T_look(d)`.
-fn call(call: &Call) -> String {
-    let sizes = call.sizes().iter().map(Cost::sum).collect::<Vec<_>>();
-    let one = format!("T_{}({})", call.name(), sizes.join(", "));
-    match call.times() {
-        times if *times == Cost::constant(1.0) => one,
-        times if times.terms().count() == 1 => format!("{} · {one}", times.sum()),
-        times => format!("({}) · {one}", times.sum()),
-    }
 }
 
 /// What was counted, for a person to look at where no formula says it.

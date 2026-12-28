@@ -74,6 +74,33 @@ jobs:
         env:
           PYTHONPATH: python
 
+  # How the modules depend on each other, and how large and how alike the functions are
+  # (`.qlty/qlty.toml`).
+  design:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 0.682.1
+      SHA256: d4197573e10b85c9b470f06fa090cb20a23a90a420eecbc02a6860461ece72bd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup component add rust-analyzer rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo install --locked deslop-please@0.1.4
+      - run: deslop-please
+      - name: Install qlty
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/qlty.tar.xz" \
+            "https://github.com/qltysh/qlty/releases/download/v$VERSION/qlty-x86_64-unknown-linux-gnu.tar.xz"
+          echo "$SHA256  $RUNNER_TEMP/qlty.tar.xz" | sha256sum --check
+          tar --extract --xz --file "$RUNNER_TEMP/qlty.tar.xz" --directory "$RUNNER_TEMP" --strip-components 1
+      # The first shows what it finds and succeeds all the same.
+      - run: |
+          $RUNNER_TEMP/qlty smells --all --no-snippets --no-upgrade-check --no-cloud-config
+          $RUNNER_TEMP/qlty smells --all --sarif --no-upgrade-check --no-cloud-config |
+            jq --exit-status '[.runs[].results[]] == []'
+
   # Known vulnerabilities, licenses that fit ours, and crates.io as the only source (`deny.toml`);
   # and no dependency that nothing uses.
   dependencies:

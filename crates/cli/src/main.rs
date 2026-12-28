@@ -9,6 +9,7 @@ mod finding;
 mod known;
 mod limits;
 mod measured;
+mod outcome;
 mod record;
 mod report;
 mod table;
@@ -16,7 +17,7 @@ mod table;
 use std::process::ExitCode;
 
 use args::Command;
-use check::Outcome;
+use outcome::Outcome;
 
 /// Anything that stops the program, already in words.
 type Failure = Box<dyn std::error::Error>;

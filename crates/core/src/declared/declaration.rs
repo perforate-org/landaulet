@@ -1,12 +1,36 @@
 //! What a function says it costs.
+//!
+//! It is written like this:
+//!
+//! ```text
+//! declaration = item { "," item } [ "," ]
+//! item    = ranged                                  the average cost, only as the first item
+//!         | ( "average" | "expected" | "amortized" ) ":" ranged
+//!         | "worst" ":" ( ranged | "?" )
+//!         | ( "max" | "half" | "fixed" ) ":" number
+//! ranged  = sum
+//!         | "if" name ( "<=" | "<" ) number "{" sum "}" "else" ( ranged | "{" sum "}" )
+//! sum     = [ "-" ] product { ( "+" | "-" ) product }
+//! product = power { "*" power }
+//! power   = atom [ "^" whole number ]
+//! atom    = number | "(" sum ")" | "log" "(" sum ")" | "sqrt" "(" sum ")"
+//!         | name "(" [ sum { "," sum } ] ")"        a function called
+//!         | name                                    a size
+//! number  = digits [ "." digits ] | constant
+//! constant = a name with "::", or whose part after the last "." is in capitals
+//! name    = letters, digits, "_", "." and "::", not starting with a digit
+//! ```
+//!
+//! `log` is to the base 2; `log2` says the same.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use super::formula::{Call, ExpandError, Formula};
+use super::ranged::Ranged;
+use super::reader::{ParseError, Reader};
 use crate::cost::Cost;
-use crate::formula::{Call, ExpandError, Formula, ParseError};
 use crate::monomial::Sizes;
-use crate::parse::Parser;
 
 /// Which of a function's costs is meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,108 +50,6 @@ pub enum Mean {
     Average,
     /// Over the random choices that the function makes itself, whatever the input.
     Expected,
-}
-
-/// Whether the bound itself is still within a range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Reach {
-    Included,
-    Excluded,
-}
-
-/// Where a part of the range of a size ends.
-#[derive(Clone, Debug, PartialEq)]
-pub struct End {
-    size: String,
-    bound: f64,
-    reach: Reach,
-}
-
-impl End {
-    pub(crate) fn new(size: &str, bound: f64, reach: Reach) -> Self {
-        Self {
-            size: size.to_owned(),
-            bound,
-            reach,
-        }
-    }
-
-    /// The name of the size.
-    #[must_use]
-    pub fn size(&self) -> &str {
-        &self.size
-    }
-
-    /// The largest whole number within the part, and the one after it.
-    #[must_use]
-    pub fn both_sides(&self) -> [f64; 2] {
-        let last = match self.reach {
-            Reach::Included => self.bound.floor(),
-            Reach::Excluded => self.bound.ceil() - 1.0,
-        };
-        [last, last + 1.0]
-    }
-
-    fn has(&self, sizes: &Sizes) -> bool {
-        sizes.get(&self.size).is_some_and(|size| match self.reach {
-            Reach::Included => size <= self.bound,
-            Reach::Excluded => size < self.bound,
-        })
-    }
-
-    /// The largest input of the part, as far as this end says it.
-    fn largest(&self) -> Sizes {
-        let [last, _] = self.both_sides();
-        [(self.size.as_str(), last)].into_iter().collect()
-    }
-}
-
-/// A formula that may change with the size of the input, as where a structure changes how it
-/// stores its data.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Ranged {
-    before: Vec<(End, Formula)>,
-    last: Formula,
-}
-
-impl Ranged {
-    pub(crate) fn new(before: Vec<(End, Formula)>, last: Formula) -> Self {
-        Self { before, last }
-    }
-
-    /// The formula for large inputs, which says how the cost grows.
-    #[must_use]
-    pub fn last(&self) -> &Formula {
-        &self.last
-    }
-
-    /// The formulas, that for large inputs last.
-    pub fn formulas(&self) -> impl Iterator<Item = &Formula> {
-        self.before
-            .iter()
-            .map(|(_, formula)| formula)
-            .chain([&self.last])
-    }
-
-    /// Where all the parts but the last end.
-    pub fn ends(&self) -> impl Iterator<Item = &End> {
-        self.before.iter().map(|(end, _)| end)
-    }
-
-    /// Which of the [`formulas`](Self::formulas) holds for an input.
-    #[must_use]
-    pub fn part_of(&self, sizes: &Sizes) -> usize {
-        let part = self.ends().position(|end| end.has(sizes));
-        part.unwrap_or(self.before.len())
-    }
-
-    /// The formula of a part, and the largest input of it: nothing is known of that of the last.
-    fn part(&self, part: usize) -> (&Formula, Sizes) {
-        match self.before.get(part) {
-            Some((end, formula)) => (formula, end.largest()),
-            None => (&self.last, Sizes::default()),
-        }
-    }
 }
 
 /// What is declared of the dearest input.
@@ -243,33 +165,41 @@ impl Declaration {
         text: &str,
         constants: &dyn Fn(&str) -> Option<f64>,
     ) -> Result<Self, ParseError> {
-        let mut parser = Parser::new(text, constants);
+        let mut reader = Reader::new(text, constants);
         let (mut mean, mut worst, mut amortized) = (None, None, None);
         let mut limits = Limits::default();
         let mut first = true;
-        while first || !parser.is_done() {
-            let other = parser
+        while first || !reader.is_done() {
+            let other = reader
                 .expected("`average`, `expected`, `amortized`, `worst`, `max`, `half` or `fixed`");
-            match parser.label() {
-                None if first => mean = Some((Mean::Average, parser.ranged()?)),
-                Some("average") => put(&mut mean, (Mean::Average, parser.ranged()?), "average")?,
-                Some("expected") => put(&mut mean, (Mean::Expected, parser.ranged()?), "average")?,
-                Some("worst") if parser.eat("?") => put(&mut worst, Worst::Unknown, "worst")?,
-                Some("worst") => put(&mut worst, Worst::Like(parser.ranged()?), "worst")?,
-                Some("amortized") => put(&mut amortized, parser.ranged()?, "amortized")?,
-                Some("max") => put(&mut limits.max, parser.number()?, "max")?,
-                Some("half") => put(&mut limits.half, parser.number()?, "half")?,
-                Some("fixed") => put(&mut limits.fixed, parser.number()?, "fixed")?,
+            match reader.label() {
+                None if first => mean = Some((Mean::Average, Ranged::read(&mut reader)?)),
+                Some("average") => put(
+                    &mut mean,
+                    (Mean::Average, Ranged::read(&mut reader)?),
+                    "average",
+                )?,
+                Some("expected") => put(
+                    &mut mean,
+                    (Mean::Expected, Ranged::read(&mut reader)?),
+                    "average",
+                )?,
+                Some("worst") if reader.eat("?") => put(&mut worst, Worst::Unknown, "worst")?,
+                Some("worst") => put(&mut worst, Worst::Like(Ranged::read(&mut reader)?), "worst")?,
+                Some("amortized") => put(&mut amortized, Ranged::read(&mut reader)?, "amortized")?,
+                Some("max") => put(&mut limits.max, reader.number()?, "max")?,
+                Some("half") => put(&mut limits.half, reader.number()?, "half")?,
+                Some("fixed") => put(&mut limits.fixed, reader.number()?, "fixed")?,
                 _ => return Err(other),
             }
             first = false;
-            if !parser.eat(",") {
-                parser.end("`+`, `-`, `*`, `^`, `,` or the end")?;
+            if !reader.eat(",") {
+                reader.end("`+`, `-`, `*`, `^`, `,` or the end")?;
             }
         }
         let mean = mean.or_else(|| Some((Mean::Average, amortized.clone()?)));
         let (mean, average) =
-            mean.ok_or_else(|| Parser::new(text, constants).expected("the average cost"))?;
+            mean.ok_or_else(|| Reader::new(text, constants).expected("the average cost"))?;
         let declaration = Self {
             name: name.to_owned(),
             mean,
@@ -348,11 +278,8 @@ impl Declaration {
 
     /// The functions called in any case and on any input, by name.
     pub fn calls(&self) -> impl Iterator<Item = &str> {
-        let calls = self
-            .costs()
-            .flat_map(Ranged::formulas)
-            .flat_map(Formula::calls);
-        calls.map(Call::name)
+        let formulas = self.costs().flat_map(Ranged::formulas);
+        formulas.flat_map(Formula::callees)
     }
 
     /// Whether a call made so often is charged what each of many calls costs, in place of the

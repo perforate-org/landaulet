@@ -4,12 +4,14 @@
 
 use std::collections::BTreeMap;
 
-use landaulet_core::{Case, Cost, Declaration, End, ExpandError, Formula, Mean, Order, Sizes};
+use landaulet_core::{
+    Case, Cost, Declaration, End, ExpandError, Formula, Math, Mean, Order, Sizes,
+};
 use proptest::prelude::*;
 
 fn cost(text: &str) -> Cost {
     let formula: Formula = text.parse().unwrap();
-    assert!(formula.calls().is_empty());
+    assert!(formula.composition().is_none());
     formula.own().clone()
 }
 
@@ -226,7 +228,7 @@ fn what_is_no_declaration_is_refused() {
 
 #[test]
 fn a_cost_is_shown_as_mathematics_writes_it() {
-    let shown = |text| cost(text).math().to_string();
+    let shown = |text| Math::of(&cost(text)).to_string();
     assert_eq!(shown("21.7 * d + 485"), "21.7(d + 22.4)");
     assert_eq!(shown("d + 485"), "d + 485");
     assert_eq!(shown("0.375 * n - 15.6"), "0.375 n − 15.6");

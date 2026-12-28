@@ -25,6 +25,8 @@ protocol, and a file in `costs/`.
 - Library code never panics: no `unwrap`, `expect` or indexing.
 - Lints are not silenced with `allow`; where an exception is justified, use
   `#[expect(lint, reason = "...")]`.
+- Errors of `deslop-please` are fixed from first principles, not by moves that hide them: which
+  module belongs at which layer, and why does anyone need that field?
 - A result that the measurements do not settle is shown as unsettled, never as the closest guess.
 
 ## Gate (CI runs these)
@@ -37,6 +39,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 (cd python && python3 -m unittest discover -s tests)
 cargo build --release --workspace --bins --examples
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
+deslop-please                                # cargo install --locked deslop-please@0.1.4
+qlty smells --all                            # must find nothing
 cargo deny check
 cargo machete
 gitleaks git .

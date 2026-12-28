@@ -198,6 +198,13 @@ impl Cost {
     }
 }
 
+impl From<&Order> for Cost {
+    /// The sum of the terms, each once.
+    fn from(order: &Order) -> Self {
+        order.terms().map(|term| (term.clone(), 1.0)).collect()
+    }
+}
+
 impl FromIterator<(Monomial, f64)> for Cost {
     fn from_iter<I: IntoIterator<Item = (Monomial, f64)>>(terms: I) -> Self {
         let mut sum = BTreeMap::new();

@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from landaulet import Declared, Row, Suite, at, by, cost, doubling
+from landaulet import Bench, Declared, Inputs, Row, Suite, at, by, cost, doubling
 
 
 FEW = 4
@@ -23,13 +23,14 @@ class SuiteTest(unittest.TestCase):
 
         self.suite = Suite()
         self.suite.add(
-            total,
-            doubling("n", 1, 5),
-            lambda n: ([1] * n, []),
-            fresh=lambda _, seen: seen.append(0),
-            worst=(at("n", [3]), lambda n: ([9] * n, [])),
-            rounds=8,
-            in_a_row=Row("n", 9, lambda: ([], [])),
+            Bench(
+                total,
+                Inputs(doubling("n", 1, 5), lambda n: ([1] * n, [])),
+                fresh=lambda _, seen: seen.append(0),
+                worst=Inputs(at("n", [3]), lambda n: ([9] * n, [])),
+                rounds=8,
+                in_a_row=Row("n", 9, lambda: ([], [])),
+            )
         )
 
     def test_describes_its_functions(self) -> None:
@@ -78,11 +79,13 @@ class SuiteTest(unittest.TestCase):
         for arguments in ([], ["run", "total"], ["run", "other", "worst", "work", "1"]):
             with self.assertRaises(SystemExit):
                 self.suite.answer(arguments)
+        one = Inputs(at("n", [1]), lambda n: ([n],))
         with self.assertRaises(ValueError):
-            self.suite.add(sum, at("n", [1]), lambda n: ([n],))
+            self.suite.add(Bench(sum, one))
 
     def test_a_built_in_is_declared_beside_it(self) -> None:
-        self.suite.add(sum, at("n", [1]), lambda n: ([n],), declared=Declared("sum", "n"))
+        one = Inputs(at("n", [1]), lambda n: ([n],))
+        self.suite.add(Bench(sum, one, declared=Declared("sum", "n")))
         described = json.loads(self.suite.answer(["describe"]))
         self.assertEqual([each["name"] for each in described["functions"]], ["total", "sum"])
 

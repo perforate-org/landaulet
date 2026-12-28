@@ -6,7 +6,7 @@
 import random
 from bisect import bisect_left
 
-from landaulet import Declared, Suite, at, by, cost, doubling
+from landaulet import Bench, Declared, Inputs, Suite, at, by, cost, doubling
 
 
 @cost("look(ys) * xs")
@@ -44,21 +44,18 @@ def many(xs: int, ys: int) -> tuple[list[int], list[int]]:
 
 suite = Suite()
 # CPython keeps the numbers up to 256 ready, so that a small table costs less.
-lengths = doubling("ys", 2048, 65_536)
+tables = Inputs(doubling("ys", 2048, 65_536), one)
 suite.add(
-    lambda x, ys, _: bisect_left(ys, x[0]),
-    lengths,
-    one,
-    declared=Declared("bisect_left", "log(ys)"),
-    fresh=another,
+    Bench(
+        lambda x, ys, _: bisect_left(ys, x[0]),
+        tables,
+        declared=Declared("bisect_left", "log(ys)"),
+        fresh=another,
+    )
 )
-suite.add(lambda x, ys, _: look(x[0], ys), lengths, one, declared=look.__cost__, fresh=another)
-suite.add(
-    count,
-    by(at("xs", [16, 64, 256]), at("ys", [2048, 8192, 32_768])),
-    many,
-    rounds=4,
-)
+suite.add(Bench(lambda x, ys, _: look(x[0], ys), tables, declared=look.__cost__, fresh=another))
+lists = by(at("xs", [16, 64, 256]), at("ys", [2048, 8192, 32_768]))
+suite.add(Bench(count, Inputs(lists, many), rounds=4))
 
 if __name__ == "__main__":
     suite.main()

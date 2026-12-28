@@ -4,8 +4,8 @@ use landaulet_core::{
     Bound, Case, Cost, Explained, Fit, Formula, Order, Piece, Point, Shape, Sizes, TOLERANCE,
 };
 
-use crate::check::Outcome;
 use crate::measured::Dearest;
+use crate::outcome::Outcome;
 use crate::record::{Costs, Entry, Range};
 
 /// How much dearer, as a share of the cost recorded, a function may become.

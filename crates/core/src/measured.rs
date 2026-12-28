@@ -1,0 +1,9 @@
+//! What measurements say of a cost.
+
+pub(crate) mod bound;
+pub(crate) mod fit;
+pub(crate) mod line;
+pub(crate) mod next;
+pub(crate) mod piece;
+pub(crate) mod point;
+pub(crate) mod solve;

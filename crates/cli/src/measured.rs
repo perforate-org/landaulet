@@ -5,7 +5,7 @@ use std::thread;
 use landaulet_core::{
     Case, Declaration, End, MissingSize, Point, Ranged, Sizes, beside, between, peaks,
 };
-use landaulet_protocol::{Function, Row};
+use landaulet_protocol::Function;
 
 use crate::Failure;
 use crate::count::{Driver, Job, costs};
@@ -62,7 +62,7 @@ pub(crate) fn all(
         }
     }
     // Several rounds, so that all the functions are measured side by side.
-    while cases.iter().any(|series| !series.wanted.is_empty()) {
+    while cases.iter().any(|series| !series.is_done()) {
         let jobs: Vec<_> = cases.iter().flat_map(Series::jobs).collect();
         let mut costs = costs(driver, &jobs)?.into_iter();
         for series in &mut cases {
@@ -73,10 +73,7 @@ pub(crate) fn all(
     let mut cases = cases.into_iter().map(|series| series.points);
     for (function, _) in functions {
         let (average, worst) = (cases.next(), cases.next());
-        let (row, dearest) = match function.row() {
-            Some(row) => in_a_row(driver, function, row)?,
-            None => (Vec::new(), None),
-        };
+        let (row, dearest) = in_a_row(driver, function)?;
         measured.push(Measured {
             average: average.unwrap_or_default(),
             worst: worst.unwrap_or_default(),
@@ -128,6 +125,10 @@ impl<'a> Series<'a> {
             most: wanted.len().saturating_add(MORE),
             wanted,
         }
+    }
+
+    fn is_done(&self) -> bool {
+        self.wanted.is_empty()
     }
 
     fn jobs(&self) -> impl Iterator<Item = Job<'a>> {
@@ -193,15 +194,7 @@ impl Series<'_> {
 /// The inputs with one on each side of where a part of the range ends, if any are. Where a part ends
 /// is often where a structure is full: the one before shows whether the last is dearer by itself.
 fn with_both_sides(mut inputs: Vec<Sizes>, end: &End) -> Vec<Sizes> {
-    let size = |sizes: &Sizes| sizes.get(end.size());
-    let named: Vec<_> = inputs.iter().filter_map(size).collect();
-    let [last, next] = end.both_sides();
-    let reached = named.iter().any(|size| *size <= last) && named.iter().any(|size| *size >= next);
-    if !reached || named.iter().any(|size| size.fract() > 0.0) {
-        return inputs;
-    }
-    let before = named.iter().any(|size| *size < last).then_some(last - 1.0);
-    for side in before.into_iter().chain([last, next]) {
+    for side in sides(&inputs, end) {
         for input in inputs.clone() {
             let with = |(name, size)| (name, if name == end.size() { side } else { size });
             let input: Sizes = input.iter().map(with).collect();
@@ -211,6 +204,20 @@ fn with_both_sides(mut inputs: Vec<Sizes>, end: &End) -> Vec<Sizes> {
         }
     }
     inputs
+}
+
+/// The sizes to measure where a part of the range ends: none unless there are inputs on both sides,
+/// all of whole sizes.
+fn sides(inputs: &[Sizes], end: &End) -> Vec<f64> {
+    let named = || inputs.iter().filter_map(|sizes| sizes.get(end.size()));
+    let least = named().fold(f64::INFINITY, f64::min);
+    let most = named().fold(f64::NEG_INFINITY, f64::max);
+    let [last, next] = end.both_sides();
+    if least > last || most < next || named().any(|size| size.fract() > 0.0) {
+        return Vec::new();
+    }
+    let before = (least < last).then_some(last - 1.0);
+    before.into_iter().chain([last, next]).collect()
 }
 
 /// Some calls in a row, those after the `from`-th up to the `to`-th, and what they cost together.
@@ -257,19 +264,16 @@ impl Calls {
 fn in_a_row(
     driver: &Driver,
     function: &Function,
-    row: &Row,
 ) -> Result<(Vec<Point>, Option<Dearest>), Failure> {
-    let doubled = std::iter::successors(Some(1_u32), |calls| calls.checked_mul(2));
-    let ends: Vec<_> = doubled.take_while(|calls| *calls <= row.calls()).collect();
-    let jobs: Vec<_> = ends
+    let rows: Vec<_> = function.rows().collect();
+    let jobs: Vec<_> = rows
         .iter()
-        .map(|calls| Job::Row(function, *calls))
+        .map(|(calls, _)| Job::Row(function, *calls))
         .collect();
     let sums = costs(driver, &jobs)?;
     let (mut points, mut groups) = (Vec::new(), Vec::new());
     let (mut from, mut before) = (0, 0.0);
-    for (to, sum) in ends.into_iter().zip(sums) {
-        let sizes = [(row.size(), f64::from(to))].into_iter().collect();
+    for ((to, sizes), sum) in rows.into_iter().zip(sums) {
         points.push(Point::new(sizes, sum / f64::from(to)));
         let cost = sum - before;
         groups.push(Calls {

@@ -121,18 +121,6 @@ impl Row {
             calls,
         }
     }
-
-    /// The size that each call adds one to.
-    #[must_use]
-    pub fn size(&self) -> &str {
-        &self.size
-    }
-
-    /// The most calls to make.
-    #[must_use]
-    pub fn calls(&self) -> u32 {
-        self.calls
-    }
 }
 
 impl Function {
@@ -168,10 +156,21 @@ impl Function {
         Self { row, ..self }
     }
 
-    /// How it is called many times in a row.
-    #[must_use]
-    pub fn row(&self) -> Option<&Row> {
-        self.row.as_ref()
+    /// The numbers of calls in a row to measure, doubled each time, with what the size is after
+    /// them. None if the driver cannot make them.
+    pub fn rows(&self) -> impl Iterator<Item = (u32, Sizes)> {
+        self.row.iter().flat_map(|row| {
+            let doubled = std::iter::successors(Some(1_u32), |calls| calls.checked_mul(2));
+            let within = doubled.take_while(|calls| *calls <= row.calls);
+            within.map(|calls| {
+                (
+                    calls,
+                    [(row.size.as_str(), f64::from(calls))]
+                        .into_iter()
+                        .collect(),
+                )
+            })
+        })
     }
 
     /// The function's name.
@@ -180,10 +179,21 @@ impl Function {
         &self.name
     }
 
-    /// The cost it declares.
+    /// The cost it declares, as written.
     #[must_use]
     pub fn declared(&self) -> &Declared {
         &self.declared
+    }
+
+    /// The cost it declares, read, and with every size that its inputs have.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read, or has a constant without a value.
+    pub fn declaration(&self) -> Result<Declaration, DeclarationError> {
+        let declaration = self.declared.read(&self.name)?;
+        let sizes = self.points.iter().take(1).flat_map(BTreeMap::keys);
+        Ok(declaration.on(sizes.map(String::as_str)))
     }
 
     /// How many calls the shorter of two runs makes.

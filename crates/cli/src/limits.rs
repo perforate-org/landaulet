@@ -2,8 +2,8 @@
 
 use landaulet_core::{Case, Cost, Declaration, Point, Sizes};
 
-use crate::check::Outcome;
 use crate::finding::{Finding, Part};
+use crate::outcome::Outcome;
 
 /// What a limit is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

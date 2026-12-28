@@ -2,93 +2,81 @@
 
 use std::collections::BTreeSet;
 
-use landaulet_core::{Case, Declaration, Sizes};
+use landaulet_core::Declaration;
+use landaulet_protocol::{Description, Function};
 
 use crate::args::{File, Measure};
 use crate::finding::Finding;
 use crate::known::Known;
 use crate::limits::Limit;
+use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
 use crate::{Failure, measured, report};
-
-/// Whether every function costs what it declares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
-    Holds,
-    Broken,
-}
 
 /// Measures a driver's functions and reports what they cost.
 pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     let description = measure.driver.describe()?;
-    let recorded = match &measure.file {
-        Some(File::Against(path)) => Record::read(path)?,
-        // Recording one function anew keeps the others.
-        Some(File::Record(path)) if measure.only.is_some() => Record::read(path)?,
-        _ => Record::default(),
-    };
+    let (recorded, mut record) = records(measure)?;
     let mut known = Known::default();
-    for (name, entry) in Record::of_language(description.language())?.functions {
-        known.learn(&name, entry)?;
-    }
-    for (name, entry) in &recorded.functions {
+    let library = Record::of_language(description.language())?;
+    for (name, entry) in library.functions.iter().chain(&recorded.functions) {
         known.learn(name, entry.clone())?;
     }
-    let mut functions = Vec::new();
-    for function in description.functions() {
-        let declaration = function.declared().read(function.name())?;
-        let sizes: Vec<_> = function.points().take(1).collect();
-        let sizes = sizes.iter().flat_map(Sizes::iter).map(|(name, _)| name);
-        let declaration = declaration.on(sizes);
-        known.declare(declaration.clone());
-        functions.push((function, declaration));
-    }
-    let chosen = |name: &str| measure.only.as_ref().is_none_or(|only| only == name);
-    functions.retain(|(function, _)| chosen(function.name()));
-    if functions.is_empty() {
-        return Err("the driver has no such function".into());
-    }
-    let functions = callees_first(functions, |(_, declaration)| declaration);
+    let functions = declared(&description, measure.only.as_deref(), &mut known)?;
     let measured = measured::all(&measure.driver, &functions)?;
 
-    let mut outcome = Outcome::Holds;
-    let mut record = match &measure.file {
-        Some(File::Record(_)) => recorded.clone(),
-        _ => Record::default(),
-    };
-    if measure.only.is_none() {
-        record = Record::default();
-    }
+    let against = matches!(measure.file, Some(File::Against(_)));
+    let mut outcomes = Vec::new();
     for ((function, declaration), measured) in functions.iter().zip(measured) {
-        let before = match &measure.file {
-            Some(File::Against(_)) => recorded.functions.get(function.name()),
-            _ => None,
-        };
-        let findings = known.find(declaration, &measured, before)?;
+        let before = recorded.functions.get(function.name());
+        let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let limits = Limit::all(declaration, &findings);
         print!("{}", report::function(declaration, &findings, &limits));
-        let of_findings = findings.iter().map(Finding::outcome);
-        let mut outcomes = of_findings.chain(limits.iter().map(Limit::outcome));
-        if outcomes.any(|outcome| outcome == Outcome::Broken) {
-            outcome = Outcome::Broken;
-        }
-        let costs = |case| {
+        outcomes.extend(findings.iter().map(Finding::outcome));
+        outcomes.extend(limits.iter().map(Limit::outcome));
+        let entry = Entry::new(function.declared().clone(), |case| {
             let of_case = findings.iter().find(|finding| finding.case == case);
             of_case.map(Finding::costs).unwrap_or_default()
-        };
-        let entry = Entry {
-            declares: function.declared().clone(),
-            average: costs(Case::Average),
-            worst: costs(Case::Worst),
-            amortized: costs(Case::Amortized),
-        };
+        });
         known.learn(function.name(), entry.clone())?;
         record.functions.insert(function.name().to_owned(), entry);
     }
     if let Some(File::Record(path)) = &measure.file {
         record.write(path)?;
     }
-    Ok(outcome)
+    Ok(outcomes.into_iter().collect())
+}
+
+/// What the file says, and the record to add to: recording one function anew keeps the others.
+fn records(measure: &Measure) -> Result<(Record, Record), Failure> {
+    match &measure.file {
+        Some(File::Against(path)) => Ok((Record::read(path)?, Record::default())),
+        Some(File::Record(path)) if measure.only.is_some() => {
+            let recorded = Record::read(path)?;
+            Ok((recorded.clone(), recorded))
+        }
+        Some(File::Record(_)) | None => Ok((Record::default(), Record::default())),
+    }
+}
+
+/// The functions to measure, each after those it calls. What all of the driver's declare is known
+/// from then on.
+fn declared<'a>(
+    description: &'a Description,
+    only: Option<&str>,
+    known: &mut Known,
+) -> Result<Vec<(&'a Function, Declaration)>, Failure> {
+    let mut functions = Vec::new();
+    for function in description.functions() {
+        let declaration = function.declaration()?;
+        known.declare(declaration.clone());
+        functions.push((function, declaration));
+    }
+    functions.retain(|(function, _)| only.is_none_or(|only| only == function.name()));
+    if functions.is_empty() {
+        return Err("the driver has no such function".into());
+    }
+    Ok(callees_first(functions, |(_, declaration)| declaration))
 }
 
 /// The functions in an order in which each comes after those it calls.

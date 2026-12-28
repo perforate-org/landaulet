@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::cost::Cost;
 use crate::monomial::Monomial;
 use crate::notation::Factors;
 
@@ -12,15 +11,9 @@ use crate::notation::Factors;
 pub struct Order(BTreeSet<Monomial>);
 
 impl Order {
-    /// The sum of the terms, each once.
-    #[must_use]
-    pub fn to_cost(&self) -> Cost {
-        self.0.iter().map(|term| (term.clone(), 1.0)).collect()
-    }
-
     /// The terms.
-    pub(crate) fn into_terms(self) -> impl Iterator<Item = Monomial> {
-        self.0.into_iter()
+    pub fn terms(&self) -> impl Iterator<Item = &Monomial> {
+        self.0.iter()
     }
 
     /// Whether a cost of this order stays below some multiple of one of the order `bound`.

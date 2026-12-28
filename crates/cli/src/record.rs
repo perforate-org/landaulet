@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use landaulet_core::{Case, Cost, Piece, Point, Sizes};
+use landaulet_core::{Case, Cost, Declaration, DeclarationError, Piece, Point, Sizes};
 use landaulet_protocol::Declared;
 use serde::{Deserialize, Serialize};
 
@@ -20,13 +20,13 @@ pub(crate) struct Record {
 /// The cost of one function.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Entry {
-    pub(crate) declares: Declared,
-    pub(crate) average: Costs,
+    declares: Declared,
+    average: Costs,
     #[serde(default, skip_serializing_if = "Costs::is_empty")]
-    pub(crate) worst: Costs,
+    worst: Costs,
     /// Each of many calls in a row.
     #[serde(default, skip_serializing_if = "Costs::is_empty")]
-    pub(crate) amortized: Costs,
+    amortized: Costs,
 }
 
 /// What a function costs in one case.
@@ -84,6 +84,15 @@ impl Record {
 }
 
 impl Entry {
+    pub(crate) fn new(declares: Declared, costs: impl Fn(Case) -> Costs) -> Self {
+        Self {
+            declares,
+            average: costs(Case::Average),
+            worst: costs(Case::Worst),
+            amortized: costs(Case::Amortized),
+        }
+    }
+
     fn costs(&self, case: Case) -> &Costs {
         match case {
             Case::Average => &self.average,
@@ -92,10 +101,11 @@ impl Entry {
         }
     }
 
-    /// The names of the sizes it was measured at.
-    pub(crate) fn sizes(&self) -> impl Iterator<Item = &str> {
+    /// What it declared, with every size that it was measured at.
+    pub(crate) fn declaration(&self, name: &str) -> Result<Declaration, DeclarationError> {
         let ranges = self.average.ranges.iter().chain(&self.worst.ranges).take(1);
-        ranges.flat_map(|range| range.to.keys()).map(String::as_str)
+        let sizes = ranges.flat_map(|range| range.to.keys()).map(String::as_str);
+        Ok(self.declares.read(name)?.on(sizes))
     }
 
     /// The cost for large inputs. Where the dearest input was not measured, nothing is known of

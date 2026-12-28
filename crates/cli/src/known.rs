@@ -3,13 +3,15 @@
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Bound, Call, Case, Class, Cost, Declaration, ExpandError, Explained, Fit, Formula, MissingSize,
-    Order, Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces, split,
+    Bound, Call, Case, Class, Cost, Declaration, Every, ExpandError, Explained, Fit, Formula,
+    MissingSize, Order, Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces, split,
 };
 
 use crate::Failure;
+use crate::finding::recurring::Recurring;
 use crate::finding::{Finding, Part, Verdict, dearer};
 use crate::measured::Measured;
+use crate::measured::row::again::Again;
 use crate::record::Entry;
 
 /// What is known of functions: the driver's own, the recorded and the standard library's.
@@ -41,7 +43,7 @@ impl Known {
         let cases = [
             (Case::Average, &measured.average),
             (Case::Worst, &measured.worst),
-            (Case::Amortized, &measured.row),
+            (Case::Amortized, &measured.row.points),
         ];
         for (case, points) in cases {
             if points.is_empty() {
@@ -51,11 +53,31 @@ impl Known {
             findings.push(Finding {
                 case,
                 parts,
-                dearest: measured.dearest.clone().filter(|_| case == Case::Amortized),
+                dearest: measured
+                    .row
+                    .dearest
+                    .clone()
+                    .filter(|_| case == Case::Amortized),
                 dearer: before.map_or_else(Vec::new, |entry| dearer(entry, case, points)),
             });
         }
         Ok(findings)
+    }
+
+    /// What one in many calls costs more, and how often one does.
+    pub(crate) fn recurring(
+        &self,
+        declaration: &Declaration,
+        again: Option<&Again>,
+    ) -> Result<Option<Recurring>, Failure> {
+        let find = |name: &str| self.declarations.get(name);
+        let (every, declared) = declaration
+            .expand_every(&find)
+            .map(|(every, extra)| (every, (every.extra(), extra)))
+            .unzip();
+        let points = again.map_or(&[][..], |again| &again.extra);
+        let extra = self.judged(declared, Case::Average, points)?;
+        Ok(Recurring::new(every.map(Every::calls), again, extra))
     }
 
     /// The parts of the inputs, by the formulas declared and the remainders found to matter.
@@ -92,18 +114,30 @@ impl Known {
         (part, formula): (usize, Option<&Formula>),
         points: &[Point],
     ) -> Result<Part, Failure> {
+        let find = |name: &str| self.declarations.get(name);
+        let declared = declaration.expand(case, part, &find);
+        self.judged(formula.map(|formula| (formula, declared)), case, points)
+    }
+
+    /// What the measurements of a cost say of the formula declared for it, given with what it
+    /// comes to when the functions called are filled in.
+    fn judged(
+        &self,
+        declared: Option<(&Formula, Result<Cost, ExpandError>)>,
+        case: Case,
+        points: &[Point],
+    ) -> Result<Part, Failure> {
         let (points, peaks) = peaks(points);
         let pieces = pieces(&points)?;
+        let formula = declared.as_ref().map(|(formula, _)| *formula);
         let explained = match formula {
             Some(formula) => self.explain(formula, case, &points)?,
             None => None,
         };
-        let find = |name: &str| self.declarations.get(name);
-        let declared = declaration.expand(case, part, &find);
-        let verdict = match (formula, declared) {
-            (None, _) => Verdict::Undeclared,
-            (_, Err(error)) => Verdict::Untold(error.to_string()),
-            (_, Ok(cost)) => verdict(cost.order(), &points, &pieces, explained.as_ref())?,
+        let verdict = match declared {
+            None => Verdict::Undeclared,
+            Some((_, Err(error))) => Verdict::Untold(error.to_string()),
+            Some((_, Ok(cost))) => verdict(cost.order(), &points, &pieces, explained.as_ref())?,
         };
         Ok(Part {
             classes: Vec::new(),

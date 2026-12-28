@@ -8,6 +8,7 @@
 //!         | ( "average" | "expected" | "amortized" ) ":" ranged
 //!         | "worst" ":" ( ranged | "?" )
 //!         | ( "max" | "half" | "fixed" ) ":" number
+//!         | "every" "(" number ")" ":" sum          what is added once in so many calls
 //!         | "solves" ":" name "(" [ sum { "," sum } ] ")"     the problem, by a known name
 //!         | "keep" "(" name ")" ":" text            why it calls that function all the same
 //! ranged  = sum
@@ -31,6 +32,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use super::every::Every;
 use super::formula::{Call, ExpandError, Formula};
 use super::ranged::Ranged;
 use super::reader::{ParseError, Reader};
@@ -147,6 +149,7 @@ pub struct Declaration {
     average: Ranged,
     worst: Worst,
     amortized: Option<Ranged>,
+    every: Option<Every>,
     limits: Limits,
     solves: Option<Call>,
     kept: Vec<Kept>,
@@ -177,7 +180,9 @@ impl Declaration {
     /// own random choices, and both may be left out where `amortized` says it. `worst` is left out where it grows as the average does, and `worst: ?` says that nobody
     /// knows. `amortized` is what each call costs at most when many are made in a row.
     /// `constants` gives the value of a name in capitals or with `::`. `max`, `half` and `fixed`
-    /// are [`Limits`]. `solves: convex_hull(n)` names the problem that it solves. `keep(find): "..."` says why it calls `find` though something else would
+    /// are [`Limits`]. `every(TAIL): merge(LEAF)` is what one in so many calls costs more than the
+    /// others. Its share of that is added to the average cost, and all of it to that is the worst, if
+    /// no other is given. `solves: convex_hull(n)` names the problem that it solves. `keep(find): "..."` says why it calls `find` though something else would
     /// cost less.
     ///
     /// # Errors
@@ -220,15 +225,18 @@ impl Declaration {
         let (mut mean, mut worst, mut amortized) = (None, None, None);
         let mut limits = Limits::default();
         let mut kept = Vec::new();
-        let mut solves = None;
+        let (mut solves, mut every) = (None, None);
         let mut first = true;
         while first || !reader.is_done() {
             let other = reader.expected(
                 "`average`, `expected`, `amortized`, `worst`, `max`, `half`, `fixed`, \
-                 `solves` or `keep`",
+                 `every`, `solves` or `keep`",
             );
             match reader.label() {
                 None if !first && reader.eat_word("keep") => kept.push(Kept::read(&mut reader)?),
+                None if !first && reader.eat_word("every") => {
+                    put(&mut every, Every::read(&mut reader)?, "every")?;
+                }
                 None if first => mean = Some((Mean::Average, Ranged::read(&mut reader)?)),
                 Some("average") => put(
                     &mut mean,
@@ -257,12 +265,23 @@ impl Declaration {
         let mean = mean.or_else(|| Some((Mean::Average, amortized.clone()?)));
         let (mean, average) =
             mean.ok_or_else(|| Reader::new(text, constants).expected("the average cost"))?;
+        let average = match &every {
+            Some(every) => {
+                let with = |share| average.plus(share, every.extra());
+                worst.get_or_insert_with(|| Worst::Like(with(1.0)));
+                let average = with(every.calls().recip());
+                amortized.get_or_insert_with(|| average.clone());
+                average
+            }
+            None => average,
+        };
         let declaration = Self {
             name: name.to_owned(),
             mean,
             average,
             worst: worst.unwrap_or(Worst::AsAverage),
             amortized,
+            every,
             limits,
             solves,
             kept,
@@ -436,6 +455,19 @@ impl Declaration {
             });
         }
         Ok(cost.substitute(&given)?)
+    }
+
+    /// What is added once in a number of calls, and what that comes to with every function called
+    /// filled in as in [`expand`](Self::expand). None if nothing is.
+    #[must_use]
+    pub fn expand_every<'a>(
+        &'a self,
+        find: &dyn Fn(&str) -> Option<&'a Self>,
+    ) -> Option<(&'a Every, Result<Cost, ExpandError>)> {
+        let every = self.every.as_ref()?;
+        let (large, within) = (Sizes::default(), &mut vec![self.name.as_str()]);
+        let extra = expand(every.extra(), &large, Case::Average, find, within);
+        Some((every, extra))
     }
 
     /// A part of the cost declared for a case, with every function called filled in from what it

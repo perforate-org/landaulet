@@ -1,12 +1,15 @@
 //! How what a function costs stands to what it declares.
 
+pub(crate) mod limits;
+pub(crate) mod recurring;
+
 use landaulet_core::{
     Bound, Case, Class, Cost, Explained, Fit, Formula, Order, Piece, Point, Shape, Sizes, TOLERANCE,
 };
 
+use crate::measured::row::Dearest;
 use crate::outcome::Outcome;
 use crate::record::{Costs, Entry, Range};
-use crate::row::Dearest;
 
 /// How much dearer, as a share of the cost recorded, a function may become.
 const DRIFT: f64 = 0.05;

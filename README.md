@@ -72,6 +72,7 @@ new dependency can leave its functions as they are and declare their costs in th
 | `#[cost(1, worst: ?)]` | Nobody knows the worst. |
 | `#[cost(amortized: 1, worst: n)]` | Each of many calls in a row costs this, though a single one can cost more, as with `Vec::push`. |
 | `#[cost(expected: 1, worst: n)]` | The mean over random choices that the function makes itself, whatever the input, as with a hash map with a random seed. |
+| `#[cost(log(d), every(TAIL): merge(n))]` | One in `TAIL` calls costs `merge(n)` more than the others, as where a buffer is full and is merged. |
 | `#[cost(if d <= INLINE_MAX { d } else { 1 })]` | The cost changes with the size. More parts follow with `else if`. |
 | `#[cost(if n % 2 == 0 { n } else { 1 })]` | The cost changes with a remainder, as where a step handles 8 elements at a time. `!=` works too. |
 | `#[cost(sort(m) + m * look(n))]` | It costs what the functions it calls do. |
@@ -91,6 +92,9 @@ These numbers of instructions, or of inputs, can be promised too:
 | `max: 2000` | T(n) ≤ 2000, for a call on average and for each of many in a row. |
 | `fixed: 500` | The part that a call costs whatever its input. |
 | `half: 22` | n½, the size at which the growing part costs as much as the fixed one. |
+
+`every(TAIL)` is a mean: the calls that cost more need not come at even distances. Their share is part
+of the average, and the worst is a call that costs all of it, unless you declare another.
 
 `solves: convex_hull(n)` names [the problem that a function solves](#a-faster-way), so that landaulet
 can tell whether that can be done faster.
@@ -124,6 +128,10 @@ faster than `n`.
 - `but dearer at single sizes` lists the sizes at which a call costs more than right before and after,
   as where a structure is full and moves. They are left out of the formula.
 - `the dearest single call` is that of many calls in a row.
+- `+25889 once in 67 ± 2 calls (385 each on average)` tells of calls in a row that cost at least twice
+  what the others do. `ΔT(n)` is how much more. The mean is over the second half of the calls, so
+  make at least 8 times as many as `every` declares. If you declared none, it is said where such calls
+  cost much the same.
 - `T(n) = n · T_look(n) + 3 n + 33` splits the cost into the functions called and the rest. The rest
   can be negative, where a function called is cheaper inlined.
 

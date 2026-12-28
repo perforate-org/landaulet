@@ -1,5 +1,8 @@
 //! What many calls in a row cost, and the dearest of them.
 
+pub(crate) mod again;
+mod calls;
+
 use std::thread;
 
 use landaulet_core::Point;
@@ -7,6 +10,8 @@ use landaulet_protocol::Function;
 
 use crate::Failure;
 use crate::count::{Driver, Job, costs};
+use again::Again;
+use calls::{Calls, Dear, usual};
 
 /// The most sums of calls in a row to compare in search of the dearest.
 const SUMS: usize = 96;
@@ -29,51 +34,18 @@ pub(crate) enum Found {
     SoFar,
 }
 
-/// Some calls in a row, those after the `from`-th up to the `to`-th, and what they cost together.
-#[derive(Clone, Copy)]
-struct Calls {
-    from: u32,
-    to: u32,
-    /// What all the calls before them cost.
-    before: f64,
-    cost: f64,
+/// What many calls in a row cost.
+#[derive(Default)]
+pub(crate) struct InARow {
+    /// Each of them, by how many they are.
+    pub(crate) points: Vec<Point>,
+    pub(crate) dearest: Option<Dearest>,
+    /// Those at the end that cost far more than the others.
+    pub(crate) again: Option<Again>,
 }
 
-impl Calls {
-    fn count(self) -> u32 {
-        self.to.saturating_sub(self.from)
-    }
-
-    /// What each costs on average.
-    fn each(self) -> f64 {
-        self.cost / f64::from(self.count().max(1))
-    }
-
-    /// What the dearest costs if all the others cost what is usual.
-    fn without(self, usual: f64) -> f64 {
-        self.cost - usual * f64::from(self.count().saturating_sub(1))
-    }
-
-    /// The two halves, where the calls up to the middle cost `middle`.
-    fn halves(self, middle: f64) -> [Self; 2] {
-        let to = u32::midpoint(self.from, self.to);
-        let cost = middle - self.before;
-        let first = Self { to, cost, ..self };
-        let second = Self {
-            from: to,
-            before: middle,
-            cost: self.cost - cost,
-            ..self
-        };
-        [first, second]
-    }
-}
-
-/// What each call costs by how many there are, and the dearest.
-pub(crate) fn in_a_row(
-    driver: &Driver,
-    function: &Function,
-) -> Result<(Vec<Point>, Option<Dearest>), Failure> {
+/// Measures a function called many times in a row, if its driver can.
+pub(crate) fn in_a_row(driver: &Driver, function: &Function) -> Result<InARow, Failure> {
     let rows: Vec<_> = function.rows().collect();
     let jobs: Vec<_> = rows
         .iter()
@@ -93,35 +65,39 @@ pub(crate) fn in_a_row(
         });
         (from, before) = (to, sum);
     }
-    Ok((points, dearest(driver, function, groups)?))
+    let again = Again::find(driver, function)?;
+    let dear = again.iter().flat_map(|again| &again.dear);
+    let dear = dear.max_by(|a, b| a.cost.total_cmp(&b.cost)).copied();
+    Ok(InARow {
+        points,
+        dearest: dearest(driver, function, groups, dear)?,
+        again,
+    })
 }
 
-/// The groups are halved, the one that seems to hide the dearest call first. No call costs more than
+/// Starts from a dear call that is `known`. The groups are halved, the one that seems to hide the dearest call first. No call costs more than
 /// the group that it is in, which can show that none was missed.
 fn dearest(
     driver: &Driver,
     function: &Function,
     mut groups: Vec<Calls>,
+    known: Option<Dear>,
 ) -> Result<Option<Dearest>, Failure> {
     let side_by_side = thread::available_parallelism().map_or(1, usize::from);
     let mut compared = 0_usize;
     loop {
         let single = groups.iter().filter(|group| group.count() == 1);
-        let single = single.max_by(|a, b| a.cost.total_cmp(&b.cost)).copied();
+        let single = single.map(|group| group.dear()).chain(known);
+        let single = single.max_by(|a, b| a.cost.total_cmp(&b.cost));
         let dearest = single.map_or(0.0, |single| single.cost);
         // Each of the first groups may hide a dear call: only once some are halved do the others
         // show what is usual.
-        let usual = if compared == 0 {
-            0.0
-        } else {
-            let each = groups.iter().map(|group| group.each());
-            each.fold(f64::INFINITY, f64::min).max(0.0)
-        };
+        let usual = if compared == 0 { 0.0 } else { usual(&groups) };
         let hides = |group: &Calls| group.count() > 1 && group.cost > dearest;
         let seems = |group: &Calls| hides(group) && group.without(usual) > dearest;
         let over = |found| {
             single.map(|single| Dearest {
-                call: single.to,
+                call: single.call,
                 cost: single.cost,
                 found,
             })
@@ -136,7 +112,7 @@ fn dearest(
         groups = rest;
         split.sort_by(|a, b| b.without(usual).total_cmp(&a.without(usual)));
         groups.extend(split.split_off(side_by_side.min(split.len())));
-        let middle = |group: &Calls| Job::Row(function, u32::midpoint(group.from, group.to));
+        let middle = |group: &Calls| Job::Row(function, group.middle());
         let jobs: Vec<_> = split.iter().map(middle).collect();
         compared = compared.saturating_add(jobs.len());
         let sums = costs(driver, &jobs)?;

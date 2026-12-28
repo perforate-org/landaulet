@@ -8,8 +8,9 @@ use landaulet_protocol::{Description, Function};
 use crate::advice::advisor::Advisor;
 use crate::args::{File, Measure};
 use crate::finding::Finding;
+use crate::finding::limits::Limit;
+use crate::finding::recurring::Recurring;
 use crate::known::Known;
-use crate::limits::Limit;
 use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
 use crate::{Failure, measured, report};
@@ -37,13 +38,15 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     for ((function, declaration), measured) in functions.iter().zip(measured) {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
+        let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
         let advice = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
         print!(
             "{}",
-            report::function(declaration, &findings, &limits, &advice)
+            report::function(declaration, &findings, recurring.as_ref(), &limits, &advice)
         );
         outcomes.extend(findings.iter().map(Finding::outcome));
+        outcomes.extend(recurring.iter().map(Recurring::outcome));
         outcomes.extend(limits.iter().map(Limit::outcome));
         let entry = Entry::new(function.declared().clone(), |case| {
             let of_case = findings.iter().find(|finding| finding.case == case);

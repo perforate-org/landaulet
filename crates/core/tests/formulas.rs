@@ -122,6 +122,34 @@ fn a_caller_costs_what_it_calls() {
 }
 
 #[test]
+fn what_is_added_once_in_many_calls_counts_for_its_share() {
+    let functions = [
+        read("merge", "n"),
+        read("add", "log(d), every(64): merge(n) + 3"),
+        read("fill", "d * add(d, n)"),
+        read("bounded", "1, every(64): 1, worst: d"),
+    ];
+    let add = &functions[1];
+    let find = |name: &str| functions.iter().find(|it| it.name() == name);
+    let (every, extra) = add.expand_every(&find).unwrap();
+    assert!((every.calls() - 64.0).abs() < f64::EPSILON);
+    assert_eq!(every.extra().to_string(), "merge(n) + 3");
+    let of = |name, case| expand(&functions, name, case, 0).unwrap();
+    assert_eq!(of("add", Case::Average), "O(n + log d)");
+    assert_eq!(of("add", Case::Worst), "O(n + log d)");
+    // Not every one of many calls is the dearest: each is charged its share.
+    assert_eq!(of("fill", Case::Worst), of("fill", Case::Average));
+    assert_eq!(of("bounded", Case::Worst), "O(d)");
+    let mean = add.cost(Case::Average).unwrap().formulas().next().unwrap();
+    let at: Sizes = [("n", 1.0), ("d", 1.0)].into_iter().collect();
+    let share = mean
+        .called_at::<landaulet_core::MissingSize>(&at, |_, _| Ok(640.0))
+        .unwrap();
+    assert!((share - 10.0).abs() < 1e-9);
+    assert_eq!(extra.unwrap().order().to_string(), "O(n)");
+}
+
+#[test]
 fn a_call_must_give_the_sizes_that_matter() {
     let functions = [read("push", "1, worst: n"), read("add", "push()")];
     assert_eq!(expand(&functions, "add", Case::Average, 0).unwrap(), "O(1)");

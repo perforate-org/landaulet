@@ -8,12 +8,10 @@ mod check;
 mod count;
 mod finding;
 mod known;
-mod limits;
 mod measured;
 mod outcome;
 mod record;
 mod report;
-mod row;
 mod table;
 
 use std::process::ExitCode;

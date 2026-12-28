@@ -91,6 +91,9 @@ These numbers of instructions, or of inputs, can be promised too:
 | `fixed: 500` | The part that a call costs whatever its input. |
 | `half: 22` | n½, the size at which the growing part costs as much as the fixed one. |
 
+`keep(slice::contains): "never more than 16"` says why a function is called though landaulet
+[knows something faster](#a-faster-way).
+
 `name: Table::get` sets the function's name for other formulas.
 
 Other languages write the same in a string: `@cost("1, worst: n")`.
@@ -122,6 +125,44 @@ It says O and never Θ: measurements on some sizes prove nothing about all of th
 
 The count is of instructions, which is the same on every run. It leaves out what the kernel does and
 what a cache miss costs, so it is no measure of time.
+
+## A faster way
+
+landaulet knows some calls that are needlessly dear when made many times, and what to do instead:
+
+```text
+count
+  average   T(n) = 3.81 n² + 468  for 16 ≤ n ≤ 59  (±2.5%, n½ = 11.1)
+            T(n) = 3.39 n² + 1674  for 60 ≤ n ≤ 257  (±1.2%, n½ = 22.2)
+            T(n) = n · T_among(n) + 4.47 n + 16.5  (±1.1%), calls 97% of it
+            T(n) ∈ O(n²), as declared
+  faster    O(n log n) in place of O(n²) for n · T_slice::contains(n):
+            sort the elements once and use binary search, if all the calls search the same elements, which have an order
+            costs about 79% less at n = 257, and less at 12 of 19 inputs measured
+```
+
+- What stands after `if` is for you to judge: landaulet sees the formula, not the code.
+- It is an estimate, from what the functions cost that would be called instead. Nothing is said of a
+  way that saves less than 10% at every size you measured.
+- Calls are found through the functions you declared too, as where `count` calls `among`, which calls
+  `slice::contains`.
+- It fails no check.
+
+If you chose the call on purpose, write why, and the line becomes your reason:
+
+```rust
+#[cost(n * slice::contains(n), keep(slice::contains): "never more than 16")]
+```
+
+```text
+  kept      slice::contains on purpose: never more than 16
+```
+
+Only that function is left out: other calls in the same formula are still looked at. Once nothing
+faster is known for it, landaulet says that the `keep` can go.
+
+What it knows is in [`crates/cli/advice`](crates/cli/advice/rust.json), written in formulas. It knows
+Rust's standard library so far.
 
 ## Checking for changes
 

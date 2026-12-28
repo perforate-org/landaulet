@@ -22,6 +22,34 @@ fn twice(numbers: &[u64]) -> u64 {
     sum(numbers) ^ sum(numbers)
 }
 
+/// How many of the numbers are among them, which they all are.
+#[cost(n * among(n), keep(slice::sort): "it was sorted once")]
+#[inline(never)]
+fn count(numbers: &[u64]) -> usize {
+    let is_among = |number: &&u64| among(numbers, **number);
+    numbers.iter().filter(is_among).count()
+}
+
+#[cost(slice::contains(n))]
+#[inline(never)]
+fn among(numbers: &[u64], number: u64) -> bool {
+    contains(numbers, number)
+}
+
+/// Stands in for the standard library's, which costs much more in a build for tests.
+#[cost(n, name: slice::contains)]
+#[inline(never)]
+fn contains(numbers: &[u64], number: u64) -> bool {
+    numbers.iter().filter(|other| **other == number).count() > 0
+}
+
+/// The same, knowing better.
+#[cost(n * among(n), keep(slice::contains): "never more than 16, \"really\"")]
+#[inline(never)]
+fn count_few(numbers: &[u64]) -> usize {
+    count(numbers)
+}
+
 const MOST: usize = 24;
 
 /// The sum of the first numbers.
@@ -63,6 +91,10 @@ fn main() -> ExitCode {
         .rounds(8);
     let liar = Bench::new(of!(liar), points(), input).rounds(8);
     let sum = Bench::new(of!(sum), points(), input).rounds(8);
+    let count = Bench::new(of!(count), points(), input).rounds(8);
+    let count_few = Bench::new(of!(count_few), points(), input).rounds(8);
+    let among = Bench::new(of!(among), points(), input).rounds(8);
+    let contains = Bench::new(of!(contains), points(), input).rounds(8);
     let capped = Bench::new(of!(capped), Points::doubling("n", 4, 256), input).rounds(8);
     let roomy = |sizes: &Sizes| Pile {
         numbers: Vec::with_capacity(1024),
@@ -75,6 +107,10 @@ fn main() -> ExitCode {
         .with(add.run(|pile| pile.add(1)))
         .with(twice.run(|numbers| self::twice(numbers)))
         .with(liar.run(|numbers| self::liar(numbers)))
+        .with(count.run(|numbers| self::count(numbers)))
+        .with(count_few.run(|numbers| self::count_few(numbers)))
+        .with(among.run(|numbers| self::among(numbers, 1)))
+        .with(contains.run(|numbers| self::contains(numbers, 1)))
         .with(sum.run(|numbers| self::sum(numbers)))
         .main()
 }

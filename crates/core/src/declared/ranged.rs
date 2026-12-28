@@ -1,6 +1,6 @@
 //! Formulas that change with the size of the input.
 
-use super::formula::Formula;
+use super::formula::{Call, Formula};
 use super::reader::{ParseError, Reader, is_constant};
 use crate::monomial::Sizes;
 
@@ -94,10 +94,9 @@ impl Ranged {
         Ok(Self { before, last })
     }
 
-    /// The formula for large inputs, which says how the cost grows.
-    #[must_use]
-    pub fn last(&self) -> &Formula {
-        &self.last
+    /// Every call made on large inputs.
+    pub(crate) fn calls_when_large(&self) -> impl Iterator<Item = &Call> {
+        self.last.each_call()
     }
 
     /// The formulas, that for large inputs last.

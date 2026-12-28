@@ -8,6 +8,7 @@
 //!         | ( "average" | "expected" | "amortized" ) ":" ranged
 //!         | "worst" ":" ( ranged | "?" )
 //!         | ( "max" | "half" | "fixed" ) ":" number
+//!         | "keep" "(" name ")" ":" text            why it calls that function all the same
 //! ranged  = sum
 //!         | "if" name ( "<=" | "<" ) number "{" sum "}" "else" ( ranged | "{" sum "}" )
 //! sum     = [ "-" ] product { ( "+" | "-" ) product }
@@ -16,6 +17,7 @@
 //! atom    = number | "(" sum ")" | "log" "(" sum ")" | "sqrt" "(" sum ")"
 //!         | name "(" [ sum { "," sum } ] ")"        a function called
 //!         | name                                    a size
+//! text    = '"' any characters, with a backslash before each '"' and backslash '"'
 //! number  = digits [ "." digits ] | constant
 //! constant = a name with "::", or whose part after the last "." is in capitals
 //! name    = letters, digits, "_", "." and "::", not starting with a digit
@@ -91,6 +93,40 @@ impl Limits {
     }
 }
 
+/// A function that is called on purpose, though another way is known to cost less.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    callee: String,
+    reason: String,
+}
+
+impl Kept {
+    /// Reads `(slice::contains): "never more than 16"`.
+    fn read(from: &mut Reader<'_>) -> Result<Self, ParseError> {
+        from.need("(", "`(`")?;
+        let callee = from.name().to_owned();
+        from.need(")", "`)`")?;
+        from.need(":", "`:`")?;
+        let reason = from.quoted()?;
+        if reason.trim().is_empty() {
+            return Err(ParseError::NoReason(callee));
+        }
+        Ok(Self { callee, reason })
+    }
+
+    /// The function's name.
+    #[must_use]
+    pub fn callee(&self) -> &str {
+        &self.callee
+    }
+
+    /// Why it is called.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
 /// What a function says it costs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declaration {
@@ -100,6 +136,7 @@ pub struct Declaration {
     worst: Worst,
     amortized: Option<Ranged>,
     limits: Limits,
+    kept: Vec<Kept>,
     /// The sizes in the order in which a call gives them.
     sizes: Vec<String>,
 }
@@ -127,7 +164,8 @@ impl Declaration {
     /// own random choices, and both may be left out where `amortized` says it. `worst` is left out where it grows as the average does, and `worst: ?` says that nobody
     /// knows. `amortized` is what each call costs at most when many are made in a row.
     /// `constants` gives the value of a name in capitals or with `::`. `max`, `half` and `fixed`
-    /// are [`Limits`].
+    /// are [`Limits`]. `keep(find): "..."` says why it calls `find` though something else would
+    /// cost less.
     ///
     /// # Errors
     ///
@@ -168,11 +206,14 @@ impl Declaration {
         let mut reader = Reader::new(text, constants);
         let (mut mean, mut worst, mut amortized) = (None, None, None);
         let mut limits = Limits::default();
+        let mut kept = Vec::new();
         let mut first = true;
         while first || !reader.is_done() {
-            let other = reader
-                .expected("`average`, `expected`, `amortized`, `worst`, `max`, `half` or `fixed`");
+            let other = reader.expected(
+                "`average`, `expected`, `amortized`, `worst`, `max`, `half`, `fixed` or `keep`",
+            );
             match reader.label() {
+                None if !first && reader.eat_word("keep") => kept.push(Kept::read(&mut reader)?),
                 None if first => mean = Some((Mean::Average, Ranged::read(&mut reader)?)),
                 Some("average") => put(
                     &mut mean,
@@ -207,6 +248,7 @@ impl Declaration {
             worst: worst.unwrap_or(Worst::AsAverage),
             amortized,
             limits,
+            kept,
             sizes: Vec::new(),
         };
         let mut named = Vec::new();
@@ -245,6 +287,14 @@ impl Declaration {
     #[must_use]
     pub fn limits(&self) -> Limits {
         self.limits
+    }
+
+    /// The functions that it calls on purpose: those among the ones given, for which something
+    /// would cost less, and the rest, whose reason is no longer needed.
+    #[must_use]
+    pub fn kept_among(&self, dear: &[&str]) -> (Vec<Kept>, Vec<Kept>) {
+        let kept = self.kept.iter().cloned();
+        kept.partition(|kept| dear.contains(&kept.callee()))
     }
 
     /// The cost declared for a case, if one is known. Without one for calls in a row, each of them
@@ -286,7 +336,47 @@ impl Declaration {
     /// worst that a single one can.
     #[must_use]
     pub fn amortizes(&self, call: &Call) -> bool {
-        self.amortized.is_some() && !call.times().order().is_within(&Cost::default().order())
+        self.amortized.is_some() && call.is_repeated()
+    }
+
+    /// Every call that it makes on average and on large inputs, itself or in a function that it
+    /// calls, in its own sizes.
+    ///
+    /// # Errors
+    ///
+    /// When a call leaves out a size that the function called needs, or one of them is no [`Cost`].
+    pub fn reached<'a>(
+        &'a self,
+        find: &dyn Fn(&str) -> Option<&'a Self>,
+    ) -> Result<Vec<Call>, ExpandError> {
+        let mut calls = Vec::new();
+        self.reach(find, &mut vec![&self.name], &mut calls)?;
+        Ok(calls)
+    }
+
+    fn reach<'a>(
+        &'a self,
+        find: &dyn Fn(&str) -> Option<&'a Self>,
+        within: &mut Vec<&'a str>,
+        calls: &mut Vec<Call>,
+    ) -> Result<(), ExpandError> {
+        for call in self.average.calls_when_large() {
+            calls.push(call.clone());
+            let Some(callee) = find(call.name()).filter(|it| !within.contains(&it.name.as_str()))
+            else {
+                continue;
+            };
+            let mut inner = Vec::new();
+            within.push(&callee.name);
+            callee.reach(find, within, &mut inner)?;
+            within.pop();
+            let given = callee.sizes.iter().cloned().zip(call.sizes().to_vec());
+            let given = given.collect();
+            for inner in inner {
+                calls.push(inner.substitute(&given)?.repeated(call.times()));
+            }
+        }
+        Ok(())
     }
 
     /// What a call costs, where the function costs `cost` in its own sizes.

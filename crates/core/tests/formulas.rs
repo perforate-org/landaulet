@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Case, Cost, Declaration, End, ExpandError, Formula, Math, Mean, Order, Sizes,
+    Case, Cost, Declaration, End, ExpandError, Formula, Math, Mean, Order, Rule, Sizes,
 };
 use proptest::prelude::*;
 
@@ -314,4 +314,74 @@ proptest! {
     ) {
         _ = Declaration::read("f", &parts.concat(), &|_| Some(1.0));
     }
+}
+
+fn declaration(name: &str, text: &str) -> Declaration {
+    Declaration::read(name, text, &|_| None).unwrap()
+}
+
+#[test]
+fn a_rule_is_about_calls_that_grow_in_number() {
+    let rule = Rule::read("m * contains(n)", "n * insert(n) + m * get(n)").unwrap();
+    let instead = |text: &str| {
+        let caller = declaration("caller", text);
+        let calls = caller.reached(&|_| None).unwrap();
+        let instead = rule.instead_of(calls.first().unwrap()).unwrap();
+        instead.map(|instead| instead.to_string())
+    };
+    assert_eq!(
+        instead("x^2 * contains(2 * y)").unwrap(),
+        "(2 * y) * insert(2 * y) + (x^2) * get(2 * y)"
+    );
+    assert_eq!(instead("3 * contains(y)"), None);
+    assert_eq!(instead("x * find(y)"), None);
+    assert!(Rule::read("m * n", "n").is_err());
+    assert!(Rule::read("2 * contains(n)", "n").is_err());
+    assert!(Rule::read("m * contains(n) + 1", "n").is_err());
+}
+
+#[test]
+fn calls_are_reached_through_what_is_called() {
+    let look = declaration("look", "contains(y) + 1");
+    let again = declaration("again", "2 * look(z) + again(z)");
+    let count = declaration("count", "x * again(x + 1)");
+    let find = |name: &str| match name {
+        "look" => Some(&look),
+        "again" => Some(&again),
+        _ => None,
+    };
+    let calls = count.reached(&find).unwrap();
+    let calls: Vec<_> = calls.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        calls,
+        [
+            "(x) * again(x + 1)",
+            "(2 * x) * look(x + 1)",
+            "(2 * x) * contains(x + 1)",
+            "(x) * again(x + 1)",
+        ]
+    );
+}
+
+#[test]
+fn what_is_kept_needs_a_reason() {
+    let kept = declaration(
+        "f",
+        r#"n * find(n), keep(Vec::find): "few, \"16\" at most", max: 9"#,
+    );
+    let (kept, stale) = kept.kept_among(&["Vec::find"]);
+    assert!(stale.is_empty());
+    let said: Vec<_> = kept.iter().map(|it| (it.callee(), it.reason())).collect();
+    assert_eq!(said, [("Vec::find", "few, \"16\" at most")]);
+    for text in [
+        "n, keep(find)",
+        "n, keep(find): few",
+        "n, keep(find): \"few",
+        "n, keep(find): \" \"",
+        "keep(find): \"few\", n",
+    ] {
+        assert!(Declaration::read("f", text, &|_| None).is_err(), "{text}");
+    }
+    // A function of that name is no such note.
+    assert_eq!(declaration("f", "keep(n)").calls().next(), Some("keep"));
 }

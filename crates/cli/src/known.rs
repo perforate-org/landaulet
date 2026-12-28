@@ -110,10 +110,28 @@ impl Known {
         let Ok(calls) = self.called(formula, case) else {
             return Ok(None);
         };
-        let called = |sizes: &Sizes| -> Result<f64, Failure> {
-            formula.called_at(sizes, |call, given| Ok(self.called_on(call, case, given)?))
-        };
-        explain(formula, calls, called, points).map(Some)
+        let called = |sizes: &Sizes| self.called_at(formula, case, sizes);
+        Ok(explain(formula, calls, called, points).map(Some)?)
+    }
+
+    /// Every call that a function makes, itself or in one that it calls. None if they cannot be
+    /// told.
+    pub(crate) fn reached(&self, declaration: &Declaration) -> Vec<Call> {
+        let find = |name: &str| self.declarations.get(name);
+        self.declarations
+            .get(declaration.name())
+            .and_then(|known| known.reached(&find).ok())
+            .unwrap_or_default()
+    }
+
+    /// What the functions called cost together on an input.
+    pub(crate) fn called_at(
+        &self,
+        formula: &Formula,
+        case: Case,
+        sizes: &Sizes,
+    ) -> Result<f64, MissingSize> {
+        formula.called_at(sizes, |call, given| self.called_on(call, case, given))
     }
 
     /// What a call costs on an input of the sizes that it is given.
@@ -130,7 +148,7 @@ impl Known {
     }
 
     /// What the functions called cost together.
-    fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
+    pub(crate) fn called(&self, formula: &Formula, case: Case) -> Result<Cost, ExpandError> {
         formula.called(|call| {
             let unknown = || ExpandError::Unknown(call.name().to_owned());
             let callee = self.declarations.get(call.name()).ok_or_else(unknown)?;
@@ -143,9 +161,10 @@ impl Known {
     /// The case whose measurements say what a call costs, which for one of many calls is what each
     /// of many costs.
     fn charged(&self, call: &Call, case: Case) -> Case {
-        let once = call.times().order().is_within(&Cost::default().order());
         let entry = self.costs.get(call.name());
-        if !once && entry.is_some_and(|entry| entry.at_large(Case::Amortized).is_some()) {
+        if call.is_repeated()
+            && entry.is_some_and(|entry| entry.at_large(Case::Amortized).is_some())
+        {
             return Case::Amortized;
         }
         let callee = self.declarations.get(call.name());

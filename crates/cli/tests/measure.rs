@@ -103,6 +103,38 @@ fn the_dearest_of_many_calls_in_a_row_is_found() {
     assert_eq!(output.status.code(), Some(0), "{said}");
 }
 
+/// What is said of one function of the driver, when all of them are measured.
+fn said_of(function: &str, said: &str) -> String {
+    let rest = said.lines().skip_while(|line| *line != function).skip(1);
+    let lines: Vec<_> = rest.take_while(|line| line.starts_with(' ')).collect();
+    lines.join("\n")
+}
+
+#[test]
+fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
+    let output = landaulet(&[]);
+    let said = said(&output);
+    let count = said_of("count", &said);
+    let place = |what: &str| count.find(what);
+    let hashed = place("O(n) in place of O(n²) for n · T_slice::contains(n)");
+    assert!(hashed.is_some(), "{said}");
+    assert!(
+        place("put the elements in a hash set once").is_some(),
+        "{said}"
+    );
+    assert!(place("use binary search").is_some(), "{said}");
+    assert!(place("less at n = 257").is_some(), "{said}");
+    assert!(place("so keep(slice::sort) can go").is_some(), "{said}");
+
+    let few = said_of("count_few", &said);
+    assert!(!few.contains("in place of"), "{said}");
+    assert!(
+        few.contains("slice::contains on purpose: never more than 16, \"really\""),
+        "{said}"
+    );
+    assert!(!said_of("among", &said).contains("in place of"), "{said}");
+}
+
 #[test]
 fn a_wrong_command_is_no_failed_check() {
     let output = landaulet(&["--only", "nothing"]);

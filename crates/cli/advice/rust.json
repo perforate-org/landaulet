@@ -1,0 +1,62 @@
+[
+  {
+    "many": "m * slice::contains(n)",
+    "instead": "n * HashMap::insert(n) + m * HashMap::get(n)",
+    "how": "put the elements in a hash set once and look each up there",
+    "if": "all the calls search the same elements"
+  },
+  {
+    "many": "m * slice::contains(n)",
+    "instead": "slice::sort_unstable(n) + m * slice::binary_search(n)",
+    "how": "sort the elements once and use binary search",
+    "if": "all the calls search the same elements, which have an order"
+  },
+  {
+    "many": "m * slice::sort(n)",
+    "instead": "slice::sort(n)",
+    "how": "sort once",
+    "if": "the elements are the same each time"
+  },
+  {
+    "many": "m * slice::sort_unstable(n)",
+    "instead": "slice::sort_unstable(n)",
+    "how": "sort once",
+    "if": "the elements are the same each time"
+  },
+  {
+    "many": "m * slice::sort(n)",
+    "instead": "n * BinaryHeap::push(n) + m * BinaryHeap::push(n) + m * BinaryHeap::pop(n)",
+    "how": "keep the elements in a BinaryHeap",
+    "if": "only the greatest or the least is wanted each time"
+  },
+  {
+    "many": "m * slice::sort_unstable(n)",
+    "instead": "n * BinaryHeap::push(n) + m * BinaryHeap::push(n) + m * BinaryHeap::pop(n)",
+    "how": "keep the elements in a BinaryHeap",
+    "if": "only the greatest or the least is wanted each time"
+  },
+  {
+    "many": "m * Vec::remove(n)",
+    "instead": "m * VecDeque::pop_front(n)",
+    "how": "use a VecDeque",
+    "if": "the elements are removed at the front"
+  },
+  {
+    "many": "m * Vec::insert(n)",
+    "instead": "m * VecDeque::push_back(n)",
+    "how": "use a VecDeque, whose push_front costs what its push_back does",
+    "if": "the elements are inserted at the front"
+  },
+  {
+    "many": "m * Vec::insert(n)",
+    "instead": "m * Vec::push(n) + slice::sort(n)",
+    "how": "push the elements and sort once",
+    "if": "the order is wanted only after the last one"
+  },
+  {
+    "many": "m * Vec::clone(n)",
+    "instead": "Vec::clone(n)",
+    "how": "clone once, or borrow",
+    "if": "nothing changes the copies"
+  }
+]

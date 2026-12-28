@@ -4,3 +4,4 @@ pub(crate) mod declaration;
 pub(crate) mod formula;
 pub(crate) mod ranged;
 pub(crate) mod reader;
+pub(crate) mod rule;

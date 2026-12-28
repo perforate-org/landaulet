@@ -4,9 +4,11 @@
 use std::fmt::Write as _;
 
 use landaulet_core::{
-    Case, Cost, Declaration, Explained, Formula, Math, Mean, Piece, Point, Shape, Sizes, number,
+    Case, Cost, Declaration, Explained, Formula, Kept, Math, Mean, Piece, Point, Shape, Sizes,
+    number,
 };
 
+use crate::advice::{Advice, Advised};
 use crate::finding::{Finding, Part, Verdict};
 use crate::limits::{Limit, Stands, What};
 use crate::measured::{Dearest, Found};
@@ -16,6 +18,7 @@ pub(crate) fn function(
     declaration: &Declaration,
     findings: &[Finding],
     limits: &[Limit],
+    advised: &Advised,
 ) -> String {
     let cost = cost_of(declaration.sizes().iter().map(String::as_str));
     let mut out = format!("{}\n", declaration.name());
@@ -41,7 +44,44 @@ pub(crate) fn function(
     }
     let limits: Vec<_> = limits.iter().map(|it| limit(it, &cost)).collect();
     write(&mut out, "limits", &limits);
+    let faster: Vec<_> = advised.faster.iter().flat_map(faster).collect();
+    write(&mut out, "faster", &faster);
+    let kept = advised.kept.iter();
+    let kept = kept.map(|it| format!("{} on purpose: {}", it.callee(), it.reason()));
+    let stale = advised.stale.iter().map(Kept::callee);
+    let stale = stale.map(|it| format!("nothing faster is known now, so keep({it}) can go"));
+    write(&mut out, "kept", &kept.chain(stale).collect::<Vec<_>>());
     out
+}
+
+/// What could be done for less, what must hold for that, and what it saves.
+fn faster(advice: &Advice) -> Vec<String> {
+    let Advice {
+        call,
+        way,
+        from,
+        to,
+        saves,
+    } = advice;
+    let mut lines = vec![
+        format!(
+            "{} in place of {from} for {}:",
+            to,
+            Formula::from(call.clone())
+                .composition()
+                .unwrap_or_default()
+        ),
+        format!("{}, if {}", way.how, way.only_if),
+    ];
+    let less = saves.iter().filter(|(_, by)| *by > 0.0).count();
+    let most = saves.last().map(|(sizes, by)| (sizes, by * 100.0));
+    lines.extend(most.map(|(sizes, by)| {
+        format!(
+            "costs about {by:.0}% less at {sizes}, and less at {less} of {} inputs measured",
+            saves.len()
+        )
+    }));
+    lines
 }
 
 fn write(out: &mut String, label: &str, lines: &[String]) {

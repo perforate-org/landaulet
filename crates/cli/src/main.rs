@@ -2,6 +2,7 @@
 //!
 //! See `README.md` for how to use it.
 
+mod advice;
 mod args;
 mod check;
 mod count;

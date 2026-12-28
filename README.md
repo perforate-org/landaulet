@@ -249,6 +249,26 @@ If the costs were counted elsewhere, as the fuel of a Wasm runtime, `landaulet f
 the formulas. The table has a line for each measurement: the function, its sizes and last the cost,
 under a line that names the columns.
 
+## What did not change
+
+Landaulet keeps what it counted in `~/.cache/landaulet`, or in `$XDG_CACHE_HOME/landaulet`, and the
+next time counts only the functions that changed since:
+
+```text
+unchanged and not counted again (--anew counts them): sum, twice
+```
+
+A function is unchanged if the machine code that ran while it was measured is the same, its own and
+that of all it called, and so is the data that this code reads. Where they lie in the program does
+not matter, so a change of one function does not make the others count as changed. A new compiler or
+a new version of a library does if it changes that code. As a check, the runs with the highest cost
+are counted again, and all the others too if they do not give the same number.
+
+If the driver says that it is made of source files, as one in Python does, all its functions count as
+changed when one of those files does. The same holds for a program without symbols, or for another
+processor than x86-64. Another version of Valgrind or of landaulet, or a change of the C library,
+makes landaulet count everything again.
+
 ## Another language
 
 A driver is any program that answers two commands, `describe` and `run`. The

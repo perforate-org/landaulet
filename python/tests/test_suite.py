@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 
 from landaulet import Bench, Declared, Inputs, Row, Suite, at, by, cost, doubling
@@ -36,6 +37,7 @@ class SuiteTest(unittest.TestCase):
     def test_describes_its_functions(self) -> None:
         described = json.loads(self.suite.answer(["describe"]))
         self.assertEqual(described["language"], "python")
+        self.assertIn(os.path.abspath(__file__), described["sources"])
         self.assertIn("def total(", described["functions"][0].pop("code"))
         self.assertEqual(
             described["functions"],

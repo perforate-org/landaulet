@@ -1,5 +1,6 @@
 //! What functions cost, measured where it says the most.
 
+pub(crate) mod count;
 pub(crate) mod row;
 
 use landaulet_core::{
@@ -8,7 +9,7 @@ use landaulet_core::{
 use landaulet_protocol::Function;
 
 use crate::Failure;
-use crate::count::{Driver, Job, costs};
+use crate::measured::count::{Counting, Job, costs};
 use crate::measured::row::{InARow, in_a_row};
 
 /// The most inputs to measure a function on beside those that the driver names.
@@ -26,9 +27,11 @@ pub(crate) struct Measured {
 
 /// Measures every function given.
 pub(crate) fn all(
-    driver: &Driver,
+    counting: &Counting<'_>,
     functions: &[(&Function, Declaration)],
 ) -> Result<Vec<Measured>, Failure> {
+    let all: Vec<_> = functions.iter().map(|(function, _)| *function).collect();
+    counting.recall(&all)?;
     let mut cases = Vec::new();
     for (function, declaration) in functions {
         let (average, worst) = (
@@ -42,7 +45,7 @@ pub(crate) fn all(
     // Several rounds, so that all the functions are measured side by side.
     while cases.iter().any(|series| !series.is_done()) {
         let jobs: Vec<_> = cases.iter().flat_map(Series::jobs).collect();
-        let mut costs = costs(driver, &jobs)?.into_iter();
+        let mut costs = costs(counting, &jobs)?.into_iter();
         for series in &mut cases {
             series.add(&mut costs)?;
         }
@@ -54,7 +57,7 @@ pub(crate) fn all(
         measured.push(Measured {
             average: average.unwrap_or_default(),
             worst: worst.unwrap_or_default(),
-            row: in_a_row(driver, function)?,
+            row: in_a_row(counting, function)?,
         });
     }
     Ok(measured)

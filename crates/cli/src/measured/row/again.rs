@@ -6,7 +6,7 @@ use landaulet_protocol::Function;
 use super::SUMS;
 use super::calls::{Calls, Dear, usual};
 use crate::Failure;
-use crate::count::{Driver, Job, costs};
+use crate::measured::count::{Counting, Job, costs};
 
 /// How many times what is usual a dear call costs.
 const DEAR: f64 = 2.0;
@@ -44,16 +44,19 @@ pub(crate) struct Again {
 impl Again {
     /// Looks at the end of the longest row, and for how much a dear call costs at those of others.
     /// None for a function that is not called in a row.
-    pub(super) fn find(driver: &Driver, function: &Function) -> Result<Option<Self>, Failure> {
+    pub(super) fn find(
+        counting: &Counting<'_>,
+        function: &Function,
+    ) -> Result<Option<Self>, Failure> {
         let mut rows: Vec<_> = function.rows().filter(|(to, _)| *to >= 16).collect();
         let Some((longest, sizes)) = rows.pop() else {
             return Ok(None);
         };
-        let seen = Seen::at_the_end(driver, function, longest, ENOUGH)?;
+        let seen = Seen::at_the_end(counting, function, longest, ENOUGH)?;
         let mut again = Self {
             among: longest.saturating_sub(seen.from()),
             dear: seen.dear().iter().map(|it| it.dear()).collect(),
-            pace: seen.pace(driver, function, longest)?,
+            pace: seen.pace(counting, function, longest)?,
             extra: Vec::new(),
         };
         let Some(extra) = seen.extra() else {
@@ -61,7 +64,7 @@ impl Again {
         };
         again.extra.push(Point::new(sizes, extra));
         for (to, sizes) in rows.into_iter().rev().take(ENDS.saturating_sub(1)) {
-            let extra = Seen::at_the_end(driver, function, to, FEW)?.extra();
+            let extra = Seen::at_the_end(counting, function, to, FEW)?.extra();
             again
                 .extra
                 .extend(extra.map(|extra| Point::new(sizes, extra)));
@@ -82,7 +85,7 @@ impl Seen {
     /// Looks at more and more calls before the end, until there are enough dear ones among them or
     /// half of the row is seen: before that, a call may cost something else.
     fn at_the_end(
-        driver: &Driver,
+        counting: &Counting<'_>,
         function: &Function,
         to: u32,
         enough: usize,
@@ -90,7 +93,7 @@ impl Seen {
         let sum = |calls: &u32| Job::Row(function, *calls);
         // One by one at first, or what is dear every few calls would seem usual.
         let ends: Vec<_> = (to.saturating_sub(8)..=to).collect();
-        let sums = costs(driver, &ends.iter().map(sum).collect::<Vec<_>>())?;
+        let sums = costs(counting, &ends.iter().map(sum).collect::<Vec<_>>())?;
         let steps = ends.iter().zip(&sums).zip(ends.iter().zip(&sums).skip(1));
         let groups = steps.map(|((from, before), (to, sum))| Calls {
             from: *from,
@@ -103,7 +106,7 @@ impl Seen {
             sums: sums.len(),
         };
         while seen.dear().len() < enough && seen.from() > to / 2 && seen.sums < SUMS {
-            seen.look_before(driver, function, to)?;
+            seen.look_before(counting, function, to)?;
         }
         Ok(seen)
     }
@@ -111,13 +114,16 @@ impl Seen {
     /// Looks at as many calls again, those before.
     fn look_before(
         &mut self,
-        driver: &Driver,
+        counting: &Counting<'_>,
         function: &Function,
         to: u32,
     ) -> Result<(), Failure> {
         let end = self.from();
         let from = end.saturating_sub(to.saturating_sub(end));
-        let sums = costs(driver, &[Job::Row(function, from), Job::Row(function, end)])?;
+        let sums = costs(
+            counting,
+            &[Job::Row(function, from), Job::Row(function, end)],
+        )?;
         if let [before, sum] = sums.as_slice() {
             self.sums = self.sums.saturating_add(1);
             self.groups.push(Calls {
@@ -127,11 +133,11 @@ impl Seen {
                 cost: sum - before,
             });
         }
-        self.halve(driver, function)
+        self.halve(counting, function)
     }
 
     /// Halves the groups that seem to hide a dear call, until each such call is alone.
-    fn halve(&mut self, driver: &Driver, function: &Function) -> Result<(), Failure> {
+    fn halve(&mut self, counting: &Counting<'_>, function: &Function) -> Result<(), Failure> {
         loop {
             let usual = usual(&self.groups);
             let hides = |group: &Calls| group.count() > 1 && is_dear(group.without(usual), usual);
@@ -141,7 +147,7 @@ impl Seen {
             }
             self.sums = self.sums.saturating_add(split.len());
             let jobs = split.iter().map(|group| Job::Row(function, group.middle()));
-            let sums = costs(driver, &jobs.collect::<Vec<_>>())?;
+            let sums = costs(counting, &jobs.collect::<Vec<_>>())?;
             let halved = split.into_iter().zip(sums);
             self.groups = rest;
             self.groups
@@ -185,9 +191,17 @@ impl Seen {
     }
 
     /// What the second half of the row costs more than if no call were dear says how many are.
-    fn pace(&self, driver: &Driver, function: &Function, to: u32) -> Result<Option<Pace>, Failure> {
+    fn pace(
+        &self,
+        counting: &Counting<'_>,
+        function: &Function,
+        to: u32,
+    ) -> Result<Option<Pace>, Failure> {
         let half = to / 2;
-        let sums = costs(driver, &[Job::Row(function, half), Job::Row(function, to)])?;
+        let sums = costs(
+            counting,
+            &[Job::Row(function, half), Job::Row(function, to)],
+        )?;
         let means = Mean::of(&self.dear()).zip(self.others());
         let (&[before, sum], Some((dear, others))) = (sums.as_slice(), means) else {
             return Ok(None);

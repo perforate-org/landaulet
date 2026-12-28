@@ -26,7 +26,11 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     }
     let advisor = Advisor::of_language(description.language())?;
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
-    let measured = measured::all(&measure.driver, &functions)?;
+    let counting = measure.driver.counting(&description, measure.before)?;
+    let measured = measured::all(&counting, &functions)?;
+    if let Err(error) = counting.keep() {
+        eprintln!("what was counted is not kept for the next time: {error}");
+    }
 
     let guesses = match &measure.guesser {
         Some(guesser) => guesser.ask(&advisor.questions(&functions))?,
@@ -55,6 +59,9 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         known.learn(function.name(), entry.clone())?;
         record.functions.insert(function.name().to_owned(), entry);
     }
+    let names = functions.iter().map(|(function, _)| function.name());
+    let as_before: Vec<_> = names.filter(|it| counting.is_as_before(it)).collect();
+    print!("{}", report::as_before(&as_before));
     if let Some(File::Record(path)) = &measure.file {
         record.write(path)?;
     }
@@ -80,11 +87,9 @@ fn declared<'a>(
     only: Option<&str>,
     known: &mut Known,
 ) -> Result<Vec<(&'a Function, Declaration)>, Failure> {
-    let mut functions = Vec::new();
-    for function in description.functions() {
-        let declaration = function.declaration()?;
+    let mut functions = description.declared()?;
+    for (_, declaration) in &functions {
         known.declare(declaration.clone());
-        functions.push((function, declaration));
     }
     functions.retain(|(function, _)| only.is_none_or(|only| only == function.name()));
     if functions.is_empty() {

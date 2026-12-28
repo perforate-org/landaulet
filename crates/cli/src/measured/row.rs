@@ -9,7 +9,7 @@ use landaulet_core::Point;
 use landaulet_protocol::Function;
 
 use crate::Failure;
-use crate::count::{Driver, Job, costs};
+use crate::measured::count::{Counting, Job, costs};
 use again::Again;
 use calls::{Calls, Dear, usual};
 
@@ -45,13 +45,13 @@ pub(crate) struct InARow {
 }
 
 /// Measures a function called many times in a row, if its driver can.
-pub(crate) fn in_a_row(driver: &Driver, function: &Function) -> Result<InARow, Failure> {
+pub(crate) fn in_a_row(counting: &Counting<'_>, function: &Function) -> Result<InARow, Failure> {
     let rows: Vec<_> = function.rows().collect();
     let jobs: Vec<_> = rows
         .iter()
         .map(|(calls, _)| Job::Row(function, *calls))
         .collect();
-    let sums = costs(driver, &jobs)?;
+    let sums = costs(counting, &jobs)?;
     let (mut points, mut groups) = (Vec::new(), Vec::new());
     let (mut from, mut before) = (0, 0.0);
     for ((to, sizes), sum) in rows.into_iter().zip(sums) {
@@ -65,12 +65,12 @@ pub(crate) fn in_a_row(driver: &Driver, function: &Function) -> Result<InARow, F
         });
         (from, before) = (to, sum);
     }
-    let again = Again::find(driver, function)?;
+    let again = Again::find(counting, function)?;
     let dear = again.iter().flat_map(|again| &again.dear);
     let dear = dear.max_by(|a, b| a.cost.total_cmp(&b.cost)).copied();
     Ok(InARow {
         points,
-        dearest: dearest(driver, function, groups, dear)?,
+        dearest: dearest(counting, function, groups, dear)?,
         again,
     })
 }
@@ -78,7 +78,7 @@ pub(crate) fn in_a_row(driver: &Driver, function: &Function) -> Result<InARow, F
 /// Starts from a dear call that is `known`. The groups are halved, the one that seems to hide the dearest call first. No call costs more than
 /// the group that it is in, which can show that none was missed.
 fn dearest(
-    driver: &Driver,
+    counting: &Counting<'_>,
     function: &Function,
     mut groups: Vec<Calls>,
     known: Option<Dear>,
@@ -115,7 +115,7 @@ fn dearest(
         let middle = |group: &Calls| Job::Row(function, group.middle());
         let jobs: Vec<_> = split.iter().map(middle).collect();
         compared = compared.saturating_add(jobs.len());
-        let sums = costs(driver, &jobs)?;
+        let sums = costs(counting, &jobs)?;
         let halved = split.into_iter().zip(sums);
         groups.extend(halved.flat_map(|(group, sum)| group.halves(sum)));
     }

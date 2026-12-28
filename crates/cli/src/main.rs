@@ -5,7 +5,6 @@
 mod advice;
 mod args;
 mod check;
-mod count;
 mod finding;
 mod known;
 mod measured;

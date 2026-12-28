@@ -4,8 +4,9 @@ use super::fit::{FEWEST_EQUAL, Fit, TOLERANCE, mean};
 use super::line::larger_half;
 use super::point::{Point, varying};
 use crate::cost::Cost;
-use crate::monomial::{MissingSize, Monomial};
+use crate::monomial::Monomial;
 use crate::order::Order;
+use crate::sizes::MissingSize;
 
 /// How a cost that no formula follows stays between two multiples of some growth, as where it rises
 /// and falls.
@@ -45,7 +46,8 @@ impl Bound {
         Ok(closest.min_by(|a, b| a.spread().total_cmp(&b.spread())))
     }
 
-    /// The bounds as multiples of `growth`.
+    /// The bounds as multiples of `growth`. None also if that is no cost at all for some input, as
+    /// where the fixed part that suits the larger ones takes off.
     fn of(points: &[Point], growth: Cost) -> Result<Option<Self>, MissingSize> {
         let varying = varying(points);
         let [name] = varying.as_slice() else {
@@ -54,7 +56,10 @@ impl Bound {
         let mut multiples = Vec::new();
         for point in points {
             let size = point.sizes().get(name).unwrap_or_default();
-            let by = growth.eval(point.sizes())?.max(1.0);
+            let by = growth.eval(point.sizes())?;
+            if by <= 0.0 {
+                return Ok(None);
+            }
             multiples.push((size.max(1.0).log2(), point.cost() / by));
         }
         multiples.sort_by(|(a, _), (b, _)| a.total_cmp(b));

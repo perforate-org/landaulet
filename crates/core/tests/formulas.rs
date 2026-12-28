@@ -51,9 +51,33 @@ fn what_cannot_be_read_is_refused() {
         "f(n)^2",
         "1.2.3",
         "n * -",
+        "log(n, m)",
+        "sqrt()",
     ] {
         assert!(text.parse::<Formula>().is_err(), "{text}");
     }
+}
+
+#[test]
+fn a_mean_of_two_terms_is_within_their_sum() {
+    for (term, sum, is_within) in [
+        ("n * m", "n^2 + m^2", true),
+        ("n * m * log2(n)", "n^2 + m^2", false),
+        (
+            "m * log2(m) * log2(n)",
+            "m * sqrt(m) + sqrt(n) * log2(n)^2",
+            true,
+        ),
+        ("n * log2(n) * sqrt(m) * log2(m)", "n^2 * sqrt(n) + m", true),
+        ("n * m * log2(n)", "n^2 * log2(n)^2 + m^2", true),
+        ("n * m * log2(n)", "n^2 * log2(n) + m^2", false),
+        ("n^2 * m", "n^3 + m^3", true),
+        ("n^2 * m", "n^2 + m^3", false),
+        ("n * m", "n * log2(m) + m", false),
+    ] {
+        assert_eq!(order(term).is_within(&order(sum)), is_within, "{term}");
+    }
+    assert_eq!(order("n^2 + n * m + m^2"), order("n^2 + m^2"));
 }
 
 #[test]
@@ -248,6 +272,8 @@ fn what_is_no_declaration_is_refused() {
         "if d <= 32 { d } else 1",
         "if d <= e { d } else { 1 }",
         "if 32 <= d { d } else { 1 }",
+        "if <= 32 { d } else { 1 }",
+        "if MOST <= 32 { d } else { 1 }",
         "if d <= 32 { ? } else { 1 }",
         "n * MOST",
     ] {
@@ -256,11 +282,43 @@ fn what_is_no_declaration_is_refused() {
 }
 
 #[test]
+fn a_root_is_taken_only_of_what_has_one() {
+    assert_eq!(cost("sqrt(4 * n^2 * log2(n)^4)"), cost("2 * n * log2(n)^2"));
+    assert_eq!(cost("sqrt(n)"), cost("sqrt(sqrt(n^2))"));
+    for text in [
+        "sqrt(sqrt(n))",
+        "sqrt(n * log2(n))",
+        "sqrt(n + 1)",
+        "sqrt(-4 * n)",
+    ] {
+        assert!(text.parse::<Formula>().is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_size_that_becomes_a_cost_is_put_in_wherever_it_stands() {
+    let with = [("n".to_owned(), cost("4 * m^2"))].into();
+    let becomes = |text| cost(text).substitute(&with).unwrap();
+    assert_eq!(becomes("n^2 + 3 * k"), cost("16 * m^4 + 3 * k"));
+    assert_eq!(becomes("sqrt(n)"), cost("2 * m"));
+    assert_eq!(becomes("n * sqrt(n)"), cost("8 * m^3"));
+    assert_eq!(
+        becomes("log2(n)^2"),
+        cost("4 * log2(m)^2 + 8 * log2(m) + 4")
+    );
+    let sum = [("n".to_owned(), cost("m + 1"))].into();
+    assert!(cost("n^2").substitute(&sum).is_ok());
+    assert!(cost("sqrt(n)").substitute(&sum).is_err());
+    assert!(cost("log2(n)").substitute(&sum).is_err());
+}
+
+#[test]
 fn a_cost_is_shown_as_mathematics_writes_it() {
     let shown = |text| Math::of(&cost(text)).to_string();
     assert_eq!(shown("21.7 * d + 485"), "21.7(d + 22.4)");
     assert_eq!(shown("d + 485"), "d + 485");
     assert_eq!(shown("0.375 * n - 15.6"), "0.375 n − 15.6");
+    assert_eq!(shown("3 * n"), "3 n");
     assert_eq!(shown("50.4 * log(d) + 1221"), "50.4 log₂ d + 1221");
     assert_eq!(
         shown("9 * m * n^2 * log(n) - 3 * sqrt(m)"),
@@ -288,6 +346,9 @@ fn half_is_where_the_growth_costs_as_much_as_the_rest() {
     assert_eq!(half("3 * n - 5"), Some(0.0));
     assert_eq!(half("12"), None);
     assert_eq!(half("m * n + 5"), None);
+    assert_eq!(half("m + n + 5"), None);
+    close("n^2 + n + 110", 10.0);
+    close("n + 1000", 1000.0);
 }
 
 fn a_cost() -> impl Strategy<Value = Cost> {
@@ -329,6 +390,21 @@ proptest! {
         prop_assert!(a.order().is_within(&sum) && b.order().is_within(&sum));
     }
 
+    /// Large sizes of all proportions, by their logarithms: a term is as large as the sum of its
+    /// powers times these. The number of logarithms does not matter for it then.
+    #[test]
+    fn a_term_is_within_a_sum_that_is_as_large_everywhere(
+        term in (0..5u32, 0..5u32), sum in prop::collection::vec((0..5u32, 0..5u32), 1..4),
+    ) {
+        let written = |&(n, m): &(u32, u32)| cost("n").powi(n).times(&cost("m").powi(m));
+        let sum_of: Cost = sum.iter().map(written).fold(Cost::constant(1.0), |all, term| all.plus(&term));
+        let is_as_large = (0..=60).all(|n| {
+            let large = |of: &(u32, u32)| of.0 * n + of.1 * (60 - n);
+            sum.iter().any(|other| large(other) >= large(&term))
+        });
+        prop_assert_eq!(written(&term).order().is_within(&sum_of.order()), is_as_large);
+    }
+
     #[test]
     fn no_text_brings_the_reader_down(text in "[-a-z0-9.+*^(), ]{0,24}") {
         let _: Result<Formula, _> = text.parse();
@@ -362,6 +438,7 @@ fn a_rule_is_about_calls_that_grow_in_number() {
         instead("x^2 * contains(2 * y)").unwrap(),
         "(2 * y) * insert(2 * y) + (x^2) * get(2 * y)"
     );
+    assert!(rule.is_about("contains") && !rule.is_about("insert"));
     assert_eq!(instead("3 * contains(y)"), None);
     assert_eq!(instead("x * find(y)"), None);
     assert!(Rule::read("m * n", "n").is_err());
@@ -438,6 +515,7 @@ fn a_cost_can_change_with_a_remainder() {
         .collect();
     assert_eq!(shares, [0.5, 0.25, 0.25]);
     assert_eq!(average.nearest(3, &at(16.0)), Some(at(15.0)));
+    assert_eq!(average.nearest(2, &at(12.0)), Some(at(13.0)));
     assert_eq!(average.nearest(0, &at(16.5)), None);
 
     // A caller may give it a size of any remainder, so the dearest counts.
@@ -448,14 +526,50 @@ fn a_cost_can_change_with_a_remainder() {
 }
 
 #[test]
+fn a_remainder_that_another_implies_is_not_said() {
+    for (first, second, said) in [
+        ("n % 2 == 0", "n % 4 == 1", "n ≡ 1 (mod 4)"),
+        ("n % 2 == 0", "n % 3 == 0", "n ≡ 1 (mod 2), n ≡ 0 (mod 3)"),
+        ("n % 2 == 0", "n % 4 != 1", "n ≡ 1 (mod 2), n ≢ 1 (mod 4)"),
+        ("n % 2 == 0", "m % 4 == 1", "n ≡ 1 (mod 2), m ≡ 1 (mod 4)"),
+        ("n % 4 == 0", "n % 4 == 0", "n ≢ 0 (mod 4), n ≡ 0 (mod 4)"),
+    ] {
+        let text = format!("if {first} {{ 1 }} else if {second} {{ n * m }} else {{ n }}");
+        let classes = declaration("f", &text)
+            .cost(Case::Average)
+            .unwrap()
+            .classes(1);
+        let classes: Vec<_> = classes.iter().map(Class::math).collect();
+        assert_eq!(classes.join(", "), said);
+    }
+}
+
+#[test]
+fn sizes_are_shown_by_name() {
+    let sizes = Sizes::from_iter([("n", 3.0), ("m", 2.5)]);
+    assert_eq!(sizes.to_string(), "m = 2.5, n = 3");
+}
+
+#[test]
+fn the_average_can_be_named() {
+    let named = declaration("f", "worst: n^2, average: n");
+    assert_eq!(named, declaration("f", "n, worst: n^2"));
+}
+
+#[test]
 fn a_remainder_reads_as_it_is_written() {
-    for (text, written) in [("n % 8 != 3", "n % 8 != 3"), ("n % 2 != 0", "n % 2 == 1")] {
+    for (text, written) in [
+        ("n % 8 != 3", "n % 8 != 3"),
+        ("n % 2 != 0", "n % 2 == 1"),
+        ("n % 2 != 1", "n % 2 == 0"),
+    ] {
         assert_eq!(text.parse::<Class>().unwrap().to_string(), written);
     }
     for text in [
         "n % 1 == 0",
         "n % 2 == 2",
         "n % 2.5 == 1",
+        "n % 4 == 1.5",
         "n % 2 < 1",
         "n",
         "n % 2 == 0 1",
@@ -475,4 +589,59 @@ fn a_problem_is_said_or_taken_from_the_name() {
     for text in ["n, solves: n", "n, solves: 2 * lcs(n, n)", "n, solves: lcs"] {
         assert!(Declaration::read("f", text, &|_| None).is_err(), "{text}");
     }
+}
+
+#[test]
+fn which_size_of_a_problem_is_which_is_not_known() {
+    let shown = |sizes: &str| -> Vec<_> {
+        let calls = declaration("f", sizes).solving("p");
+        calls.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(shown("n"), ["p(n)"]);
+    assert_eq!(shown("x * y"), ["p(x, y)", "p(y, x)"]);
+    let three = shown("x * y * z");
+    assert_eq!(three.first().unwrap(), "p(x, y, z)");
+    assert_eq!(three.len(), 6);
+}
+
+#[test]
+fn what_comes_every_time_is_the_most_often() {
+    for (calls, reads) in [("0.5", false), ("1", true), ("64", true)] {
+        let text = format!("1, every({calls}): n");
+        let read = Declaration::read("f", &text, &|_| None);
+        assert_eq!(read.is_ok(), reads, "{text}");
+    }
+}
+
+#[test]
+fn the_functions_called_are_shown_as_mathematics_writes_them() {
+    let shown = |text: &str| text.parse::<Formula>().unwrap().composition();
+    assert_eq!(shown("n + 1"), None);
+    assert_eq!(
+        shown("sort(m) + m * look(n, 2 * m) + (m + 2) * get(n) + 7").unwrap(),
+        "T_sort(m) + m · T_look(n, 2 m) + (m + 2) · T_get(n)"
+    );
+}
+
+#[test]
+fn what_comes_once_in_many_calls_is_added_in_its_share() {
+    let average = |text: &str| {
+        let declared = declaration("f", text);
+        let cost = declared.cost(Case::Average).unwrap();
+        cost.formulas().next().unwrap().to_string()
+    };
+    assert_eq!(
+        average("n, every(4): merge(n) + 8"),
+        "(0.25) * merge(n) + n + 2"
+    );
+    assert_eq!(
+        average("look(n), every(4): merge(n)"),
+        "look(n) + (0.25) * merge(n)"
+    );
+}
+
+#[test]
+fn a_size_that_only_tells_the_parts_apart_is_a_size() {
+    let declared = declaration("f", "if d <= 32 { n } else { 1 }, worst: m");
+    assert_eq!(declared.sizes(), ["d", "n", "m"]);
 }

@@ -1,7 +1,7 @@
 //! Measurements of inputs that differ in one size only.
 
 use super::point::{Point, varying};
-use crate::monomial::Sizes;
+use crate::sizes::Sizes;
 
 /// How many times as much as its neighbours a single size must cost to be a peak.
 const PEAK: f64 = 1.1;
@@ -47,6 +47,11 @@ impl<'a> Line<'a> {
             .points
             .binary_search_by(|(known, _)| known.total_cmp(&size));
         self.points.get(at.ok()?).map(|(_, cost)| *cost)
+    }
+
+    /// Whether an input was measured.
+    pub(crate) fn has(&self, sizes: &Sizes) -> bool {
+        self.cost(self.size(sizes)).is_some()
     }
 
     fn largest(&self) -> f64 {

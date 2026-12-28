@@ -3,7 +3,7 @@
 use super::class::Class;
 use super::formula::{Call, Formula};
 use super::reader::{ParseError, Reader, is_constant};
-use crate::monomial::Sizes;
+use crate::sizes::Sizes;
 
 /// Whether the bound itself is still within a range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

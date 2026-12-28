@@ -142,7 +142,7 @@ impl<'a> Series<'a> {
                     return Ok(Vec::new());
                 }
                 let (usual, peaks) = peaks(points);
-                let mut wanted = between(&usual)?;
+                let mut wanted = between(points)?;
                 wanted.extend(apart(&usual, &peaks));
                 Ok(wanted)
             })?;

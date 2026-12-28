@@ -21,6 +21,7 @@ mod measured;
 mod monomial;
 mod notation;
 mod order;
+mod sizes;
 
 pub use compose::{Explained, explain};
 pub use cost::{Cost, SubstituteError};
@@ -39,6 +40,7 @@ pub use measured::next::{apart, beside, between};
 pub use measured::piece::{Piece, pieces};
 pub use measured::point::Point;
 pub use measured::split::split;
-pub use monomial::{MissingSize, Monomial, Sizes};
+pub use monomial::Monomial;
 pub use notation::number;
 pub use order::Order;
+pub use sizes::{MissingSize, Sizes};

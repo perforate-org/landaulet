@@ -4,7 +4,7 @@ use super::line::Line;
 use super::piece::{pieces, settled};
 use super::point::{Point, varying};
 use crate::declared::class::Class;
-use crate::monomial::MissingSize;
+use crate::sizes::MissingSize;
 
 /// The divisors to look at: that of even and odd, and those of steps that handle a few elements at
 /// a time.

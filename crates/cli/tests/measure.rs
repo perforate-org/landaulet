@@ -268,4 +268,70 @@ fn fits_a_table_counted_elsewhere() {
         said(&output),
         "read\n  T(degree) = 12(degree + 7.5)  (±0.0%, n½ = 7.5)\nadd\n  T(degree) = 700  (±0.0%)\n"
     );
+
+    let json_output = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+        .args(["fit", "--format", "json"])
+        .arg(&table)
+        .output()
+        .unwrap();
+    assert_eq!(json_output.status.code(), Some(0), "{}", said(&json_output));
+    let parsed: serde_json::Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(parsed["functions"][0]["name"], "read");
+    assert_eq!(
+        parsed["functions"][0]["parts"][0]["pieces"][0]["order"],
+        "O(degree)"
+    );
+    assert_eq!(parsed["functions"][1]["name"], "add");
+    assert_eq!(
+        parsed["functions"][1]["parts"][0]["pieces"][0]["order"],
+        "O(1)"
+    );
+
+    let bad_format = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+        .args(["fit", "--format", "sarif"])
+        .arg(&table)
+        .output()
+        .unwrap();
+    assert_eq!(bad_format.status.code(), Some(2));
+}
+
+#[test]
+fn measure_outputs_json_and_sarif() {
+    let ok_json = landaulet(&["--only", "sum", "--format", "json"]);
+    assert_eq!(ok_json.status.code(), Some(0), "{}", said(&ok_json));
+    let parsed: serde_json::Value = serde_json::from_slice(&ok_json.stdout).unwrap();
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(parsed["outcome"], "holds");
+    assert_eq!(parsed["functions"][0]["name"], "sum");
+    assert_eq!(parsed["functions"][0]["outcome"], "holds");
+    assert_eq!(
+        parsed["functions"][0]["cases"][0]["parts"][0]["verdict"],
+        "holds"
+    );
+
+    let fail_json = landaulet(&["--only", "liar", "--format", "json"]);
+    assert_eq!(fail_json.status.code(), Some(1), "{}", said(&fail_json));
+    let parsed: serde_json::Value = serde_json::from_slice(&fail_json.stdout).unwrap();
+    assert_eq!(parsed["outcome"], "broken");
+    assert_eq!(parsed["functions"][0]["name"], "liar");
+    assert_eq!(
+        parsed["functions"][0]["cases"][0]["parts"][0]["verdict"],
+        "exceeds"
+    );
+
+    let fail_sarif = landaulet(&["--only", "liar", "--format", "sarif"]);
+    assert_eq!(fail_sarif.status.code(), Some(1), "{}", said(&fail_sarif));
+    let sarif: serde_json::Value = serde_json::from_slice(&fail_sarif.stdout).unwrap();
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["runs"][0]["tool"]["driver"]["name"], "landaulet");
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["ruleId"],
+        "landaulet/exceeds-order"
+    );
+    assert_eq!(sarif["runs"][0]["results"][0]["level"], "error");
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["locations"][0]["logicalLocations"][0]["name"],
+        "liar"
+    );
 }

@@ -1,0 +1,275 @@
+//! SARIF 2.1.0 output for CI code scanning and editor integration.
+
+use landaulet_core::Case;
+use serde::Serialize;
+
+use crate::advice::way::Advice;
+use crate::finding::limits::{Limit, Stands, What};
+use crate::finding::recurring::{Holds, Often, Recurring};
+use crate::finding::{Finding, Part, Verdict};
+use crate::report::Checked;
+
+const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
+const SARIF_VERSION: &str = "2.1.0";
+
+const RULE_EXCEEDS: &str = "landaulet/exceeds-order";
+const RULE_UNTOLD: &str = "landaulet/untold-order";
+const RULE_REGRESSION: &str = "landaulet/regression";
+const RULE_LIMIT: &str = "landaulet/limit-exceeded";
+const RULE_RECURRING: &str = "landaulet/recurring-exceeded";
+const RULE_FASTER: &str = "landaulet/faster-way";
+const RULE_STALE_KEEP: &str = "landaulet/stale-keep";
+
+#[derive(Serialize)]
+struct SarifLog {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    version: &'static str,
+    runs: Vec<SarifRun>,
+}
+
+#[derive(Serialize)]
+struct SarifRun {
+    tool: SarifTool,
+    results: Vec<SarifResult>,
+}
+
+#[derive(Serialize)]
+struct SarifTool {
+    driver: SarifDriver,
+}
+
+#[derive(Serialize)]
+struct SarifDriver {
+    name: &'static str,
+    version: &'static str,
+    rules: Vec<SarifRule>,
+}
+
+#[derive(Serialize)]
+struct SarifRule {
+    id: &'static str,
+    #[serde(rename = "shortDescription")]
+    short_description: SarifMessage,
+}
+
+#[derive(Serialize)]
+struct SarifResult {
+    #[serde(rename = "ruleId")]
+    rule_id: &'static str,
+    level: &'static str,
+    message: SarifMessage,
+    locations: Vec<SarifLocation>,
+}
+
+#[derive(Serialize)]
+struct SarifMessage {
+    text: String,
+}
+
+#[derive(Serialize)]
+struct SarifLocation {
+    #[serde(rename = "logicalLocations")]
+    logical_locations: Vec<LogicalLocation>,
+}
+
+#[derive(Serialize)]
+struct LogicalLocation {
+    name: String,
+    kind: &'static str,
+}
+
+/// Renders a `measure` run as a SARIF 2.1.0 log.
+pub(super) fn measure(checked: &[Checked]) -> Result<String, serde_json::Error> {
+    let mut results = Vec::new();
+    for item in checked {
+        collect_function(item, &mut results);
+    }
+    let log = SarifLog {
+        schema: SCHEMA,
+        version: SARIF_VERSION,
+        runs: vec![SarifRun {
+            tool: SarifTool {
+                driver: SarifDriver {
+                    name: "landaulet",
+                    version: env!("CARGO_PKG_VERSION"),
+                    rules: rules(),
+                },
+            },
+            results,
+        }],
+    };
+    serde_json::to_string_pretty(&log).map(|text| format!("{text}\n"))
+}
+
+fn rules() -> Vec<SarifRule> {
+    let rule = |id, text: &str| SarifRule {
+        id,
+        short_description: SarifMessage {
+            text: text.to_owned(),
+        },
+    };
+    vec![
+        rule(RULE_EXCEEDS, "Function grows faster than declared"),
+        rule(RULE_UNTOLD, "Declared order could not be resolved"),
+        rule(RULE_REGRESSION, "Function costs more than recorded"),
+        rule(RULE_LIMIT, "Function exceeds a declared numeric limit"),
+        rule(
+            RULE_RECURRING,
+            "Recurring dear calls exceed declared frequency or cost",
+        ),
+        rule(RULE_FASTER, "A faster known way or call exists"),
+        rule(RULE_STALE_KEEP, "Declared keep(...) is no longer needed"),
+    ]
+}
+
+fn push_result(
+    results: &mut Vec<SarifResult>,
+    rule_id: &'static str,
+    level: &'static str,
+    function: &str,
+    text: String,
+) {
+    results.push(SarifResult {
+        rule_id,
+        level,
+        message: SarifMessage { text },
+        locations: vec![SarifLocation {
+            logical_locations: vec![LogicalLocation {
+                name: function.to_owned(),
+                kind: "function",
+            }],
+        }],
+    });
+}
+
+fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
+    let name = checked.declaration.name();
+    for finding in &checked.findings {
+        collect_finding(name, finding, results);
+    }
+    for limit in &checked.limits {
+        collect_limit(name, limit, results);
+    }
+    if let Some(recurring) = &checked.recurring {
+        collect_recurring(name, recurring, results);
+    }
+    for advice in &checked.advised.faster {
+        collect_advice(name, advice, results);
+    }
+    for stale in &checked.advised.stale {
+        push_result(
+            results,
+            RULE_STALE_KEEP,
+            "note",
+            name,
+            format!(
+                "{name}: nothing faster is known now, so keep({}) can go",
+                stale.callee()
+            ),
+        );
+    }
+}
+
+fn collect_finding(name: &str, finding: &Finding, results: &mut Vec<SarifResult>) {
+    let case = match finding.case {
+        Case::Average => "average",
+        Case::Worst => "worst",
+        Case::Amortized => "amortized",
+    };
+    for part in &finding.parts {
+        collect_part(name, case, part, results);
+    }
+    for (sizes, share) in &finding.dearer {
+        push_result(
+            results,
+            RULE_REGRESSION,
+            "error",
+            name,
+            format!(
+                "{name} ({case}): {:.0}% dearer than recorded at {sizes}",
+                share * 100.0
+            ),
+        );
+    }
+}
+
+fn collect_part(name: &str, case: &str, part: &Part, results: &mut Vec<SarifResult>) {
+    match &part.verdict {
+        Verdict::Exceeds(order) => push_result(
+            results,
+            RULE_EXCEEDS,
+            "error",
+            name,
+            format!("{name} ({case}): grows faster than {order}, as declared"),
+        ),
+        Verdict::Untold(reason) => push_result(
+            results,
+            RULE_UNTOLD,
+            "error",
+            name,
+            format!("{name} ({case}): {reason}"),
+        ),
+        Verdict::Holds(_) | Verdict::Unclear(_) | Verdict::Bounded(..) | Verdict::Undeclared => {}
+    }
+}
+
+fn collect_limit(name: &str, limit: &Limit, results: &mut Vec<SarifResult>) {
+    let Stands::Broken(value, sizes) = &limit.stands else {
+        return;
+    };
+    let kind = match limit.what {
+        What::Max => "max",
+        What::Half => "half",
+        What::Fixed => "fixed",
+    };
+    let where_at = sizes
+        .as_ref()
+        .map_or_else(String::new, |sizes| format!(" at {sizes}"));
+    push_result(
+        results,
+        RULE_LIMIT,
+        "error",
+        name,
+        format!(
+            "{name}: {kind} is {value:.1}{where_at}, exceeding declared {kind} <= {}",
+            limit.most
+        ),
+    );
+}
+
+fn collect_recurring(name: &str, recurring: &Recurring, results: &mut Vec<SarifResult>) {
+    if let (Often::Once(pace), Some(declared)) = (recurring.often, recurring.declared)
+        && pace.is_at_least(declared) == Holds::Not
+    {
+        push_result(
+            results,
+            RULE_RECURRING,
+            "error",
+            name,
+            format!(
+                "{name}: dear call occurs once in {:.1} calls, more often than declared every({declared})",
+                pace.calls
+            ),
+        );
+    }
+    collect_part(name, "every", &recurring.extra, results);
+}
+
+fn collect_advice(name: &str, advice: &Advice, results: &mut Vec<SarifResult>) {
+    let condition = advice
+        .way
+        .only_if
+        .as_ref()
+        .map_or_else(String::new, |it| format!(", if {it}"));
+    push_result(
+        results,
+        RULE_FASTER,
+        "note",
+        name,
+        format!(
+            "{name}: {} in place of {} for {}: {}{condition}",
+            advice.to, advice.from, advice.call, advice.way.how
+        ),
+    );
+}

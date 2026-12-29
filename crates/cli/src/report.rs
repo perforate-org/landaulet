@@ -1,6 +1,9 @@
 //! What a person reads, in the notation of mathematics: `T(n)` is the cost on an input of size
 //! `n`.
 
+mod json;
+mod sarif;
+
 use std::fmt::Write as _;
 
 use landaulet_core::{
@@ -9,14 +12,57 @@ use landaulet_core::{
 };
 
 use crate::advice::advisor::Advised;
+use crate::advice::problems::Solved;
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::{Finding, Part, Verdict};
-
-use crate::advice::problems::Solved;
 use crate::measured::row::again::Pace;
 use crate::measured::row::{Dearest, Found};
+use crate::outcome::Outcome;
+
+/// Everything measured and checked for one function.
+pub(crate) struct Checked {
+    pub(crate) declaration: Declaration,
+    pub(crate) findings: Vec<Finding>,
+    pub(crate) recurring: Option<Recurring>,
+    pub(crate) limits: Vec<Limit>,
+    pub(crate) advised: Advised,
+}
+
+impl Checked {
+    pub(crate) fn outcome(&self) -> Outcome {
+        let findings = self.findings.iter().map(Finding::outcome);
+        let recurring = self.recurring.iter().map(Recurring::outcome);
+        let limits = self.limits.iter().map(Limit::outcome);
+        findings.chain(recurring).chain(limits).collect()
+    }
+}
+
+/// Renders a `measure` run as pretty-printed JSON.
+pub(crate) fn measure_json(
+    outcome: Outcome,
+    checked: &[Checked],
+    unchanged: &[&str],
+) -> Result<String, serde_json::Error> {
+    json::measure(outcome, checked, unchanged)
+}
+
+/// Renders a `measure` run as a SARIF 2.1.0 log.
+pub(crate) fn measure_sarif(checked: &[Checked]) -> Result<String, serde_json::Error> {
+    sarif::measure(checked)
+}
+
+/// Fitted parts of one function from `landaulet fit`.
+pub(crate) struct Fitted {
+    pub(crate) name: String,
+    pub(crate) parts: Vec<(Vec<Class>, Vec<Piece>)>,
+}
+
+/// Renders a `fit` run as pretty-printed JSON.
+pub(crate) fn fit_json(functions: &[Fitted]) -> Result<String, serde_json::Error> {
+    json::fit(functions)
+}
 
 /// A function's costs and how they stand to what it declares.
 pub(crate) fn function(

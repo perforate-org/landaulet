@@ -251,6 +251,9 @@ If the costs were counted elsewhere, as the fuel of a Wasm runtime, `landaulet f
 the formulas. The table has a line for each measurement: the function, its sizes and last the cost,
 under a line that names the columns.
 
+Pass `--format json` to `measure` or `fit` for machine-readable output, or `--format sarif` to
+`measure` for SARIF 2.1.0 diagnostics in CI and editors.
+
 ## What did not change
 
 Landaulet keeps what it counted in `~/.cache/landaulet`, or in `$XDG_CACHE_HOME/landaulet`, and the

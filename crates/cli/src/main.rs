@@ -36,8 +36,8 @@ fn main() -> ExitCode {
 fn go(command: &Command) -> Result<Outcome, Failure> {
     match command {
         Command::Measure(measure) => check::measure(measure),
-        Command::Fit(file) => {
-            print!("{}", table::fit(&std::fs::read_to_string(file)?)?);
+        Command::Fit(file, format) => {
+            print!("{}", table::fit(&std::fs::read_to_string(file)?, *format)?);
             Ok(Outcome::Holds)
         }
     }

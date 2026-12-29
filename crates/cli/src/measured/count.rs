@@ -30,6 +30,7 @@ const COPYING: &str = "glibc.cpu.x86_rep_movsb_threshold=0x7fffffffffff:\
     glibc.cpu.x86_non_temporal_threshold=0x0fffffffffffffff";
 
 /// The program that holds the functions.
+#[derive(Clone)]
 pub(crate) struct Driver {
     program: String,
     arguments: Vec<String>,

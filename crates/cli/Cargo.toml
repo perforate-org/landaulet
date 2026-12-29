@@ -12,6 +12,10 @@ publish.workspace = true
 name = "landaulet"
 path = "src/main.rs"
 
+[[bin]]
+name = "cargo-landaulet"
+path = "bin/cargo-landaulet.rs"
+
 [dependencies]
 landaulet-core.workspace = true
 landaulet-protocol.workspace = true

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use landaulet_core::{
     Bound, Call, Case, Class, Cost, Declaration, Every, ExpandError, Explained, Fit, Formula,
-    MissingSize, Order, Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces, split,
+    MissingSize, Order, Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces_with, split,
 };
 
 use crate::Failure;
@@ -128,7 +128,11 @@ impl Known {
         points: &[Point],
     ) -> Result<Part, Failure> {
         let (points, peaks) = peaks(points);
-        let pieces = pieces(&points)?;
+        let extra: Vec<_> = match &declared {
+            Some((_, Ok(cost))) => cost.order().terms().cloned().collect(),
+            Some((_, Err(_))) | None => Vec::new(),
+        };
+        let pieces = pieces_with(&points, &extra)?;
         let formula = declared.as_ref().map(|(formula, _)| *formula);
         let explained = match formula {
             Some(formula) => self.explain(formula, case, &points)?,

@@ -1,8 +1,9 @@
 //! Cutting the range measured where the growth changes.
 
-use super::fit::{Fit, Shape, explore};
+use super::fit::{FEWEST_EQUAL, Fit, Shape, explore_with};
 use super::line::Line;
 use super::point::{Point, varying};
+use crate::monomial::Monomial;
 use crate::sizes::{MissingSize, Sizes};
 
 /// How the cost grows over a part of the range measured.
@@ -52,8 +53,9 @@ impl Piece {
     }
 }
 
-/// [`explore`], but where no formula follows all the measurements and only one size differs, the
-/// range is cut where the growth changes, as where a structure changes how it stores its data.
+/// [`explore`](super::fit::explore), but where no formula follows all the measurements and only
+/// one size differs, the range is cut where the growth changes, as where a structure changes how
+/// it stores its data.
 ///
 /// It is cut into the fewest parts that leave the fewest measurements without a formula. The last
 /// part says how the cost grows for large inputs.
@@ -62,13 +64,22 @@ impl Piece {
 ///
 /// When a measurement lacks a size that another has.
 pub fn pieces(points: &[Point]) -> Result<Vec<Piece>, MissingSize> {
+    pieces_with(points, &[])
+}
+
+/// Like [`pieces`], also trying the non-constant terms in `extra` as candidate hypotheses.
+///
+/// # Errors
+///
+/// When a measurement lacks a size that another has.
+pub fn pieces_with(points: &[Point], extra: &[Monomial]) -> Result<Vec<Piece>, MissingSize> {
     let mut points = points.to_vec();
     if let [name] = varying(&points).as_slice() {
         let size = |point: &Point| point.sizes().get(name).unwrap_or_default();
         points.sort_by(|a, b| size(a).total_cmp(&size(b)));
-        return cut(&points);
+        return cut(&points, extra);
     }
-    let shape = explore(&points)?;
+    let shape = explore_with(&points, extra)?;
     Ok(piece(&points, shape).into_iter().collect())
 }
 
@@ -97,8 +108,12 @@ struct Cut {
 
 impl Cut {
     /// This cut with one more part.
-    fn and(&self, points: &[Point]) -> Result<Self, MissingSize> {
-        let shape = explore(points)?;
+    fn and(&self, points: &[Point], extra: &[Monomial]) -> Result<Self, MissingSize> {
+        let shape = if points.len() < FEWEST_EQUAL {
+            Shape::Unfit(None)
+        } else {
+            explore_with(points, extra)?
+        };
         let without = match &shape {
             Shape::Unfit(_) => points.len(),
             Shape::Known(_) | Shape::Unclear(_) => 0,
@@ -113,6 +128,25 @@ impl Cut {
         })
     }
 
+    /// Whether appending a segment of length `len` cannot beat `best`.
+    fn cannot_beat(&self, len: usize, best: &Self) -> bool {
+        let min_without = if len < FEWEST_EQUAL {
+            self.without.saturating_add(len)
+        } else {
+            self.without
+        };
+        let min_rank = (min_without, self.pieces.len().saturating_add(1));
+        min_rank > (best.without, best.pieces.len())
+    }
+
+    fn is_optimal_single(&self) -> bool {
+        self.without == 0 && self.pieces.len() == 1
+    }
+
+    fn into_pieces(self) -> Vec<Piece> {
+        self.pieces
+    }
+
     fn is_better_than(&self, other: &Self) -> bool {
         let rank = |cut: &Self| (cut.without, cut.pieces.len());
         let by_error = || self.error.total_cmp(&other.error);
@@ -120,18 +154,46 @@ impl Cut {
     }
 }
 
-fn cut(points: &[Point]) -> Result<Vec<Piece>, MissingSize> {
+fn cut(points: &[Point], extra: &[Monomial]) -> Result<Vec<Piece>, MissingSize> {
+    if points.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Fast path: one formula following all points is strictly optimal (`without == 0, pieces == 1`).
+    let whole = explore_with(points, extra)?;
+    if whole.is_followed() {
+        return Ok(piece(points, whole).into_iter().collect());
+    }
     // The best cut of the first 0, 1, 2 ... measurements.
     let mut cuts = vec![Cut::default()];
     for end in 1..=points.len() {
-        let mut best: Option<Cut> = None;
-        for (start, before) in cuts.iter().enumerate() {
-            let cut = before.and(points.get(start..end).unwrap_or_default())?;
-            if best.as_ref().is_none_or(|best| cut.is_better_than(best)) {
-                best = Some(cut);
-            }
-        }
-        cuts.extend(best);
+        cuts.extend(best_cut(&cuts, points, end, extra)?);
     }
-    Ok(cuts.pop().unwrap_or_default().pieces)
+    Ok(cuts.pop().unwrap_or_default().into_pieces())
+}
+
+fn best_cut(
+    cuts: &[Cut],
+    points: &[Point],
+    end: usize,
+    extra: &[Monomial],
+) -> Result<Option<Cut>, MissingSize> {
+    let mut best: Option<Cut> = None;
+    for (start, before) in cuts.iter().enumerate() {
+        let len = end.saturating_sub(start);
+        if best
+            .as_ref()
+            .is_some_and(|best| before.cannot_beat(len, best))
+        {
+            continue;
+        }
+        let cut = before.and(points.get(start..end).unwrap_or_default(), extra)?;
+        let optimal = cut.is_optimal_single();
+        if best.as_ref().is_none_or(|best| cut.is_better_than(best)) {
+            best = Some(cut);
+        }
+        if optimal {
+            break;
+        }
+    }
+    Ok(best)
 }

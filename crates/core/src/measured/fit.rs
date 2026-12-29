@@ -121,6 +121,16 @@ impl Shape {
 ///
 /// When a measurement lacks a size that another has.
 pub fn explore(points: &[Point]) -> Result<Shape, MissingSize> {
+    explore_with(points, &[])
+}
+
+/// Like [`explore`], also trying the non-constant terms in `extra` (such as those from a
+/// declaration: `log(n)^2`, `n^4`, or terms in three or more sizes).
+///
+/// # Errors
+///
+/// When a measurement lacks a size that another has.
+pub fn explore_with(points: &[Point], extra: &[Monomial]) -> Result<Shape, MissingSize> {
     if points.len() < FEWEST_EQUAL {
         return Ok(Shape::Unfit(None));
     }
@@ -132,13 +142,8 @@ pub fn explore(points: &[Point]) -> Result<Shape, MissingSize> {
         return Ok(Shape::Unfit(None));
     }
     let mut fits = Vec::new();
-    for terms in hypotheses(&varying(points)) {
-        let fit = Fit::of(terms.iter().cloned().chain([Monomial::one()]), points)?;
-        let mut grows = true;
-        for term in &terms {
-            grows &= adds(fit.cost.coefficient(term), term, points)? > NEGLIGIBLE;
-        }
-        if grows {
+    for terms in all_hypotheses(points, extra) {
+        if let Some(fit) = fit_candidate(&terms, points)? {
             fits.push(fit);
         }
     }
@@ -160,6 +165,57 @@ pub fn explore(points: &[Point]) -> Result<Shape, MissingSize> {
         .into_iter()
         .next()
         .map_or(Shape::Unfit(None), Shape::Known))
+}
+
+fn fit_candidate(terms: &[Monomial], points: &[Point]) -> Result<Option<Fit>, MissingSize> {
+    if points.len() < terms.len().saturating_add(FEWEST_EQUAL) {
+        return Ok(None);
+    }
+    let fit = Fit::of(terms.iter().cloned().chain([Monomial::one()]), points)?;
+    for term in terms {
+        if adds(fit.cost.coefficient(term), term, points)? <= NEGLIGIBLE {
+            return Ok(None);
+        }
+    }
+    Ok(Some(fit))
+}
+
+/// Standard hypotheses plus any valid non-constant candidate terms from `extra`.
+fn all_hypotheses(points: &[Point], extra: &[Monomial]) -> Vec<Vec<Monomial>> {
+    let mut sets = hypotheses(&varying(points));
+    let Some(first) = points.first() else {
+        return sets;
+    };
+    let usable: Vec<Monomial> = extra
+        .iter()
+        .filter(|term| !term.is_one() && term.eval(first.sizes()).is_ok())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if usable.is_empty() {
+        return sets;
+    }
+    let mut seen: BTreeSet<Vec<Monomial>> = sets.iter().map(|terms| sorted_terms(terms)).collect();
+    let mut push = |candidate: Vec<Monomial>| {
+        let key = sorted_terms(&candidate);
+        if seen.insert(key) {
+            sets.push(candidate);
+        }
+    };
+    for term in &usable {
+        push(vec![term.clone()]);
+    }
+    if usable.len() > 1 {
+        push(usable);
+    }
+    sets
+}
+
+fn sorted_terms(terms: &[Monomial]) -> Vec<Monomial> {
+    let mut sorted = terms.to_vec();
+    sorted.sort();
+    sorted
 }
 
 /// The most that a term adds between two of the points, as a share of the cost there.

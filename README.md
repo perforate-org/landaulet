@@ -252,7 +252,8 @@ the formulas. The table has a line for each measurement: the function, its sizes
 under a line that names the columns.
 
 Pass `--format json` to `measure` or `fit` for machine-readable output, or `--format sarif` to
-`measure` for SARIF 2.1.0 diagnostics in CI and editors.
+`measure` for SARIF 2.1.0 diagnostics in CI and editors. `landaulet report REPORT.json` renders a
+self-contained HTML/SVG report (with optional `--against BASE.json` and `--output FILE`).
 
 ## What did not change
 

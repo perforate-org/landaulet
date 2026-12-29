@@ -335,3 +335,72 @@ fn measure_outputs_json_and_sarif() {
         "liar"
     );
 }
+
+#[test]
+fn renders_html_svg_report() {
+    let report_json = file("report.json");
+    let base_json = file("base.json");
+    let out_html = file("report.html");
+    let sample = serde_json::json!({
+        "version": 1,
+        "outcome": "holds",
+        "unchanged": ["cached_fn"],
+        "functions": [{
+            "name": "look<T>",
+            "outcome": "holds",
+            "cases": [{
+                "case": "average",
+                "outcome": "holds",
+                "parts": [{
+                    "verdict": "holds",
+                    "declared_order": "O(log n)",
+                    "measured_orders": ["O(log n)"],
+                    "pieces": [{
+                        "from": { "n": 16.0 },
+                        "to": { "n": 256.0 },
+                        "shape": "known",
+                        "formula": "9 log2 n + 16",
+                        "order": "O(log n)",
+                        "error": 0.001,
+                        "half": 3.5
+                    }],
+                    "points": [
+                        { "sizes": { "n": 16.0 }, "cost": 52.0 },
+                        { "sizes": { "n": 64.0 }, "cost": 70.0 },
+                        { "sizes": { "n": 256.0 }, "cost": 88.0 }
+                    ]
+                }]
+            }],
+            "limits": [{ "kind": "max", "allowed": 200.0, "outcome": "holds" }],
+            "advice": [],
+            "kept": []
+        }]
+    });
+    let mut base = sample.clone();
+    base["functions"][0]["cases"][0]["parts"][0]["points"][2]["cost"] = 80.0.into();
+    std::fs::write(&report_json, sample.to_string()).unwrap();
+    std::fs::write(&base_json, base.to_string()).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+        .args(["report", "--against"])
+        .arg(&base_json)
+        .arg("--output")
+        .arg(&out_html)
+        .arg(&report_json)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", said(&output));
+    let html = std::fs::read_to_string(&out_html).unwrap();
+    assert!(html.contains("<!doctype html>"));
+    assert!(
+        html.contains("look&lt;T&gt;"),
+        "HTML must escape function name"
+    );
+    assert!(
+        html.contains("<svg class=\"chart\""),
+        "expected inline SVG chart"
+    );
+    assert!(html.contains("line-baseline"), "expected baseline overlay");
+    assert!(html.contains("+10.0%"), "expected delta table row");
+    assert!(html.contains("cached_fn"), "expected unchanged summary");
+}

@@ -172,24 +172,36 @@ class Bench:
         except (OSError, TypeError):
             return None
 
-    def run(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
+    def _build_input(self, case: str, sizes: Sizes) -> tuple[Any, ...]:
         build = self.inputs.build
         if case == "worst" and self.worst:
             build = self.worst.build
         elif case == "amortized" and self.in_a_row:
             build = self.in_a_row.empty
-        arguments = build(**{name: _whole(size) for name, size in sizes.items()})
+        return build(**{name: _whole(size) for name, size in sizes.items()})
+
+    def _loop(self, part: str, rounds: int, arguments: tuple[Any, ...]) -> None:
+        fresh, call = self.fresh, self.function
+        target = call if part == "work" else _nothing
+        for _ in range(rounds):
+            fresh(*arguments)
+            target(*arguments)
+
+    def run(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
+        arguments = self._build_input(case, sizes)
         # When the collector runs depends on everything allocated before.
         gc.disable()
-        fresh, call = self.fresh, self.function
-        if part == "work":
-            for _ in range(rounds):
-                fresh(*arguments)
-                call(*arguments)
-        else:
-            for _ in range(rounds):
-                fresh(*arguments)
-                _nothing(*arguments)
+        self._loop(part, rounds, arguments)
+
+    def run_marked(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
+        arguments = self._build_input(case, sizes)
+        gc.disable()
+        boundary = getattr(os, "getsid", None)
+        if boundary is not None:
+            boundary(0)
+        self._loop(part, rounds, arguments)
+        if boundary is not None:
+            boundary(0)
 
 
 def _whole(size: float) -> float:
@@ -211,24 +223,60 @@ class Suite:
     def add(self, bench: Bench) -> None:
         self._benches[bench.cost().name] = bench
 
-    def answer(self, arguments: list[str]) -> str:
-        """Does what the arguments ask for, and returns what to print."""
+    def _parse_run(
+        self, arguments: list[str]
+    ) -> tuple[Bench, str, str, int, Sizes]:
         match arguments:
-            case ["describe"]:
-                functions = [bench.describe() for bench in self._benches.values()]
-                return json.dumps({"language": "python", "functions": functions, "sources": _sources()})
-            case ["run", name, ("average" | "worst" | "amortized") as case, ("fresh" | "work") as part, rounds, *sizes]:
+            case [
+                "run",
+                name,
+                ("average" | "worst" | "amortized") as case,
+                ("fresh" | "work") as part,
+                rounds,
+                *sizes,
+            ]:
                 if name not in self._benches:
                     raise SystemExit(f"no function `{name}`")
                 pairs = (size.partition("=") for size in sizes)
                 given = {size: float(value) for size, _, value in pairs}
-                self._benches[name].run(case, part, int(rounds), given)
-                return ""
+                return self._benches[name], case, part, int(rounds), given
             case _:
                 raise SystemExit(
                     "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> "
-                    "[<size>=<value> ...]` or `describe`"
+                    "[<size>=<value> ...]`, `batch`, or `describe`"
                 )
+
+    def _run_batch(self, lines: Iterable[str]) -> None:
+        plan = [
+            self._parse_run(json.loads(stripped))
+            for line in lines
+            if (stripped := line.strip())
+        ]
+        for bench, case, part, rounds, given in plan:
+            bench.run_marked(case, part, rounds, given)
+
+    def answer(
+        self, arguments: list[str], *, batch_input: Iterable[str] | None = None
+    ) -> str:
+        """Does what the arguments ask for, and returns what to print."""
+        match arguments:
+            case ["describe"]:
+                functions = [bench.describe() for bench in self._benches.values()]
+                described: dict[str, Any] = {
+                    "language": "python",
+                    "functions": functions,
+                    "sources": _sources(),
+                }
+                if hasattr(os, "getsid"):
+                    described["batch_marker"] = "getsid"
+                return json.dumps(described)
+            case ["batch"]:
+                self._run_batch(sys.stdin if batch_input is None else batch_input)
+                return ""
+            case _:
+                bench, case, part, rounds, given = self._parse_run(arguments)
+                bench.run(case, part, rounds, given)
+                return ""
 
     def main(self) -> None:
         """Does what the program's arguments ask for."""

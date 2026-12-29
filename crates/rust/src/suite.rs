@@ -1,10 +1,14 @@
 //! A driver's `main`.
 
+use std::io::BufRead;
 use std::process::ExitCode;
 
 use landaulet_protocol::{Description, Run};
 
 use crate::bench::Measured;
+
+/// Callgrind `--dump-before` / `--zero-before` pattern matching `landaulet_batch_boundary`.
+const BATCH_MARKER: &str = "*landaulet_batch_boundary*";
 
 /// The functions of a driver.
 #[derive(Debug, Default)]
@@ -36,19 +40,102 @@ impl Suite {
     }
 
     fn answer(&self, args: &[String]) -> Result<String, String> {
-        if args.first().is_some_and(|first| first == "describe") {
-            let functions = self
-                .functions
-                .iter()
-                .map(|function| function.described().clone());
-            let description = Description::new("rust", functions.collect());
-            return serde_json::to_string_pretty(&description).map_err(|error| error.to_string());
+        match args.first().map(String::as_str) {
+            Some("describe") => self.describe(),
+            Some("batch") => {
+                self.run_batch(std::io::stdin().lock())?;
+                Ok(String::new())
+            }
+            _ => {
+                let run = Run::from_args(args)
+                    .map_err(|error| format!("{error}, `batch`, or `describe`"))?;
+                self.find(run.function())?.go(&run);
+                Ok(String::new())
+            }
         }
-        let run = Run::from_args(args).map_err(|error| format!("{error}, or `describe`"))?;
-        let named = |function: &&Measured| function.described().name() == run.function();
-        let function = self.functions.iter().find(named);
-        let function = function.ok_or_else(|| format!("no function `{}`", run.function()))?;
-        function.go(&run);
-        Ok(String::new())
+    }
+
+    fn describe(&self) -> Result<String, String> {
+        let functions = self
+            .functions
+            .iter()
+            .map(|function| function.described().clone());
+        let description =
+            Description::new("rust", functions.collect()).with_batch_marker(BATCH_MARKER);
+        serde_json::to_string_pretty(&description).map_err(|error| error.to_string())
+    }
+
+    fn find(&self, name: &str) -> Result<&Measured, String> {
+        self.functions
+            .iter()
+            .find(|function| function.described().name() == name)
+            .ok_or_else(|| format!("no function `{name}`"))
+    }
+
+    fn run_batch(&self, input: impl BufRead) -> Result<(), String> {
+        let mut plan = Vec::new();
+        for line in input.lines() {
+            let line = line.map_err(|error| error.to_string())?;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let args: Vec<String> =
+                serde_json::from_str(trimmed).map_err(|error| format!("bad batch run: {error}"))?;
+            let run = Run::from_args(&args).map_err(|error| error.to_string())?;
+            let function = self.find(run.function())?;
+            plan.push((function, run));
+        }
+        for (function, run) in plan {
+            function.go_batch(&run);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use landaulet_core::Case;
+    use landaulet_protocol::{Description, Part, Run};
+
+    use crate::{Bench, Declared, Points, Suite};
+
+    #[test]
+    fn describes_batch_marker_and_runs_batch() {
+        let calls = Rc::new(Cell::new(0_usize));
+        let seen = Rc::clone(&calls);
+        let suite = Suite::default().with(
+            Bench::new(Declared::new("bump", "1"), Points::at("n", [1.0]), |_| ()).run(move |()| {
+                seen.set(seen.get() + 1);
+            }),
+        );
+        let described: Description = serde_json::from_str(&suite.describe().unwrap_or_default())
+            .unwrap_or_else(|_| Description::new("", Vec::new()));
+        assert!(described.batch_marker().is_some());
+
+        let first = Run::new(
+            "bump",
+            Case::Average,
+            Part::Work,
+            3,
+            [("n", 1.0)].into_iter().collect(),
+        );
+        let second = Run::new(
+            "bump",
+            Case::Average,
+            Part::Fresh,
+            5,
+            [("n", 1.0)].into_iter().collect(),
+        );
+        let batch = format!(
+            "{}\n\n{}\n",
+            serde_json::to_string(&first.to_args()).unwrap_or_default(),
+            serde_json::to_string(&second.to_args()).unwrap_or_default(),
+        );
+        assert!(suite.run_batch(batch.as_bytes()).is_ok());
+        assert_eq!(calls.get(), 3);
     }
 }

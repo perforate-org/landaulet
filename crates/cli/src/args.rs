@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::Failure;
 use crate::advice::guesser::Guesser;
 use crate::measured::cargo::{CargoTarget, TargetKind};
-use crate::measured::count::{Before, Driver};
+use crate::measured::count::{Before, Driver, Isolation};
 
 const USAGE: &str = "usage:
   landaulet measure [OPTIONS] -- DRIVER [ARGUMENT ...]
@@ -22,6 +22,8 @@ measure  counts the instructions of the driver's functions with Valgrind, and fa
                    tell. It is given the function's code: see the README
   --format FORMAT  writes the result as `text` (default), `json` or `sarif`
   --anew           counts again what did not change since it was counted
+  --batch          measures several sizes per Valgrind process when the driver supports `batch`
+  --no-batch       spawns a fresh Valgrind process for every run
   --example NAME   builds and measures a Cargo example (release profile by default)
   --bin NAME       builds and measures a Cargo binary (release profile by default)
   --package PKG    package containing the Cargo target
@@ -88,6 +90,7 @@ pub(crate) struct Measure {
     pub(crate) only: Option<String>,
     pub(crate) guesser: Option<Guesser>,
     pub(crate) before: Before,
+    pub(crate) isolation: Isolation,
     pub(crate) format: Format,
 }
 
@@ -198,6 +201,7 @@ impl Measure {
             only: None,
             guesser: None,
             before: Before::Used,
+            isolation: Isolation::Auto,
             format: Format::Text,
         };
         let mut cargo = CargoSpec::default();
@@ -208,8 +212,7 @@ impl Measure {
                 explicit_driver = Some(Driver::new(program, args.collect()));
                 break;
             }
-            if option == "--anew" {
-                measure.before = Before::Forgotten;
+            if measure.take_flag(&option) {
                 continue;
             }
             let value = args.next().ok_or(USAGE)?;
@@ -219,6 +222,16 @@ impl Measure {
         }
         measure.source = resolve_source(explicit_driver, cargo)?;
         Ok(measure)
+    }
+
+    fn take_flag(&mut self, option: &str) -> bool {
+        match option {
+            "--anew" => self.before = Before::Forgotten,
+            "--batch" => self.isolation = Isolation::Batch,
+            "--no-batch" => self.isolation = Isolation::PerRun,
+            _ => return false,
+        }
+        true
     }
 
     fn take_option(&mut self, option: &str, value: String) -> Result<(), Failure> {

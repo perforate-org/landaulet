@@ -7,6 +7,11 @@
 //! - `driver run <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]` builds one
 //!   input of those sizes and goes through the rounds. A `work` round readies what the function
 //!   is given and calls it; a `fresh` round only readies it. See [`Run`].
+//! - `driver batch` (optional, advertised via [`Description::batch_marker`]) reads JSON arrays of
+//!   `run` arguments from standard input, one per line, parses them up front, and runs them in
+//!   sequence in one process, calling the `batch_marker` symbol immediately before and after each
+//!   run's rounds loop (excluding input construction and teardown) so Callgrind can dump and reset
+//!   counters around every run.
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:
@@ -43,6 +48,9 @@ pub struct Description {
     /// The files that the functions may be made of. None if it is only the program's machine code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sources: Vec<String>,
+    /// The symbol whose entry separates runs in a `batch` invocation, if the driver supports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch_marker: Option<String>,
 }
 
 impl Description {
@@ -53,7 +61,21 @@ impl Description {
             language: language.to_owned(),
             functions,
             sources: Vec::new(),
+            batch_marker: None,
         }
+    }
+
+    /// Advertises that this driver supports `batch` mode with `marker` separating runs.
+    #[must_use]
+    pub fn with_batch_marker(mut self, marker: impl Into<String>) -> Self {
+        self.batch_marker = Some(marker.into());
+        self
+    }
+
+    /// The symbol whose entry separates runs in `batch` mode, if the driver supports it.
+    #[must_use]
+    pub fn batch_marker(&self) -> Option<&str> {
+        self.batch_marker.as_deref()
     }
 
     /// The files whose change may change what a function costs, if the driver is more than its

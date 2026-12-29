@@ -34,6 +34,7 @@ use std::collections::BTreeMap;
 
 use super::every::Every;
 use super::formula::{Call, ExpandError, Formula};
+use super::metric::Metric;
 use super::ranged::Ranged;
 use super::reader::{ParseError, Reader};
 use crate::cost::Cost;
@@ -149,6 +150,7 @@ pub struct Declaration {
     average: Ranged,
     worst: Worst,
     amortized: Option<Ranged>,
+    metrics: BTreeMap<Metric, Ranged>,
     every: Option<Every>,
     limits: Limits,
     solves: Option<Call>,
@@ -170,6 +172,23 @@ fn put<T>(place: &mut Option<T>, item: T, name: &str) -> Result<(), ParseError> 
     match place.replace(item) {
         None => Ok(()),
         Some(_) => Err(ParseError::Twice(name.to_owned())),
+    }
+}
+
+/// Puts a named metric item into `metrics`, or returns `other` if `label` is not a metric name.
+fn put_metric(
+    metrics: &mut BTreeMap<Metric, Ranged>,
+    label: Option<&str>,
+    reader: &mut Reader<'_>,
+    other: ParseError,
+) -> Result<(), ParseError> {
+    let Some(metric) = label.and_then(Metric::parse) else {
+        return Err(other);
+    };
+    let cost = Ranged::read(reader)?;
+    match metrics.insert(metric, cost) {
+        None => Ok(()),
+        Some(_) => Err(ParseError::Twice(metric.as_str().to_owned())),
     }
 }
 
@@ -223,6 +242,7 @@ impl Declaration {
     ) -> Result<Self, ParseError> {
         let mut reader = Reader::new(text, constants);
         let (mut mean, mut worst, mut amortized) = (None, None, None);
+        let mut metrics = BTreeMap::new();
         let mut limits = Limits::default();
         let mut kept = Vec::new();
         let (mut solves, mut every) = (None, None);
@@ -230,7 +250,7 @@ impl Declaration {
         while first || !reader.is_done() {
             let other = reader.expected(
                 "`average`, `expected`, `amortized`, `worst`, `max`, `half`, `fixed`, \
-                 `every`, `solves` or `keep`",
+                 `every`, `solves`, `keep`, or a metric name",
             );
             match reader.label() {
                 None if !first && reader.eat_word("keep") => kept.push(Kept::read(&mut reader)?),
@@ -255,7 +275,7 @@ impl Declaration {
                 Some("half") => put(&mut limits.half, reader.number()?, "half")?,
                 Some("solves") => put(&mut solves, problem(&mut reader)?, "solves")?,
                 Some("fixed") => put(&mut limits.fixed, reader.number()?, "fixed")?,
-                _ => return Err(other),
+                label => put_metric(&mut metrics, label, &mut reader, other)?,
             }
             first = false;
             if !reader.eat(",") {
@@ -281,6 +301,7 @@ impl Declaration {
             average,
             worst: worst.unwrap_or(Worst::AsAverage),
             amortized,
+            metrics,
             every,
             limits,
             solves,
@@ -365,6 +386,41 @@ impl Declaration {
         }
     }
 
+    /// The cost declared for a named metric, if any.
+    #[must_use]
+    pub fn metric(&self, metric: Metric) -> Option<&Ranged> {
+        self.metrics.get(&metric)
+    }
+
+    /// All named metrics declared for this function.
+    pub fn metrics(&self) -> impl Iterator<Item = (Metric, &Ranged)> {
+        self.metrics
+            .iter()
+            .map(|(&metric, ranged)| (metric, ranged))
+    }
+
+    /// Expands a part of the cost declared for `metric`.
+    ///
+    /// # Errors
+    ///
+    /// When the metric is not declared or calls a function whose cost cannot be expanded.
+    pub fn expand_metric<'a>(
+        &'a self,
+        metric: Metric,
+        part: usize,
+        find: &dyn Fn(&str) -> Option<&'a Self>,
+    ) -> Result<Cost, ExpandError> {
+        let cost = self.metric(metric).ok_or_else(|| unknown(&self.name))?;
+        let (formula, largest) = cost.part(part);
+        expand(
+            formula,
+            &largest,
+            Case::Average,
+            find,
+            &mut vec![&self.name],
+        )
+    }
+
     fn costs(&self) -> impl Iterator<Item = &Ranged> {
         let worst = match &self.worst {
             Worst::Like(cost) => Some(cost),
@@ -373,6 +429,7 @@ impl Declaration {
         [Some(&self.average), worst, self.amortized.as_ref()]
             .into_iter()
             .flatten()
+            .chain(self.metrics.values())
     }
 
     /// The names of the sizes in the order in which the declaration first names them, the average

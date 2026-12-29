@@ -94,7 +94,10 @@ impl<'a> Reader<'a> {
     /// `word:`, but not the start of `word::other`.
     pub(crate) fn label(&mut self) -> Option<&'a str> {
         let before = self.rest;
-        let word = self.take(|c| c.is_ascii_alphabetic());
+        if !self.rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let word = self.take(|c| c.is_ascii_alphanumeric() || c == '_');
         if !word.is_empty() && !self.rest.starts_with("::") && self.eat(":") {
             return Some(word);
         }

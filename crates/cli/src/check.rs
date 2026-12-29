@@ -27,7 +27,8 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     }
     let advisor = Advisor::of_language(description.language())?;
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
-    let counting = driver.counting(&description, measure.before, measure.isolation)?;
+    let metrics = requested_metrics(&measure.metrics, &functions);
+    let counting = driver.counting(&description, measure.before, measure.isolation, metrics)?;
     let measured = measured::all(&counting, &functions)?;
     if let Err(error) = counting.keep() {
         eprintln!("what was counted is not kept for the next time: {error}");
@@ -44,6 +45,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     for ((function, declaration), measured) in functions.iter().zip(measured) {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
+        let metrics = known.find_metrics(declaration, &measured)?;
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
         let advised = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
@@ -56,22 +58,14 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let item = Checked {
             declaration: declaration.clone(),
             findings,
+            metrics,
             recurring,
             limits,
             advised,
         };
         outcomes.push(item.outcome());
         if measure.format == Format::Text {
-            print!(
-                "{}",
-                report::function(
-                    &item.declaration,
-                    &item.findings,
-                    item.recurring.as_ref(),
-                    &item.limits,
-                    &item.advised,
-                )
-            );
+            print!("{}", report::checked(&item));
         } else {
             collected.push(item);
         }
@@ -88,6 +82,20 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         record.write(path)?;
     }
     Ok(outcome)
+}
+
+/// Extra Callgrind metrics requested on the CLI or declared by any measured function.
+fn requested_metrics(
+    base: &measured::count::Metrics,
+    functions: &[(&Function, Declaration)],
+) -> measured::count::Metrics {
+    let mut metrics = base.clone();
+    for (_, declaration) in functions {
+        for (metric, _) in declaration.metrics() {
+            metrics.insert(metric);
+        }
+    }
+    metrics
 }
 
 /// What the file says, and the record to add to: recording one function anew keeps the others.

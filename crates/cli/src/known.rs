@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use landaulet_core::{
     Bound, Call, Case, Class, Cost, Declaration, Every, ExpandError, Explained, Fit, Formula,
-    MissingSize, Order, Piece, Point, Sizes, TOLERANCE, explain, peaks, pieces_with, split,
+    MissingSize, Order, Piece, Point, Ranged, Sizes, TOLERANCE, explain, peaks, pieces_with, split,
 };
 
 use crate::Failure;
 use crate::finding::recurring::Recurring;
-use crate::finding::{Finding, Part, Verdict, dearer};
+use crate::finding::{Finding, MetricFinding, Part, Verdict, dearer};
 use crate::measured::Measured;
 use crate::measured::row::again::Again;
 use crate::record::Entry;
@@ -64,6 +64,27 @@ impl Known {
         Ok(findings)
     }
 
+    /// Fits and checks every extra deterministic metric measured for `declaration`.
+    pub(crate) fn find_metrics(
+        &self,
+        declaration: &Declaration,
+        measured: &Measured,
+    ) -> Result<Vec<MetricFinding>, Failure> {
+        let find = |name: &str| self.declarations.get(name);
+        let mut findings = Vec::new();
+        for (&metric, points) in &measured.metrics {
+            if points.is_empty() {
+                continue;
+            }
+            let cost = declaration.metric(metric);
+            let parts = self.parts_of(cost, points, Case::Average, |part| {
+                declaration.expand_metric(metric, part, &find)
+            })?;
+            findings.push(MetricFinding { metric, parts });
+        }
+        Ok(findings)
+    }
+
     /// What one in many calls costs more, and how often one does.
     pub(crate) fn recurring(
         &self,
@@ -87,7 +108,19 @@ impl Known {
         case: Case,
         points: &[Point],
     ) -> Result<Vec<Part>, Failure> {
-        let cost = declaration.cost(case);
+        let find = |name: &str| self.declarations.get(name);
+        self.parts_of(declaration.cost(case), points, case, |part| {
+            declaration.expand(case, part, &find)
+        })
+    }
+
+    fn parts_of(
+        &self,
+        cost: Option<&Ranged>,
+        points: &[Point],
+        case: Case,
+        expand_part: impl Fn(usize) -> Result<Cost, ExpandError>,
+    ) -> Result<Vec<Part>, Failure> {
         let mut parts = Vec::new();
         for part in 0..cost.map_or(1, |cost| cost.formulas().count()) {
             let of_part =
@@ -99,24 +132,12 @@ impl Known {
             let formula = cost.and_then(|cost| cost.formulas().nth(part));
             let classes = cost.map_or_else(Vec::new, |cost| cost.classes(part));
             for (classes, points) in by_class(classes, points)? {
-                let found = self.part(declaration, case, (part, formula), &points)?;
+                let declared = formula.map(|formula| (formula, expand_part(part)));
+                let found = self.judged(declared, case, &points)?;
                 parts.push(Part { classes, ..found });
             }
         }
         Ok(parts)
-    }
-
-    /// What the measurements say of a part of the range, for which the formula is declared.
-    fn part(
-        &self,
-        declaration: &Declaration,
-        case: Case,
-        (part, formula): (usize, Option<&Formula>),
-        points: &[Point],
-    ) -> Result<Part, Failure> {
-        let find = |name: &str| self.declarations.get(name);
-        let declared = declaration.expand(case, part, &find);
-        self.judged(formula.map(|formula| (formula, declared)), case, points)
     }
 
     /// What the measurements of a cost say of the formula declared for it, given with what it

@@ -148,6 +148,11 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
     for finding in &checked.findings {
         collect_finding(name, finding, results);
     }
+    for metric in &checked.metrics {
+        for part in &metric.parts {
+            collect_part(name, metric.metric.as_str(), part, results);
+        }
+    }
     for limit in &checked.limits {
         collect_limit(name, limit, results);
     }

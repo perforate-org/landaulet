@@ -29,6 +29,7 @@ pub use declared::class::Class;
 pub use declared::declaration::{Case, Declaration, DeclarationError, Kept, Limits, Mean, Problem};
 pub use declared::every::Every;
 pub use declared::formula::{Call, ExpandError, Formula};
+pub use declared::metric::Metric;
 pub use declared::ranged::{End, Ranged};
 pub use declared::reader::ParseError;
 pub use declared::rule::{Rule, RuleError};

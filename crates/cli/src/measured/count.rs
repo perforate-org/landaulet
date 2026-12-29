@@ -1,12 +1,13 @@
 //! Counting the instructions of a driver's runs.
 
+mod batch;
 mod history;
 mod image;
 mod memory;
 mod past;
 mod trace;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -29,6 +30,19 @@ const COPYING: &str = "glibc.cpu.x86_rep_movsb_threshold=0x7fffffffffff:\
     glibc.cpu.x86_rep_stosb_threshold=0x7fffffffffff:\
     glibc.cpu.x86_non_temporal_threshold=0x0fffffffffffffff";
 
+/// How driver runs are isolated under Valgrind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Isolation {
+    /// Uses single-process `batch` mode for interpreted drivers (those listing `sources`) and
+    /// per-run processes for native binaries so allocator state does not carry across sizes.
+    #[default]
+    Auto,
+    /// Runs several sizes per Valgrind process when the driver advertises `batch_marker`.
+    Batch,
+    /// Spawns one Valgrind process per run even when the driver supports `batch`.
+    PerRun,
+}
+
 /// The program that holds the functions.
 #[derive(Clone)]
 pub(crate) struct Driver {
@@ -40,6 +54,8 @@ pub(crate) struct Driver {
 pub(crate) struct Counting<'a> {
     driver: &'a Driver,
     past: Past,
+    /// Optional Callgrind `--dump-before` symbol advertised by the driver for `batch` mode.
+    batch_marker: Option<String>,
     /// The runs counted: sums of calls in a row all start from the same.
     counted: Mutex<BTreeMap<Vec<String>, u64>>,
 }
@@ -69,13 +85,23 @@ impl Driver {
         &self,
         description: &Description,
         before: Before,
+        isolation: Isolation,
     ) -> Result<Counting<'_>, Failure> {
         let words = [&self.program].into_iter().chain(&self.arguments);
         let words: Vec<_> = words.cloned().collect();
-        let sources = description.sources().map(PathBuf::from).collect();
+        let sources: Vec<PathBuf> = description.sources().map(PathBuf::from).collect();
+        let use_batch = match isolation {
+            Isolation::Auto => !sources.is_empty(),
+            Isolation::Batch => true,
+            Isolation::PerRun => false,
+        };
+        let batch_marker = use_batch
+            .then(|| description.batch_marker().map(str::to_owned))
+            .flatten();
         Ok(Counting {
             driver: self,
             past: Past::open(&words, sources, before)?,
+            batch_marker,
             counted: Mutex::default(),
         })
     }
@@ -180,6 +206,7 @@ pub(crate) enum Job<'a> {
 /// Finds the costs, several at a time: they are counts of instructions, so neighbours do not
 /// disturb them.
 pub(crate) fn costs(counting: &Counting<'_>, jobs: &[Job<'_>]) -> Result<Vec<f64>, String> {
+    counting.prefetch_jobs(jobs)?;
     at_once(jobs, |job| counting.cost(job))
 }
 
@@ -260,11 +287,90 @@ impl Runs {
             run.sizes().clone(),
         )
     }
+
+    fn members(&self) -> [Run; 4] {
+        [
+            self.with(Part::Fresh, self.from),
+            self.with(Part::Fresh, self.longer.rounds()),
+            self.with(Part::Work, self.from),
+            self.with(Part::Work, self.longer.rounds()),
+        ]
+    }
 }
 
 impl Counting<'_> {
+    fn prefetch_jobs(&self, jobs: &[Job<'_>]) -> Result<(), String> {
+        let Some(marker) = self.batch_marker.as_deref() else {
+            return Ok(());
+        };
+        let uncached: Vec<Runs> = jobs
+            .iter()
+            .map(Runs::new)
+            .filter(|runs| {
+                self.past
+                    .cost(runs.longer.function(), &runs.written())
+                    .is_none()
+            })
+            .collect();
+        if uncached.is_empty() {
+            return Ok(());
+        }
+        let workers = thread::available_parallelism().map_or(1, usize::from);
+        let chunk_size = uncached.len().div_ceil(workers).max(1);
+        let chunks: Vec<&[Runs]> = uncached.chunks(chunk_size).collect();
+        at_once(&chunks, |chunk| self.prefetch_chunk(marker, chunk))?;
+        Ok(())
+    }
+
+    fn prefetch_chunk(&self, marker: &str, chunk: &[Runs]) -> Result<(), String> {
+        let pending = self.pending_runs(chunk);
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let written = Written::new();
+        let target = batch::Target {
+            program: &self.driver.program,
+            arguments: &self.driver.arguments,
+            marker,
+            out: &written.0,
+            copying: COPYING,
+        };
+        let detail = if self.past.wants_trace() {
+            batch::Detail::WithTraces
+        } else {
+            batch::Detail::CountsOnly
+        };
+        let Some(results) = batch::run(&target, &pending, detail)? else {
+            return Ok(());
+        };
+        let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        for (run, (count, trace)) in pending.into_iter().zip(results) {
+            counted.insert(run.to_args(), count);
+            if let Some(trace) = trace {
+                self.past.add(run.function(), trace);
+            }
+        }
+        Ok(())
+    }
+
+    fn pending_runs(&self, chunk: &[Runs]) -> Vec<Run> {
+        let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::new();
+        for run in chunk.iter().flat_map(Runs::members) {
+            let args = run.to_args();
+            if !counted.contains_key(&args) && seen.insert(args) {
+                pending.push(run);
+            }
+        }
+        pending
+    }
+
     /// See the documentation of `landaulet_protocol`.
     fn count_all(&self, runs: &Runs) -> Result<f64, String> {
+        if let Some(marker) = self.batch_marker.as_deref() {
+            self.prefetch_chunk(marker, std::slice::from_ref(runs))?;
+        }
         let more = |part| -> Result<f64, String> {
             let count = |rounds| self.count(&runs.with(part, rounds)).map(float);
             Ok(count(runs.longer.rounds())? - count(runs.from)?)

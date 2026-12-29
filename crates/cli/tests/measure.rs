@@ -432,3 +432,12 @@ fn cargo_subcommand_builds_and_measures_example() {
     assert_eq!(parsed["outcome"], "holds");
     assert_eq!(parsed["functions"][0]["name"], "sum");
 }
+
+#[test]
+fn measure_with_batch_runs_in_single_process() {
+    let output = landaulet(&["--batch", "--only", "sum", "--format", "json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", said(&output));
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["outcome"], "holds");
+    assert_eq!(parsed["functions"][0]["name"], "sum");
+}

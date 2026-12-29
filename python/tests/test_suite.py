@@ -105,6 +105,19 @@ class SuiteTest(unittest.TestCase):
             by(at("m", [1, 2]), at("n", [3])), [{"m": 1, "n": 3}, {"m": 2, "n": 3}]
         )
 
+    def test_batch_runs_multiple_entries(self) -> None:
+        described = json.loads(self.suite.answer(["describe"]))
+        if hasattr(os, "getsid"):
+            self.assertEqual(described["batch_marker"], "getsid")
+        lines = [
+            json.dumps(["run", "total", "average", "work", "2", "n=2"]),
+            "",
+            json.dumps(["run", "total", "average", "fresh", "2", "n=2"]),
+            json.dumps(["run", "total", "worst", "work", "1", "n=3"]),
+        ]
+        self.assertEqual(self.suite.answer(["batch"], batch_input=lines), "")
+        self.assertEqual(self.calls, [([1, 1], 1), ([1, 1], 2), ([9, 9, 9], 1)])
+
 
 if __name__ == "__main__":
     unittest.main()

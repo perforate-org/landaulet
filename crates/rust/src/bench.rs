@@ -101,37 +101,75 @@ impl<I: 'static> Bench<I> {
         let code = self.declared.code().map(str::to_owned);
         let described = described.written(code);
         let described = described.in_a_row(self.row.as_ref().map(|(row, _)| row.clone()));
-        let go = move |run: &landaulet_protocol::Run| {
-            let build = match run.case() {
-                Case::Average => None,
-                Case::Worst => self.worst.as_ref().map(|(_, build)| build),
-                Case::Amortized => self.row.as_ref().map(|(_, build)| build),
-            };
-            let build = build.unwrap_or(&self.input);
-            let mut input = black_box(build(&Sizes::new(run.sizes().clone())));
-            for _ in 0..run.rounds() {
-                (self.fresh)(&mut input);
-                match run.part() {
-                    Part::Fresh => {
-                        black_box(&mut input);
-                    }
-                    Part::Work => {
-                        black_box(call(black_box(&mut input)));
-                    }
-                }
-            }
-        };
         Measured {
             described,
-            go: Box::new(go),
+            runner: Box::new(Task { bench: self, call }),
         }
     }
+}
+
+trait Runner {
+    fn go(&self, run: &landaulet_protocol::Run);
+    fn go_batch(&self, run: &landaulet_protocol::Run);
+}
+
+struct Task<I, F> {
+    bench: Bench<I>,
+    call: F,
+}
+
+impl<I, R, F: Fn(&mut I) -> R> Task<I, F> {
+    fn build(&self, run: &landaulet_protocol::Run) -> I {
+        let build = match run.case() {
+            Case::Average => None,
+            Case::Worst => self.bench.worst.as_ref().map(|(_, build)| build),
+            Case::Amortized => self.bench.row.as_ref().map(|(_, build)| build),
+        };
+        let build = build.unwrap_or(&self.bench.input);
+        build(&Sizes::new(run.sizes().clone()))
+    }
+
+    #[inline]
+    fn rounds(&self, input: &mut I, run: &landaulet_protocol::Run) {
+        for _ in 0..run.rounds() {
+            (self.bench.fresh)(input);
+            match run.part() {
+                Part::Fresh => {
+                    black_box(&mut *input);
+                }
+                Part::Work => {
+                    black_box((self.call)(black_box(&mut *input)));
+                }
+            }
+        }
+    }
+}
+
+impl<I, R, F: Fn(&mut I) -> R> Runner for Task<I, F> {
+    fn go(&self, run: &landaulet_protocol::Run) {
+        let mut input = black_box(self.build(run));
+        self.rounds(&mut input, run);
+    }
+
+    fn go_batch(&self, run: &landaulet_protocol::Run) {
+        let mut input = black_box(self.build(run));
+        landaulet_batch_boundary(0);
+        self.rounds(&mut input, run);
+        landaulet_batch_boundary(1);
+        drop(input);
+    }
+}
+
+/// Boundary function matched by Callgrind's `--dump-before` / `--zero-before` in `batch` mode.
+#[inline(never)]
+fn landaulet_batch_boundary(edge: usize) {
+    black_box(edge);
 }
 
 /// A function that a [`Suite`](crate::Suite) can run.
 pub struct Measured {
     described: Function,
-    go: Box<dyn Fn(&landaulet_protocol::Run)>,
+    runner: Box<dyn Runner>,
 }
 
 impl Measured {
@@ -140,7 +178,11 @@ impl Measured {
     }
 
     pub(crate) fn go(&self, run: &landaulet_protocol::Run) {
-        (self.go)(run);
+        self.runner.go(run);
+    }
+
+    pub(crate) fn go_batch(&self, run: &landaulet_protocol::Run) {
+        self.runner.go_batch(run);
     }
 }
 

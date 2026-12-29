@@ -1,6 +1,7 @@
 //! Counting the instructions of a driver's runs.
 
 mod batch;
+mod events;
 mod history;
 mod image;
 mod memory;
@@ -14,13 +15,15 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
-use landaulet_core::{Case, Sizes};
+use landaulet_core::{Case, Metric, Point, Sizes};
 use landaulet_protocol::{Description, Function, Part, Run};
 
 use crate::Failure;
+use events::Counts;
 use past::Past;
 use trace::Trace;
 
+pub(crate) use events::Metrics;
 pub(crate) use past::Before;
 
 /// Has the C library copy and fill memory with the same instructions whatever the length and the
@@ -56,8 +59,10 @@ pub(crate) struct Counting<'a> {
     past: Past,
     /// Optional Callgrind `--dump-before` symbol advertised by the driver for `batch` mode.
     batch_marker: Option<String>,
+    /// Extra Callgrind metrics (cache/branch simulation) requested for this invocation.
+    metrics: Metrics,
     /// The runs counted: sums of calls in a row all start from the same.
-    counted: Mutex<BTreeMap<Vec<String>, u64>>,
+    counted: Mutex<BTreeMap<Vec<String>, Counts>>,
 }
 
 impl Driver {
@@ -86,6 +91,7 @@ impl Driver {
         description: &Description,
         before: Before,
         isolation: Isolation,
+        metrics: Metrics,
     ) -> Result<Counting<'_>, Failure> {
         let words = [&self.program].into_iter().chain(&self.arguments);
         let words: Vec<_> = words.cloned().collect();
@@ -98,10 +104,18 @@ impl Driver {
         let batch_marker = use_batch
             .then(|| description.batch_marker().map(str::to_owned))
             .flatten();
+        // When extra cache/branch metrics are requested, measure anew so the extra counters are
+        // collected rather than served from the instruction-only cache.
+        let past_before = if metrics.is_empty() {
+            before
+        } else {
+            Before::Forgotten
+        };
         Ok(Counting {
             driver: self,
-            past: Past::open(&words, sources, before)?,
+            past: Past::open(&words, sources, past_before)?,
             batch_marker,
+            metrics,
             counted: Mutex::default(),
         })
     }
@@ -144,29 +158,64 @@ impl Counting<'_> {
 
     /// Keeps what was counted for the next time.
     pub(crate) fn keep(&self) -> std::io::Result<()> {
+        if !self.metrics.is_empty() {
+            return Ok(());
+        }
         self.past.close()
     }
 
-    /// The instructions of a whole run of the program, the same for every run of a program that
-    /// does the same.
-    fn count(&self, run: &Run) -> Result<u64, String> {
-        let counted = || self.counted.lock().unwrap_or_else(PoisonError::into_inner);
-        let arguments = run.to_args();
-        if let Some(count) = counted().get(&arguments) {
-            return Ok(*count);
+    /// Extracts per-call points for every enabled Callgrind metric from the runs already counted
+    /// for `function`'s average points.
+    pub(crate) fn metric_points(
+        &self,
+        function: &Function,
+        average: &[Point],
+    ) -> BTreeMap<Metric, Vec<Point>> {
+        if self.metrics.is_empty() {
+            return BTreeMap::new();
         }
-        let count = self.count_anew(run.function(), &arguments)?;
-        counted().insert(arguments, count);
-        Ok(count)
+        let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut by_metric = BTreeMap::new();
+        for metric in self.metrics.iter() {
+            let mut points = Vec::new();
+            for point in average {
+                let job = Job::Call(function, Case::Average, point.sizes().clone());
+                let runs = Runs::new(&job);
+                if let Some(cost) = metric_cost_of(&counted, &runs, metric) {
+                    points.push(Point::new(
+                        point.sizes().clone(),
+                        cost / f64::from(function.rounds().max(1)),
+                    ));
+                }
+            }
+            if !points.is_empty() {
+                by_metric.insert(metric, points);
+            }
+        }
+        by_metric
     }
 
-    fn count_anew(&self, function: &str, run: &[String]) -> Result<u64, String> {
+    /// The event counts of a whole run of the program, the same for every run of a program that
+    /// does the same.
+    fn count(&self, run: &Run) -> Result<Counts, String> {
+        let counted = || self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        let arguments = run.to_args();
+        if let Some(counts) = counted().get(&arguments) {
+            return Ok(counts.clone());
+        }
+        let counts = self.count_anew(run.function(), &arguments)?;
+        counted().insert(arguments, counts.clone());
+        Ok(counts)
+    }
+
+    fn count_anew(&self, function: &str, run: &[String]) -> Result<Counts, String> {
         let written = self.past.wants_trace().then(Written::new);
         let to = written
             .as_ref()
             .map_or("/dev/null".into(), |file| file.0.clone());
         let output = Command::new("valgrind")
             .args(["--tool=callgrind", "--dump-instr=yes", "--demangle=no"])
+            .args(self.metrics.callgrind_args())
             .arg(format!("--callgrind-out-file={}", to.display()))
             .arg(&self.driver.program)
             .args(&self.driver.arguments)
@@ -177,12 +226,8 @@ impl Counting<'_> {
             .output()
             .map_err(|error| format!("`valgrind` does not start: {error}"))?;
         let said = String::from_utf8_lossy(&output.stderr);
-        let count = said.lines().find_map(|line| {
-            let (_, count) = line.split_once("Collected : ")?;
-            count.trim().parse().ok()
-        });
         let failed = || format!("`{}` failed: {said}", run.join(" "));
-        let count = count
+        let counts = Counts::from_stderr(&said)
             .filter(|_| output.status.success())
             .ok_or_else(failed)?;
         if let Some(file) = &written {
@@ -191,8 +236,24 @@ impl Counting<'_> {
             let trace = trace.ok_or("what callgrind wrote cannot be read")?;
             self.past.add(function, trace);
         }
-        Ok(count)
+        Ok(counts)
     }
+}
+
+fn metric_cost_of(
+    counted: &BTreeMap<Vec<String>, Counts>,
+    runs: &Runs,
+    metric: Metric,
+) -> Option<f64> {
+    let at = |part, rounds| {
+        counted
+            .get(&runs.with(part, rounds).to_args())?
+            .metric(metric)
+            .map(float)
+    };
+    let work = at(Part::Work, runs.longer.rounds())? - at(Part::Work, runs.from)?;
+    let fresh = at(Part::Fresh, runs.longer.rounds())? - at(Part::Fresh, runs.from)?;
+    Some(work - fresh)
 }
 
 /// One cost to find.
@@ -328,12 +389,14 @@ impl Counting<'_> {
             return Ok(());
         }
         let written = Written::new();
+        let extra_args = self.metrics.callgrind_args();
         let target = batch::Target {
             program: &self.driver.program,
             arguments: &self.driver.arguments,
             marker,
             out: &written.0,
             copying: COPYING,
+            extra_args: &extra_args,
         };
         let detail = if self.past.wants_trace() {
             batch::Detail::WithTraces
@@ -344,8 +407,8 @@ impl Counting<'_> {
             return Ok(());
         };
         let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
-        for (run, (count, trace)) in pending.into_iter().zip(results) {
-            counted.insert(run.to_args(), count);
+        for (run, (counts, trace)) in pending.into_iter().zip(results) {
+            counted.insert(run.to_args(), counts);
             if let Some(trace) = trace {
                 self.past.add(run.function(), trace);
             }
@@ -372,7 +435,10 @@ impl Counting<'_> {
             self.prefetch_chunk(marker, std::slice::from_ref(runs))?;
         }
         let more = |part| -> Result<f64, String> {
-            let count = |rounds| self.count(&runs.with(part, rounds)).map(float);
+            let count = |rounds| {
+                self.count(&runs.with(part, rounds))
+                    .map(|counts| float(counts.instructions()))
+            };
             Ok(count(runs.longer.rounds())? - count(runs.from)?)
         };
         Ok(more(Part::Work)? - more(Part::Fresh)?)

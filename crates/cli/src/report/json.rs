@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
-use crate::finding::{Finding, Part, Verdict};
+use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
 use crate::report::Checked;
 
@@ -47,11 +47,20 @@ struct FunctionJson {
     name: String,
     outcome: &'static str,
     cases: Vec<CaseJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    metrics: Vec<MetricJson>,
     limits: Vec<LimitJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recurring: Option<RecurringJson>,
     advice: Vec<AdviceJson>,
     kept: Vec<KeptJson>,
+}
+
+#[derive(Serialize)]
+struct MetricJson {
+    metric: &'static str,
+    outcome: &'static str,
+    parts: Vec<PartJson>,
 }
 
 #[derive(Serialize)]
@@ -210,6 +219,7 @@ fn function_json(checked: &Checked) -> FunctionJson {
         .iter()
         .map(|finding| case_json(finding, mean))
         .collect();
+    let metrics = checked.metrics.iter().map(metric_json).collect();
     let limits = checked.limits.iter().map(limit_json).collect();
     let recurring = checked.recurring.as_ref().map(recurring_json);
     let advice = checked.advised.faster.iter().map(advice_json).collect();
@@ -218,10 +228,19 @@ fn function_json(checked: &Checked) -> FunctionJson {
         name: checked.declaration.name().to_owned(),
         outcome: outcome_str(checked.outcome()),
         cases,
+        metrics,
         limits,
         recurring,
         advice,
         kept,
+    }
+}
+
+fn metric_json(finding: &MetricFinding) -> MetricJson {
+    MetricJson {
+        metric: finding.metric.as_str(),
+        outcome: outcome_str(finding.outcome()),
+        parts: finding.parts.iter().map(part_json).collect(),
     }
 }
 

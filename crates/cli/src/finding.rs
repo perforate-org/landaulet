@@ -4,7 +4,8 @@ pub(crate) mod limits;
 pub(crate) mod recurring;
 
 use landaulet_core::{
-    Bound, Case, Class, Cost, Explained, Fit, Formula, Order, Piece, Point, Shape, Sizes, TOLERANCE,
+    Bound, Case, Class, Cost, Explained, Fit, Formula, Metric, Order, Piece, Point, Shape, Sizes,
+    TOLERANCE,
 };
 
 use crate::measured::row::Dearest;
@@ -42,6 +43,22 @@ pub(crate) struct Finding {
     pub(crate) dearer: Vec<(Sizes, f64)>,
 }
 
+/// What was found of a function for one named resource metric.
+pub(crate) struct MetricFinding {
+    pub(crate) metric: Metric,
+    pub(crate) parts: Vec<Part>,
+}
+
+impl MetricFinding {
+    pub(crate) fn outcome(&self) -> Outcome {
+        if has_broken_part(&self.parts) {
+            Outcome::Broken
+        } else {
+            Outcome::Holds
+        }
+    }
+}
+
 /// What was found over a part of the inputs, for which one formula is declared.
 pub(crate) struct Part {
     /// The remainders that its inputs have in common.
@@ -54,6 +71,15 @@ pub(crate) struct Part {
     pub(crate) formula: Option<Formula>,
     /// The formula declared, filled in with what the functions called cost, where that is known.
     pub(crate) explained: Option<Explained>,
+}
+
+fn has_broken_part(parts: &[Part]) -> bool {
+    parts.iter().any(|part| match part.verdict {
+        Verdict::Exceeds(_) | Verdict::Untold(_) => true,
+        Verdict::Holds(_) | Verdict::Unclear(_) | Verdict::Bounded(..) | Verdict::Undeclared => {
+            false
+        }
+    })
 }
 
 impl Finding {
@@ -79,14 +105,7 @@ impl Finding {
     }
 
     pub(crate) fn outcome(&self) -> Outcome {
-        let broken = self.parts.iter().any(|part| match part.verdict {
-            Verdict::Exceeds(_) | Verdict::Untold(_) => true,
-            Verdict::Holds(_)
-            | Verdict::Unclear(_)
-            | Verdict::Bounded(..)
-            | Verdict::Undeclared => false,
-        });
-        if broken || !self.dearer.is_empty() {
+        if has_broken_part(&self.parts) || !self.dearer.is_empty() {
             Outcome::Broken
         } else {
             Outcome::Holds

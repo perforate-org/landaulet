@@ -674,3 +674,25 @@ fn a_size_that_only_tells_the_parts_apart_is_a_size() {
     let declared = declaration("f", "if d <= 32 { n } else { 1 }, worst: m");
     assert_eq!(declared.sizes(), ["d", "n", "m"]);
 }
+
+#[test]
+fn named_metrics_are_parsed_and_expanded() {
+    use landaulet_core::Metric;
+
+    let declared = declaration(
+        "scan",
+        "n, l1_misses: n, ll_misses: 1, branches: n, mispredicts: log(n), space: m, allocs: 1",
+    );
+    assert_eq!(declared.sizes(), ["n", "m"]);
+    assert_eq!(declared.metrics().count(), 6);
+    assert_eq!(
+        declared.expand_metric(Metric::Mispredicts, 0, &|_| None),
+        Ok(cost("log2(n)"))
+    );
+    assert_eq!(
+        declared.expand_metric(Metric::Space, 0, &|_| None),
+        Ok(cost("m"))
+    );
+    assert!(Declaration::read("f", "n, l1_misses: 1, l1_misses: n", &|_| None).is_err());
+    assert!(Declaration::read("f", "n, unknown_metric: 1", &|_| None).is_err());
+}

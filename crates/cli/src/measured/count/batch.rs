@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 use landaulet_protocol::Run;
 
+use super::events::Counts;
 use super::trace::Trace;
 
 /// What to extract from each Callgrind dump in a batch.
@@ -15,8 +16,8 @@ pub(super) enum Detail {
     WithTraces,
 }
 
-/// One measured run's instruction count and optional trace.
-pub(super) type Sample = (u64, Option<Trace>);
+/// One measured run's event counts and optional trace.
+pub(super) type Sample = (Counts, Option<Trace>);
 
 /// Configuration for invoking a driver in `batch` mode under Callgrind.
 pub(super) struct Target<'a> {
@@ -25,6 +26,7 @@ pub(super) struct Target<'a> {
     pub(super) marker: &'a str,
     pub(super) out: &'a Path,
     pub(super) copying: &'a str,
+    pub(super) extra_args: &'a [&'static str],
 }
 
 /// Runs `runs` in a single `driver batch` process under Callgrind, separating them with
@@ -49,6 +51,7 @@ pub(super) fn run(
             "--demangle=no",
             "--combine-dumps=yes",
         ])
+        .args(target.extra_args)
         .arg(format!("--dump-before={}", target.marker))
         .arg(format!("--zero-before={}", target.marker))
         .arg(format!("--callgrind-out-file={}", target.out.display()))
@@ -112,14 +115,12 @@ fn parse_dumps(text: &str, expected: usize, detail: Detail) -> Option<Vec<Sample
 }
 
 fn parse_section(section: &str, detail: Detail) -> Option<Sample> {
-    let count = section
-        .lines()
-        .find_map(|line| line.strip_prefix("summary: ")?.trim().parse::<u64>().ok())?;
+    let counts = Counts::from_dump(section)?;
     let trace = match detail {
         Detail::CountsOnly => None,
         Detail::WithTraces => Some(Trace::read(section)?),
     };
-    Some((count, trace))
+    Some((counts, trace))
 }
 
 #[cfg(test)]
@@ -142,7 +143,7 @@ mod tests {
         let dumps = parse_dumps(text, 2, Detail::WithTraces);
         let counts: Vec<u64> = dumps
             .as_ref()
-            .map(|items| items.iter().map(|(count, _)| *count).collect())
+            .map(|items| items.iter().map(|(c, _)| c.instructions()).collect())
             .unwrap_or_default();
         assert_eq!(counts, vec![42, 84]);
         assert!(

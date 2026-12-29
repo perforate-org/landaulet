@@ -18,7 +18,7 @@ use crate::advice::problems::Solved;
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
-use crate::finding::{Finding, Part, Verdict};
+use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::measured::row::again::Pace;
 use crate::measured::row::{Dearest, Found};
 use crate::outcome::Outcome;
@@ -27,6 +27,7 @@ use crate::outcome::Outcome;
 pub(crate) struct Checked {
     pub(crate) declaration: Declaration,
     pub(crate) findings: Vec<Finding>,
+    pub(crate) metrics: Vec<MetricFinding>,
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
     pub(crate) advised: Advised,
@@ -35,9 +36,14 @@ pub(crate) struct Checked {
 impl Checked {
     pub(crate) fn outcome(&self) -> Outcome {
         let findings = self.findings.iter().map(Finding::outcome);
+        let metrics = self.metrics.iter().map(MetricFinding::outcome);
         let recurring = self.recurring.iter().map(Recurring::outcome);
         let limits = self.limits.iter().map(Limit::outcome);
-        findings.chain(recurring).chain(limits).collect()
+        findings
+            .chain(metrics)
+            .chain(recurring)
+            .chain(limits)
+            .collect()
     }
 }
 
@@ -72,16 +78,11 @@ pub(crate) fn html(input: &str, against: Option<&str>) -> Result<String, serde_j
 }
 
 /// A function's costs and how they stand to what it declares.
-pub(crate) fn function(
-    declaration: &Declaration,
-    findings: &[Finding],
-    recurring: Option<&Recurring>,
-    limits: &[Limit],
-    advised: &Advised,
-) -> String {
+pub(crate) fn checked(item: &Checked) -> String {
+    let declaration = &item.declaration;
     let cost = cost_of(declaration.sizes().iter().map(String::as_str));
     let mut out = format!("{}\n", declaration.name());
-    for finding in findings {
+    for finding in &item.findings {
         let case = match (finding.case, declaration.mean()) {
             (Case::Average, Mean::Average) => "average",
             (Case::Average, Mean::Expected) => "expected",
@@ -101,23 +102,32 @@ pub(crate) fn function(
         );
         write(&mut out, case, &lines);
     }
+    for metric in &item.metrics {
+        let parts = metric.parts.len();
+        let lines: Vec<_> = metric
+            .parts
+            .iter()
+            .flat_map(|it| part(it, Case::Average, &cost, parts))
+            .collect();
+        write(&mut out, metric.metric.as_str(), &lines);
+    }
     let sizes = declaration.sizes().iter().map(String::as_str);
     let extra = format!("Δ{}", cost_of(sizes));
-    let recurring = recurring.map(|it| self::recurring(it, &extra));
+    let recurring = item.recurring.as_ref().map(|it| recurring(it, &extra));
     write(&mut out, "every", &recurring.unwrap_or_default());
-    let limits: Vec<_> = limits.iter().map(|it| limit(it, &cost)).collect();
+    let limits: Vec<_> = item.limits.iter().map(|it| limit(it, &cost)).collect();
     write(&mut out, "limits", &limits);
-    let problem = match &advised.problem {
+    let problem = match &item.advised.problem {
         Solved::Nothing => None,
         Solved::Best(call) => Some(format!("{call}, for which landaulet knows nothing faster")),
         Solved::Unknown(call) => Some(format!("{call}, of which landaulet knows nothing")),
     };
     write(&mut out, "solves", &Vec::from_iter(problem));
-    let faster: Vec<_> = advised.faster.iter().flat_map(faster).collect();
+    let faster: Vec<_> = item.advised.faster.iter().flat_map(faster).collect();
     write(&mut out, "faster", &faster);
-    let kept = advised.kept.iter();
+    let kept = item.advised.kept.iter();
     let kept = kept.map(|it| format!("{} on purpose: {}", it.callee(), it.reason()));
-    let stale = advised.stale.iter().map(Kept::callee);
+    let stale = item.advised.stale.iter().map(Kept::callee);
     let stale = stale.map(|it| format!("nothing faster is known now, so keep({it}) can go"));
     write(&mut out, "kept", &kept.chain(stale).collect::<Vec<_>>());
     out

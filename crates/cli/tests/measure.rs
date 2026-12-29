@@ -441,3 +441,32 @@ fn measure_with_batch_runs_in_single_process() {
     assert_eq!(parsed["outcome"], "holds");
     assert_eq!(parsed["functions"][0]["name"], "sum");
 }
+
+#[test]
+fn measure_with_cache_and_branch_metrics() {
+    let output = landaulet(&[
+        "--batch",
+        "--only",
+        "sum",
+        "--metric",
+        "branches",
+        "--metric",
+        "l1_misses",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", said(&output));
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["outcome"], "holds");
+    let metrics = parsed["functions"][0]["metrics"].as_array().unwrap();
+    let names: Vec<&str> = metrics
+        .iter()
+        .filter_map(|item| item["metric"].as_str())
+        .collect();
+    assert_eq!(names, vec!["l1_misses", "branches"]);
+    assert!(
+        metrics
+            .iter()
+            .all(|item| !item["parts"][0]["points"].as_array().unwrap().is_empty())
+    );
+}

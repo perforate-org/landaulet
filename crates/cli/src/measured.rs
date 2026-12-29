@@ -4,8 +4,11 @@ pub(crate) mod cargo;
 pub(crate) mod count;
 pub(crate) mod row;
 
+use std::collections::BTreeMap;
+
 use landaulet_core::{
-    Case, Declaration, End, MissingSize, Point, Ranged, Sizes, apart, beside, between, peaks, split,
+    Case, Declaration, End, Metric, MissingSize, Point, Ranged, Sizes, apart, beside, between,
+    peaks, split,
 };
 use landaulet_protocol::Function;
 
@@ -24,6 +27,8 @@ pub(crate) struct Measured {
     /// On its dearest inputs.
     pub(crate) worst: Vec<Point>,
     pub(crate) row: InARow,
+    /// Extra deterministic metrics measured on the average inputs.
+    pub(crate) metrics: BTreeMap<Metric, Vec<Point>>,
 }
 
 /// Measures every function given.
@@ -54,11 +59,13 @@ pub(crate) fn all(
     let mut measured = Vec::new();
     let mut cases = cases.into_iter().map(|series| series.points);
     for (function, _) in functions {
-        let (average, worst) = (cases.next(), cases.next());
+        let (average, worst) = (cases.next().unwrap_or_default(), cases.next());
+        let metrics = counting.metric_points(function, &average);
         measured.push(Measured {
-            average: average.unwrap_or_default(),
+            average,
             worst: worst.unwrap_or_default(),
             row: in_a_row(counting, function)?,
+            metrics,
         });
     }
     Ok(measured)

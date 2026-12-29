@@ -166,25 +166,34 @@ fn cut(points: &[Point], extra: &[Monomial]) -> Result<Vec<Piece>, MissingSize> 
     // The best cut of the first 0, 1, 2 ... measurements.
     let mut cuts = vec![Cut::default()];
     for end in 1..=points.len() {
-        let mut best: Option<Cut> = None;
-        for (start, before) in cuts.iter().enumerate() {
-            let len = end.saturating_sub(start);
-            if best
-                .as_ref()
-                .is_some_and(|best| before.cannot_beat(len, best))
-            {
-                continue;
-            }
-            let cut = before.and(points.get(start..end).unwrap_or_default(), extra)?;
-            let optimal = cut.is_optimal_single();
-            if best.as_ref().is_none_or(|best| cut.is_better_than(best)) {
-                best = Some(cut);
-            }
-            if optimal {
-                break;
-            }
-        }
-        cuts.extend(best);
+        cuts.extend(best_cut(&cuts, points, end, extra)?);
     }
     Ok(cuts.pop().unwrap_or_default().into_pieces())
+}
+
+fn best_cut(
+    cuts: &[Cut],
+    points: &[Point],
+    end: usize,
+    extra: &[Monomial],
+) -> Result<Option<Cut>, MissingSize> {
+    let mut best: Option<Cut> = None;
+    for (start, before) in cuts.iter().enumerate() {
+        let len = end.saturating_sub(start);
+        if best
+            .as_ref()
+            .is_some_and(|best| before.cannot_beat(len, best))
+        {
+            continue;
+        }
+        let cut = before.and(points.get(start..end).unwrap_or_default(), extra)?;
+        let optimal = cut.is_optimal_single();
+        if best.as_ref().is_none_or(|best| cut.is_better_than(best)) {
+            best = Some(cut);
+        }
+        if optimal {
+            break;
+        }
+    }
+    Ok(best)
 }

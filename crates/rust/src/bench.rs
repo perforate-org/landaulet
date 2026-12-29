@@ -101,55 +101,62 @@ impl<I: 'static> Bench<I> {
         let code = self.declared.code().map(str::to_owned);
         let described = described.written(code);
         let described = described.in_a_row(self.row.as_ref().map(|(row, _)| row.clone()));
-        let build = move |run: &landaulet_protocol::Run| {
-            let build = match run.case() {
-                Case::Average => None,
-                Case::Worst => self.worst.as_ref().map(|(_, build)| build),
-                Case::Amortized => self.row.as_ref().map(|(_, build)| build),
-            };
-            let build = build.unwrap_or(&self.input);
-            build(&Sizes::new(run.sizes().clone()))
-        };
-        let parts = std::rc::Rc::new((build, self.fresh, call));
-        let single = std::rc::Rc::clone(&parts);
-        let go = move |run: &landaulet_protocol::Run| {
-            let (build, fresh, call) = &*single;
-            let mut input = black_box(build(run));
-            rounds_loop(&mut input, run, &**fresh, call);
-        };
-        let go_batch = move |run: &landaulet_protocol::Run| {
-            let (build, fresh, call) = &*parts;
-            let mut input = black_box(build(run));
-            landaulet_batch_boundary(0);
-            rounds_loop(&mut input, run, &**fresh, call);
-            landaulet_batch_boundary(1);
-            drop(input);
-        };
         Measured {
             described,
-            go: Box::new(go),
-            go_batch: Box::new(go_batch),
+            runner: Box::new(Task { bench: self, call }),
         }
     }
 }
 
-#[inline]
-fn rounds_loop<I, R>(
-    input: &mut I,
-    run: &landaulet_protocol::Run,
-    fresh: &dyn Fn(&mut I),
-    call: &impl Fn(&mut I) -> R,
-) {
-    for _ in 0..run.rounds() {
-        fresh(input);
-        match run.part() {
-            Part::Fresh => {
-                black_box(&mut *input);
-            }
-            Part::Work => {
-                black_box(call(black_box(&mut *input)));
+trait Runner {
+    fn go(&self, run: &landaulet_protocol::Run);
+    fn go_batch(&self, run: &landaulet_protocol::Run);
+}
+
+struct Task<I, F> {
+    bench: Bench<I>,
+    call: F,
+}
+
+impl<I, R, F: Fn(&mut I) -> R> Task<I, F> {
+    fn build(&self, run: &landaulet_protocol::Run) -> I {
+        let build = match run.case() {
+            Case::Average => None,
+            Case::Worst => self.bench.worst.as_ref().map(|(_, build)| build),
+            Case::Amortized => self.bench.row.as_ref().map(|(_, build)| build),
+        };
+        let build = build.unwrap_or(&self.bench.input);
+        build(&Sizes::new(run.sizes().clone()))
+    }
+
+    #[inline]
+    fn rounds(&self, input: &mut I, run: &landaulet_protocol::Run) {
+        for _ in 0..run.rounds() {
+            (self.bench.fresh)(input);
+            match run.part() {
+                Part::Fresh => {
+                    black_box(&mut *input);
+                }
+                Part::Work => {
+                    black_box((self.call)(black_box(&mut *input)));
+                }
             }
         }
+    }
+}
+
+impl<I, R, F: Fn(&mut I) -> R> Runner for Task<I, F> {
+    fn go(&self, run: &landaulet_protocol::Run) {
+        let mut input = black_box(self.build(run));
+        self.rounds(&mut input, run);
+    }
+
+    fn go_batch(&self, run: &landaulet_protocol::Run) {
+        let mut input = black_box(self.build(run));
+        landaulet_batch_boundary(0);
+        self.rounds(&mut input, run);
+        landaulet_batch_boundary(1);
+        drop(input);
     }
 }
 
@@ -162,8 +169,7 @@ fn landaulet_batch_boundary(edge: usize) {
 /// A function that a [`Suite`](crate::Suite) can run.
 pub struct Measured {
     described: Function,
-    go: Box<dyn Fn(&landaulet_protocol::Run)>,
-    go_batch: Box<dyn Fn(&landaulet_protocol::Run)>,
+    runner: Box<dyn Runner>,
 }
 
 impl Measured {
@@ -172,11 +178,11 @@ impl Measured {
     }
 
     pub(crate) fn go(&self, run: &landaulet_protocol::Run) {
-        (self.go)(run);
+        self.runner.go(run);
     }
 
     pub(crate) fn go_batch(&self, run: &landaulet_protocol::Run) {
-        (self.go_batch)(run);
+        self.runner.go_batch(run);
     }
 }
 

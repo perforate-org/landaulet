@@ -19,8 +19,7 @@ impl Order {
     /// Whether a cost of this order stays below some multiple of one of the order `bound`.
     ///
     /// It holds for sizes that are large enough, all of them together: `n + n * m` is within
-    /// `n * m`, though not where `m` is 0. With more than two sizes it may be within and not be told
-    /// so, as `n * m * k` is within `n^3 + m^3 + k^3`.
+    /// `n * m`, though not where `m` is 0, and `n * m * k` is within `n^3 + m^3 + k^3`.
     #[must_use]
     pub fn is_within(&self, bound: &Self) -> bool {
         let bound: Vec<_> = bound.0.iter().collect();
@@ -28,14 +27,9 @@ impl Order {
     }
 }
 
-/// Whether the sum of two of `terms` grows at least as fast as `term`. For powers of two sizes no
-/// more than two are ever needed: how fast terms grow makes a plane, and what a sum covers there has
-/// straight edges, each from one term to another.
+/// Whether some convex combination of `terms` grows at least as fast as `term` in every size.
 fn covers(terms: &[&Monomial], term: &Monomial) -> bool {
-    let mut pairs = terms
-        .iter()
-        .flat_map(|one| terms.iter().map(move |other| (one, other)));
-    pairs.any(|(one, other)| term.is_within_both(one, other))
+    term.is_within_sum(terms)
 }
 
 impl FromIterator<Monomial> for Order {

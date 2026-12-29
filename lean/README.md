@@ -20,8 +20,9 @@ What the proofs do not say:
 
 - That the Rust code does what the rules say. The definitions here are written after it, and each names
   the function that it stands for. The tests in `crates/core/tests` compare the code itself with values.
-- That `is_within` finds every order that is within another if there is more than one size. For powers
-  of two sizes a random test compares it with the values; for three it is known not to.
+- That `is_within` finds every order that is within another if there is more than one size. For
+  powers of two sizes a random test compares it with the values, and for three or more sizes tests
+  check convex-hull containment; the completeness proof (`is_within_finds_all`) is for one size.
 - Anything about a program that is measured. That a function costs `O(n)` is found from measurements,
   which no proof can replace.
 

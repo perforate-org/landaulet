@@ -81,6 +81,35 @@ fn a_mean_of_two_terms_is_within_their_sum() {
 }
 
 #[test]
+fn a_mean_of_many_terms_is_within_their_sum() {
+    for (term, sum, is_within) in [
+        ("n * m * k", "n^3 + m^3 + k^3", true),
+        ("n * m * k * log2(n)", "n^3 + m^3 + k^3", false),
+        ("n * m * k * log2(n)", "n^3 * log2(n)^3 + m^3 + k^3", true),
+        ("n * m * k * log2(n)", "n^3 * log2(n)^2 + m^3 + k^3", false),
+        (
+            "n * m * k * log2(n) * log2(m)",
+            "n^4 + m^3 * log2(m)^3 + k^3",
+            true,
+        ),
+        ("n^2 * m * k", "n^4 + m^4 + k^4", true),
+        ("n^2 * m * k", "n^3 + m^3 + k^3", false),
+        ("a * b * c * d", "a^4 + b^4 + c^4 + d^4", true),
+        ("a * b * c * d", "a^3 + b^4 + c^4 + d^4", false),
+    ] {
+        assert_eq!(
+            order(term).is_within(&order(sum)),
+            is_within,
+            "{term} within {sum}"
+        );
+    }
+    assert_eq!(
+        order("n^3 + m^3 + k^3 + n * m * k"),
+        order("n^3 + m^3 + k^3")
+    );
+}
+
+#[test]
 fn the_order_is_what_outgrows_the_rest() {
     assert_eq!(
         order("9 * n * log2(n) + 100 * n + 14").to_string(),

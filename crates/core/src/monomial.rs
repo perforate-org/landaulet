@@ -1,10 +1,13 @@
 //! One term of a cost without its coefficient: `n * log2(n)`, `m * n`, `1`.
 
+mod hull;
 mod mean;
+mod simplex;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
+use hull::Dimension;
 use mean::{Growing, reaches};
 
 use crate::sizes::{MissingSize, Sizes};
@@ -107,6 +110,32 @@ impl Monomial {
             other: other.power_of(name),
         });
         reaches(&sizes.collect::<Vec<_>>())
+    }
+
+    /// Whether a convex combination of `terms` grows at least as fast as this in every size.
+    ///
+    /// For at most two sizes (or two terms), pairwise checks are already complete; for three or
+    /// more sizes and terms, this falls back to linear programming over the convex hull.
+    #[must_use]
+    pub(crate) fn is_within_sum(&self, terms: &[&Self]) -> bool {
+        let mut pairs = terms
+            .iter()
+            .flat_map(|one| terms.iter().map(move |other| (one, other)));
+        if pairs.any(|(one, other)| self.is_within_both(one, other)) {
+            return true;
+        }
+        if self.0.len() <= 2 || terms.len() <= 2 {
+            return false;
+        }
+        let dimensions: Vec<_> = self
+            .0
+            .iter()
+            .map(|(name, &term)| Dimension {
+                term,
+                terms: terms.iter().map(|other| other.power_of(name)).collect(),
+            })
+            .collect();
+        hull::reaches(&dimensions)
     }
 
     /// The term's value at the sizes given.

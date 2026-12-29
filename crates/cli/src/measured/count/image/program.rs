@@ -8,14 +8,33 @@ use object::{
     SymbolKind, elf,
 };
 
+use super::aarch64;
+
 /// The most bytes of data to look at for one address.
 const MOST: usize = 1 << 20;
 
 /// The bytes of an address.
 const POINTER: usize = 8;
 
-/// A program for x86-64 with the names of its functions.
+/// Supported native instruction set architectures.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arch {
+    X86_64,
+    AArch64,
+}
+
+impl Arch {
+    fn relative_reloc(self) -> u32 {
+        match self {
+            Self::X86_64 => elf::R_X86_64_RELATIVE,
+            Self::AArch64 => elf::R_AARCH64_RELATIVE,
+        }
+    }
+}
+
+/// A program for x86-64 or `AArch64` with the names of its functions.
 pub(super) struct Program {
+    arch: Arch,
     sections: Vec<Section>,
     /// By where they start.
     functions: BTreeMap<u64, Function>,
@@ -95,10 +114,15 @@ impl Program {
     /// None if it is no such program.
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
         let file = object::File::parse(bytes).ok()?;
-        if file.architecture() != object::Architecture::X86_64 {
+        let arch = if file.architecture() == object::Architecture::X86_64 {
+            Arch::X86_64
+        } else if file.architecture() == object::Architecture::Aarch64 {
+            Arch::AArch64
+        } else {
             return None;
-        }
+        };
         let mut program = Self {
+            arch,
             sections: sections(&file)?,
             functions: BTreeMap::new(),
             named: BTreeMap::new(),
@@ -130,6 +154,7 @@ impl Program {
 
     fn read_pointers(&mut self, file: &object::File<'_>) -> Option<()> {
         let names = file.dynamic_symbol_table();
+        let relative = self.arch.relative_reloc();
         for (at, relocation) in file.dynamic_relocations().into_iter().flatten() {
             if let object::RelocationTarget::Symbol(index) = relocation.target() {
                 let symbol = names.as_ref()?.symbol_by_index(index).ok()?;
@@ -137,7 +162,7 @@ impl Program {
                 self.imports.insert(at, name);
             } else if matches!(
                 relocation.flags(),
-                RelocationFlags::Elf { r_type } if r_type == elf::R_X86_64_RELATIVE
+                RelocationFlags::Elf { r_type } if r_type == relative
             ) {
                 let to = u64::try_from(relocation.addend()).ok()?;
                 self.pointers.insert(at, to);
@@ -151,11 +176,19 @@ impl Program {
         let mut starts = Vec::new();
         for section in &self.sections {
             if let Holds::Code(bytes) = &section.holds {
-                let decoder = Decoder::with_ip(64, bytes, section.from, DecoderOptions::NONE);
-                let reads = decoder
-                    .into_iter()
-                    .filter(Instruction::is_ip_rel_memory_operand);
-                starts.extend(reads.map(|it| it.ip_rel_memory_address()));
+                match self.arch {
+                    Arch::X86_64 => {
+                        let decoder =
+                            Decoder::with_ip(64, bytes, section.from, DecoderOptions::NONE);
+                        let reads = decoder
+                            .into_iter()
+                            .filter(Instruction::is_ip_rel_memory_operand);
+                        starts.extend(reads.map(|it| it.ip_rel_memory_address()));
+                    }
+                    Arch::AArch64 => {
+                        starts.extend(aarch64::data_starts(bytes, section.from, MOST));
+                    }
+                }
             }
         }
         self.starts.extend(starts);
@@ -167,12 +200,16 @@ impl Program {
         starts.filter_map(|start| Some((*start, self.functions.get(start)?.to)))
     }
 
-    fn instruction(&self, at: u64) -> Option<(&[u8], Decoder<'_>, Instruction)> {
+    fn code_slice(&self, at: u64) -> Option<&[u8]> {
         let (section, offset) = self.section(at)?;
         let Holds::Code(bytes) = &section.holds else {
             return None;
         };
-        let bytes = bytes.get(offset..)?;
+        bytes.get(offset..)
+    }
+
+    fn instruction(&self, at: u64) -> Option<(&[u8], Decoder<'_>, Instruction)> {
+        let bytes = self.code_slice(at)?;
         let mut decoder = Decoder::with_ip(64, bytes, at, DecoderOptions::NONE);
         let is = decoder.decode();
         let bytes = bytes.get(..is.len())?;
@@ -181,6 +218,27 @@ impl Program {
 
     /// The instruction at an address.
     pub(super) fn step(&self, at: u64) -> Option<Step> {
+        match self.arch {
+            Arch::X86_64 => self.step_x86_64(at),
+            Arch::AArch64 => self.step_aarch64(at),
+        }
+    }
+
+    fn step_aarch64(&self, at: u64) -> Option<Step> {
+        let decoded = aarch64::step(self.code_slice(at)?, at, MOST)?;
+        let targets = decoded
+            .targets
+            .into_iter()
+            .map(|(target, size)| Target { at: target, size })
+            .collect();
+        Some(Step {
+            bytes: decoded.bytes,
+            targets,
+            next: decoded.next,
+        })
+    }
+
+    fn step_x86_64(&self, at: u64) -> Option<Step> {
         let (bytes, decoder, is) = self.instruction(at)?;
         let offsets = decoder.get_constant_offsets(&is);
         let mut bytes = bytes.to_vec();
@@ -237,6 +295,13 @@ impl Program {
     /// Where the code between the functions leads, which jumps to the address that is written
     /// there: to a function of another file.
     fn leads_to(&self, mut at: u64) -> Option<Target> {
+        if self.arch == Arch::AArch64 {
+            let got = aarch64::plt_target(self.code_slice(at)?, at)?;
+            return Some(Target {
+                at: got,
+                size: POINTER,
+            });
+        }
         for _ in 0..3 {
             let (_, _, is) = self.instruction(at)?;
             if is.mnemonic() == Mnemonic::Jmp && is.is_ip_rel_memory_operand() {

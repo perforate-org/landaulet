@@ -23,8 +23,8 @@ measure  counts the instructions of the driver's functions with Valgrind, and fa
   --guess COMMAND  runs COMMAND to learn which known problem a function solves whose name does not
                    tell. It is given the function's code: see the README
   --format FORMAT  writes the result as `text` (default), `json` or `sarif`
-  --metric NAME    also measures a Callgrind metric (`l1_misses`, `ll_misses`, `branches`,
-                   `mispredicts`); repeatable
+  --metric NAME    also measures a metric (`l1_misses`, `ll_misses`, `branches`, `mispredicts`,
+                   `space`, `allocs`); repeatable
   --anew           counts again what did not change since it was counted
   --batch          measures several sizes per Valgrind process when the driver supports `batch`
   --no-batch       spawns a fresh Valgrind process for every run
@@ -249,7 +249,7 @@ impl Measure {
             "--format" => self.format = Format::read(&value).ok_or(USAGE)?,
             "--metric" => {
                 let metric = Metric::parse(&value)
-                    .filter(|metric| Metrics::is_callgrind(*metric))
+                    .filter(|metric| Metrics::is_supported(*metric))
                     .ok_or(USAGE)?;
                 self.metrics.insert(metric);
             }

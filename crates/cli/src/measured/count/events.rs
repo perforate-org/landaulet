@@ -4,11 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use landaulet_core::Metric;
 
-/// Extra Callgrind metrics requested alongside instruction counts.
+/// Extra deterministic metrics requested alongside instruction counts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Metrics(BTreeSet<Metric>);
 
 impl Metrics {
+    /// Whether any built-in Valgrind backend (Callgrind or DHAT) can measure `metric`.
+    pub(crate) fn is_supported(metric: Metric) -> bool {
+        Self::is_callgrind(metric) || Self::is_dhat(metric)
+    }
+
     /// Whether Callgrind can measure `metric` directly.
     pub(crate) fn is_callgrind(metric: Metric) -> bool {
         matches!(
@@ -17,24 +22,39 @@ impl Metrics {
         )
     }
 
-    /// Adds a metric if Callgrind supports it.
+    /// Whether Valgrind DHAT measures `metric`.
+    pub(crate) fn is_dhat(metric: Metric) -> bool {
+        matches!(metric, Metric::Space | Metric::Allocs)
+    }
+
+    /// Adds a metric if supported by Callgrind or DHAT.
     pub(crate) fn insert(&mut self, metric: Metric) {
-        if Self::is_callgrind(metric) {
+        if Self::is_supported(metric) {
             self.0.insert(metric);
         }
     }
 
-    /// Whether any extra Callgrind metrics are enabled.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// Whether any extra Callgrind simulation metric is enabled.
+    pub(crate) fn has_callgrind(&self) -> bool {
+        self.0.iter().copied().any(Self::is_callgrind)
+    }
+
+    /// Whether any DHAT heap metric (`space` or `allocs`) is enabled.
+    pub(crate) fn has_dhat(&self) -> bool {
+        self.0.iter().copied().any(Self::is_dhat)
+    }
+
+    /// Whether `metric` is enabled.
+    pub(crate) fn contains(&self, metric: Metric) -> bool {
+        self.0.contains(&metric)
     }
 
     /// The enabled Callgrind metrics in canonical order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = Metric> + '_ {
-        self.0.iter().copied()
+    pub(crate) fn callgrind_iter(&self) -> impl Iterator<Item = Metric> + '_ {
+        self.0.iter().copied().filter(|m| Self::is_callgrind(*m))
     }
 
-    /// Extra Valgrind Callgrind flags needed to collect these metrics.
+    /// Extra Valgrind Callgrind flags needed to collect the Callgrind metrics.
     pub(super) fn callgrind_args(&self) -> Vec<&'static str> {
         let mut args = Vec::new();
         if self.0.contains(&Metric::L1Misses) || self.0.contains(&Metric::LlMisses) {

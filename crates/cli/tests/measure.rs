@@ -470,3 +470,36 @@ fn measure_with_cache_and_branch_metrics() {
             .all(|item| !item["parts"][0]["points"].as_array().unwrap().is_empty())
     );
 }
+
+#[test]
+fn measure_with_dhat_space_and_allocs_metrics() {
+    let output = landaulet(&[
+        "--batch",
+        "--only",
+        "longest_increasing_subsequence",
+        "--metric",
+        "space",
+        "--metric",
+        "allocs",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", said(&output));
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["outcome"], "holds");
+    let metrics = parsed["functions"][0]["metrics"].as_array().unwrap();
+    let names: Vec<&str> = metrics
+        .iter()
+        .filter_map(|item| item["metric"].as_str())
+        .collect();
+    assert_eq!(names, vec!["space", "allocs"]);
+    // `longest_increasing_subsequence` allocates one `Vec<usize>` of length `n` per call.
+    let space_points = metrics[0]["parts"][0]["points"].as_array().unwrap();
+    let alloc_points = metrics[1]["parts"][0]["points"].as_array().unwrap();
+    assert!(!space_points.is_empty());
+    assert!(
+        alloc_points
+            .iter()
+            .all(|p| (p["cost"].as_f64().unwrap() - 1.0).abs() < 1e-6)
+    );
+}

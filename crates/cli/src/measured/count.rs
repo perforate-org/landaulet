@@ -1,6 +1,7 @@
 //! Counting the instructions of a driver's runs.
 
 mod batch;
+mod dhat;
 mod events;
 mod history;
 mod image;
@@ -59,7 +60,7 @@ pub(crate) struct Counting<'a> {
     past: Past,
     /// Optional Callgrind `--dump-before` symbol advertised by the driver for `batch` mode.
     batch_marker: Option<String>,
-    /// Extra Callgrind metrics (cache/branch simulation) requested for this invocation.
+    /// Extra deterministic metrics (Callgrind cache/branch and DHAT heap) requested.
     metrics: Metrics,
     /// The runs counted: sums of calls in a row all start from the same.
     counted: Mutex<BTreeMap<Vec<String>, Counts>>,
@@ -104,12 +105,12 @@ impl Driver {
         let batch_marker = use_batch
             .then(|| description.batch_marker().map(str::to_owned))
             .flatten();
-        // When extra cache/branch metrics are requested, measure anew so the extra counters are
-        // collected rather than served from the instruction-only cache.
-        let past_before = if metrics.is_empty() {
-            before
-        } else {
+        // When extra Callgrind cache/branch metrics are requested, measure anew so the extra
+        // counters are collected rather than served from the instruction-only cache.
+        let past_before = if metrics.has_callgrind() {
             Before::Forgotten
+        } else {
+            before
         };
         Ok(Counting {
             driver: self,
@@ -158,25 +159,36 @@ impl Counting<'_> {
 
     /// Keeps what was counted for the next time.
     pub(crate) fn keep(&self) -> std::io::Result<()> {
-        if !self.metrics.is_empty() {
+        if self.metrics.has_callgrind() {
             return Ok(());
         }
         self.past.close()
     }
 
-    /// Extracts per-call points for every enabled Callgrind metric from the runs already counted
-    /// for `function`'s average points.
+    /// Collects per-call points for every enabled Callgrind and DHAT metric at `average` sizes.
     pub(crate) fn metric_points(
         &self,
         function: &Function,
         average: &[Point],
+    ) -> Result<BTreeMap<Metric, Vec<Point>>, String> {
+        let mut by_metric = self.callgrind_metric_points(function, average);
+        if self.metrics.has_dhat() && !average.is_empty() {
+            self.collect_dhat_points(function, average, &mut by_metric)?;
+        }
+        Ok(by_metric)
+    }
+
+    fn callgrind_metric_points(
+        &self,
+        function: &Function,
+        average: &[Point],
     ) -> BTreeMap<Metric, Vec<Point>> {
-        if self.metrics.is_empty() {
+        if !self.metrics.has_callgrind() {
             return BTreeMap::new();
         }
         let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
         let mut by_metric = BTreeMap::new();
-        for metric in self.metrics.iter() {
+        for metric in self.metrics.callgrind_iter() {
             let mut points = Vec::new();
             for point in average {
                 let job = Job::Call(function, Case::Average, point.sizes().clone());
@@ -193,6 +205,39 @@ impl Counting<'_> {
             }
         }
         by_metric
+    }
+
+    fn collect_dhat_points(
+        &self,
+        function: &Function,
+        average: &[Point],
+        by_metric: &mut BTreeMap<Metric, Vec<Point>>,
+    ) -> Result<(), String> {
+        let target = dhat::Target {
+            program: &self.driver.program,
+            arguments: &self.driver.arguments,
+            copying: COPYING,
+        };
+        let measured = at_once(average, |point| {
+            dhat::measure(&target, function, point.sizes())
+        })?;
+        if self.metrics.contains(Metric::Space) {
+            let points = average
+                .iter()
+                .zip(&measured)
+                .map(|(point, &(bytes, _))| Point::new(point.sizes().clone(), bytes))
+                .collect();
+            by_metric.insert(Metric::Space, points);
+        }
+        if self.metrics.contains(Metric::Allocs) {
+            let points = average
+                .iter()
+                .zip(&measured)
+                .map(|(point, &(_, blocks))| Point::new(point.sizes().clone(), blocks))
+                .collect();
+            by_metric.insert(Metric::Allocs, points);
+        }
+        Ok(())
     }
 
     /// The event counts of a whole run of the program, the same for every run of a program that

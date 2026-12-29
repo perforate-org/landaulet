@@ -139,6 +139,14 @@ impl Cut {
         min_rank > (best.without, best.pieces.len())
     }
 
+    fn is_optimal_single(&self) -> bool {
+        self.without == 0 && self.pieces.len() == 1
+    }
+
+    fn into_pieces(self) -> Vec<Piece> {
+        self.pieces
+    }
+
     fn is_better_than(&self, other: &Self) -> bool {
         let rank = |cut: &Self| (cut.without, cut.pieces.len());
         let by_error = || self.error.total_cmp(&other.error);
@@ -168,7 +176,7 @@ fn cut(points: &[Point], extra: &[Monomial]) -> Result<Vec<Piece>, MissingSize> 
                 continue;
             }
             let cut = before.and(points.get(start..end).unwrap_or_default(), extra)?;
-            let optimal = cut.without == 0 && cut.pieces.len() == 1;
+            let optimal = cut.is_optimal_single();
             if best.as_ref().is_none_or(|best| cut.is_better_than(best)) {
                 best = Some(cut);
             }
@@ -178,5 +186,5 @@ fn cut(points: &[Point], extra: &[Monomial]) -> Result<Vec<Piece>, MissingSize> 
         }
         cuts.extend(best);
     }
-    Ok(cuts.pop().unwrap_or_default().pieces)
+    Ok(cuts.pop().unwrap_or_default().into_pieces())
 }

@@ -33,7 +33,7 @@ count
 
 `count` spends 97% of its instructions in `look`. The rest is 3 for each element and 33 once.
 
-This is a prototype: names and formats may change.
+This is a prototype: names and formats may change. See [`ROADMAP.md`](ROADMAP.md) for planned directions.
 
 ## Try it
 

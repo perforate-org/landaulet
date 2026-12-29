@@ -69,12 +69,22 @@
 //! ```
 //!
 //! `landaulet measure -- path/to/driver` then measures it.
+//!
+//! With `default-features = false`, the crate is `#![no_std]` (no `alloc` required) and exposes
+//! [`cost`], [`of`], [`Declared`], and [`Constant`] so `no_std` libraries can annotate functions
+//! directly.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
+#[cfg(feature = "std")]
 mod bench;
 mod declared;
+#[cfg(feature = "std")]
 mod points;
+#[cfg(feature = "std")]
 mod suite;
 
+#[cfg(feature = "std")]
 pub use bench::{Bench, Measured};
 pub use declared::{Constant, Declared};
 /// Declares what a function costs: see the [crate](self).
@@ -82,5 +92,7 @@ pub use landaulet_macros::cost;
 /// The [`Declared`] cost of a function that has the [`cost`] attribute: `of!(look)`,
 /// `of!(Table::get)`.
 pub use landaulet_macros::of;
+#[cfg(feature = "std")]
 pub use points::{Points, Sizes};
+#[cfg(feature = "std")]
 pub use suite::Suite;

@@ -1,5 +1,6 @@
 //! What functions cost, measured where it says the most.
 
+pub(crate) mod cargo;
 pub(crate) mod count;
 pub(crate) mod row;
 

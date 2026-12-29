@@ -4,10 +4,12 @@ use std::path::PathBuf;
 
 use crate::Failure;
 use crate::advice::guesser::Guesser;
+use crate::measured::cargo::{CargoTarget, TargetKind};
 use crate::measured::count::{Before, Driver};
 
 const USAGE: &str = "usage:
-  landaulet measure [--record FILE | --against FILE] [--only NAME] [--guess COMMAND] [--format FORMAT] [--anew] -- DRIVER [ARGUMENT ...]
+  landaulet measure [OPTIONS] -- DRIVER [ARGUMENT ...]
+  landaulet measure [OPTIONS] (--example NAME | --bin NAME) [--package PKG] [--profile PROFILE]
   landaulet fit [--format text|json] TABLE
   landaulet report [--against BASE.json] [--output FILE] REPORT.json
 
@@ -20,6 +22,10 @@ measure  counts the instructions of the driver's functions with Valgrind, and fa
                    tell. It is given the function's code: see the README
   --format FORMAT  writes the result as `text` (default), `json` or `sarif`
   --anew           counts again what did not change since it was counted
+  --example NAME   builds and measures a Cargo example (release profile by default)
+  --bin NAME       builds and measures a Cargo binary (release profile by default)
+  --package PKG    package containing the Cargo target
+  --profile NAME   Cargo profile to build with instead of `release`
 fit      fits a formula to each function of a tab-separated table: the function, its sizes and
          last its cost, under a line that names the columns
   --format FORMAT  writes the result as `text` (default) or `json`
@@ -60,9 +66,24 @@ pub(crate) struct Report {
     pub(crate) output: Option<PathBuf>,
 }
 
+/// How to obtain the driver executable to measure.
+pub(crate) enum Source {
+    Driver(Driver),
+    Cargo(CargoTarget),
+}
+
+impl Source {
+    pub(crate) fn driver(&self) -> Result<Driver, Failure> {
+        match self {
+            Self::Driver(driver) => Ok(driver.clone()),
+            Self::Cargo(target) => target.build(),
+        }
+    }
+}
+
 /// What to measure and what to do with the costs.
 pub(crate) struct Measure {
-    pub(crate) driver: Driver,
+    pub(crate) source: Source,
     pub(crate) file: Option<File>,
     pub(crate) only: Option<String>,
     pub(crate) guesser: Option<Guesser>,
@@ -78,6 +99,11 @@ pub(crate) enum File {
 
 impl Command {
     pub(crate) fn from_args(args: &[String]) -> Result<Self, Failure> {
+        // When invoked as `cargo landaulet ...`, Cargo passes `"landaulet"` as the first argument.
+        let args = match args.first().map(String::as_str) {
+            Some("landaulet") => args.get(1..).unwrap_or_default(),
+            _ => args,
+        };
         let mut args = args.iter().cloned();
         match args.next().as_deref() {
             Some("measure") => Ok(Self::Measure(Measure::from_args(args)?)),
@@ -124,36 +150,94 @@ fn report_args(mut args: impl Iterator<Item = String>) -> Result<Report, Failure
     })
 }
 
+#[derive(Default)]
+struct CargoSpec {
+    target: Option<(TargetKind, String)>,
+    package: Option<String>,
+    profile: Option<String>,
+}
+
+impl CargoSpec {
+    fn take_option(&mut self, option: &str, value: String) -> bool {
+        match option {
+            "--example" if self.target.is_none() => {
+                self.target = Some((TargetKind::Example, value));
+                true
+            }
+            "--bin" if self.target.is_none() => {
+                self.target = Some((TargetKind::Bin, value));
+                true
+            }
+            "--package" | "-p" if self.package.is_none() => {
+                self.package = Some(value);
+                true
+            }
+            "--profile" if self.profile.is_none() => {
+                self.profile = Some(value);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.target.is_none() && self.package.is_none() && self.profile.is_none()
+    }
+
+    fn into_target(self) -> Option<CargoTarget> {
+        let (kind, name) = self.target?;
+        Some(CargoTarget::new(kind, name, self.package, self.profile))
+    }
+}
+
 impl Measure {
     fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Failure> {
-        let (mut file, mut only, mut guesser) = (None, None, None);
-        let (mut before, mut format) = (Before::Used, Format::Text);
-        loop {
-            let option = args.next().ok_or(USAGE)?;
+        let mut measure = Self {
+            source: Source::Driver(Driver::new(String::new(), Vec::new())),
+            file: None,
+            only: None,
+            guesser: None,
+            before: Before::Used,
+            format: Format::Text,
+        };
+        let mut cargo = CargoSpec::default();
+        let mut explicit_driver = None;
+        while let Some(option) = args.next() {
             if option == "--" {
+                let program = args.next().ok_or(USAGE)?;
+                explicit_driver = Some(Driver::new(program, args.collect()));
                 break;
             }
             if option == "--anew" {
-                before = Before::Forgotten;
+                measure.before = Before::Forgotten;
                 continue;
             }
             let value = args.next().ok_or(USAGE)?;
-            match option.as_str() {
-                "--record" if file.is_none() => file = Some(File::Record(value.into())),
-                "--against" if file.is_none() => file = Some(File::Against(value.into())),
-                "--only" => only = Some(value),
-                "--guess" => guesser = Some(Guesser::new(&value).ok_or(USAGE)?),
-                "--format" => format = Format::read(&value).ok_or(USAGE)?,
-                _ => return Err(USAGE.into()),
+            if !cargo.take_option(&option, value.clone()) {
+                measure.take_option(&option, value)?;
             }
         }
-        Ok(Self {
-            driver: Driver::new(args.next().ok_or(USAGE)?, args.collect()),
-            file,
-            only,
-            guesser,
-            before,
-            format,
-        })
+        measure.source = resolve_source(explicit_driver, cargo)?;
+        Ok(measure)
+    }
+
+    fn take_option(&mut self, option: &str, value: String) -> Result<(), Failure> {
+        match option {
+            "--record" if self.file.is_none() => self.file = Some(File::Record(value.into())),
+            "--against" if self.file.is_none() => self.file = Some(File::Against(value.into())),
+            "--only" => self.only = Some(value),
+            "--guess" => self.guesser = Some(Guesser::new(&value).ok_or(USAGE)?),
+            "--format" => self.format = Format::read(&value).ok_or(USAGE)?,
+            _ => return Err(USAGE.into()),
+        }
+        Ok(())
+    }
+}
+
+fn resolve_source(explicit: Option<Driver>, cargo: CargoSpec) -> Result<Source, Failure> {
+    match explicit {
+        Some(driver) if cargo.is_empty() => Ok(Source::Driver(driver)),
+        None => Ok(Source::Cargo(cargo.into_target().ok_or(USAGE)?)),
+        Some(_) => Err(USAGE.into()),
     }
 }

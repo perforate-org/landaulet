@@ -404,3 +404,31 @@ fn renders_html_svg_report() {
     assert!(html.contains("+10.0%"), "expected delta table row");
     assert!(html.contains("cached_fn"), "expected unchanged summary");
 }
+
+#[test]
+fn cargo_subcommand_builds_and_measures_example() {
+    let tool = Path::new(env!("CARGO_BIN_EXE_cargo-landaulet"));
+    let output = Command::new(tool)
+        .args([
+            "landaulet",
+            "measure",
+            "--anew",
+            "--only",
+            "sum",
+            "--format",
+            "json",
+            "--example",
+            "driver",
+            "--package",
+            "landaulet-cli",
+            "--profile",
+            "dev",
+        ])
+        .env("XDG_CACHE_HOME", file("cache-cargo"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", said(&output));
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["outcome"], "holds");
+    assert_eq!(parsed["functions"][0]["name"], "sum");
+}

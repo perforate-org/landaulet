@@ -59,6 +59,12 @@ cargo install --locked --git https://github.com/perforate-org/landaulet landaule
 cargo add --git https://github.com/perforate-org/landaulet landaulet
 ```
 
+Once installed, `cargo landaulet` can also build and measure a Cargo example or binary directly:
+
+```sh
+cargo landaulet measure --example lookup
+```
+
 The attribute changes nothing in the function: only the driver reads it. A library that wants no
 new dependency can leave its functions as they are and declare their costs in the driver, with
 `Declared::new("Graph::degree", "1, worst: ?")`.

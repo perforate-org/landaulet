@@ -17,7 +17,8 @@ use crate::{Failure, measured, report};
 
 /// Measures a driver's functions and reports what they cost.
 pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
-    let description = measure.driver.describe()?;
+    let driver = measure.source.driver()?;
+    let description = driver.describe()?;
     let (recorded, mut record) = records(measure)?;
     let mut known = Known::default();
     let library = Record::of_language(description.language())?;
@@ -26,7 +27,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     }
     let advisor = Advisor::of_language(description.language())?;
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
-    let counting = measure.driver.counting(&description, measure.before)?;
+    let counting = driver.counting(&description, measure.before)?;
     let measured = measured::all(&counting, &functions)?;
     if let Err(error) = counting.keep() {
         eprintln!("what was counted is not kept for the next time: {error}");

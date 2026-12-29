@@ -44,6 +44,7 @@ impl Advisor {
         let written: Vec<Written> = match language {
             "rust" => serde_json::from_str(include_str!("../../advice/rust.json"))?,
             "python" => serde_json::from_str(include_str!("../../advice/python.json"))?,
+            "cpp" => serde_json::from_str(include_str!("../../advice/cpp.json"))?,
             _ => Vec::new(),
         };
         let rules = written.into_iter().map(|written| {
@@ -154,7 +155,7 @@ mod tests {
 
     #[test]
     fn bundled_language_advice_loads() {
-        for language in ["rust", "python"] {
+        for language in ["rust", "python", "cpp"] {
             let advisor = Advisor::of_language(language);
             assert!(advisor.is_ok(), "{language} advice failed to load");
             assert!(

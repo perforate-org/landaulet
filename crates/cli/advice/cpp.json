@@ -1,0 +1,51 @@
+[
+  {
+    "many": "m * std::find(n)",
+    "instead": "n * std::unordered_map::insert(n) + m * std::unordered_map::find(n)",
+    "how": "put the elements in a std::unordered_map or std::unordered_set once and look each up there",
+    "if": "all the calls search the same elements",
+    "bound": "expected"
+  },
+  {
+    "many": "m * std::find(n)",
+    "instead": "std::sort(n) + m * std::binary_search(n)",
+    "how": "sort the elements once and use std::binary_search",
+    "if": "all the calls search the same elements, which have an order"
+  },
+  {
+    "many": "m * std::sort(n)",
+    "instead": "std::sort(n)",
+    "how": "sort once",
+    "if": "the elements are the same each time"
+  },
+  {
+    "many": "m * std::sort(n)",
+    "instead": "n * std::push_heap(n) + m * std::push_heap(n) + m * std::pop_heap(n)",
+    "how": "keep the elements in a std::priority_queue or binary heap",
+    "if": "only the greatest or least is wanted each time"
+  },
+  {
+    "many": "m * std::stable_sort(n)",
+    "instead": "std::stable_sort(n)",
+    "how": "sort once",
+    "if": "the elements are the same each time"
+  },
+  {
+    "many": "m * std::vector::erase(n)",
+    "instead": "m * std::deque::pop_front(n)",
+    "how": "use std::deque",
+    "if": "the elements are erased at the front"
+  },
+  {
+    "many": "m * std::vector::insert(n)",
+    "instead": "m * std::vector::push_back(n) + std::sort(n)",
+    "how": "push_back the elements and sort once",
+    "if": "the order is wanted only after the last one"
+  },
+  {
+    "many": "m * std::vector::copy(n)",
+    "instead": "std::vector::copy(n)",
+    "how": "copy once, or pass by const reference",
+    "if": "nothing mutates the copies"
+  }
+]

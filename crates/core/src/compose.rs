@@ -3,7 +3,7 @@
 use crate::cost::Cost;
 use crate::declared::formula::Formula;
 use crate::measured::point::Point;
-use crate::measured::solve::least_squares;
+use crate::measured::solve::Solution;
 use crate::sizes::{MissingSize, Sizes};
 
 /// A function's cost, split into what it calls and what it does itself.
@@ -75,7 +75,7 @@ pub fn explain<E: From<MissingSize>>(
         left.push(point.cost() / measured - called);
         shares.push(called);
     }
-    let by = least_squares(&columns, &left);
+    let by = Solution::of(&columns, &left).coefficients();
     let mut squares = 0.0;
     for (at, left) in left.iter().enumerate() {
         let column = columns

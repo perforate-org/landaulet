@@ -72,6 +72,7 @@ jobs:
       - run: cargo build --release --workspace --bins --examples
       - run: target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
       - run: target/release/landaulet measure -- target/release/examples/lookup
+      - run: target/release/landaulet measure -- target/release/examples/own
       - run: target/release/landaulet measure -- python3 python/examples/lookup.py
         env:
           PYTHONPATH: python

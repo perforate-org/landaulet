@@ -183,6 +183,11 @@ impl Cost {
         self.0.iter().map(|(term, &by)| (term, by))
     }
 
+    /// The terms themselves, with their coefficients.
+    pub(crate) fn into_terms(self) -> impl Iterator<Item = (Monomial, f64)> {
+        self.0.into_iter()
+    }
+
     /// The coefficient of a term, 0 if the cost does not have it.
     #[must_use]
     pub fn coefficient(&self, term: &Monomial) -> f64 {

@@ -60,7 +60,7 @@ pub(crate) fn all(
     let mut cases = cases.into_iter().map(|series| series.points);
     for (function, _) in functions {
         let (average, worst) = (cases.next().unwrap_or_default(), cases.next());
-        let metrics = counting.metric_points(function, &average);
+        let metrics = counting.metric_points(function, &average)?;
         measured.push(Measured {
             average,
             worst: worst.unwrap_or_default(),

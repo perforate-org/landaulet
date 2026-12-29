@@ -4,12 +4,22 @@ use std::fmt::Write as _;
 
 use landaulet_core::{Point, Sizes, pieces};
 
+use crate::args::Format;
 use crate::known::by_class;
 use crate::{Failure, report};
 
 /// The formula of each function in a tab-separated table, whose first line names the columns: the
 /// function, its sizes and its cost. A size that a function does not have is left empty.
-pub(crate) fn fit(table: &str) -> Result<String, Failure> {
+pub(crate) fn fit(table: &str, format: Format) -> Result<String, Failure> {
+    let functions = read_rows(table)?;
+    match format {
+        Format::Text => fit_text(functions),
+        Format::Json => fit_json(functions),
+        Format::Sarif => Err("`fit` supports `text` and `json` formats only".into()),
+    }
+}
+
+fn read_rows(table: &str) -> Result<Vec<(&str, Vec<Point>)>, Failure> {
     let mut lines = table
         .lines()
         .enumerate()
@@ -39,6 +49,10 @@ pub(crate) fn fit(table: &str) -> Result<String, Failure> {
             None => functions.push((name, vec![point])),
         }
     }
+    Ok(functions)
+}
+
+fn fit_text(functions: Vec<(&str, Vec<Point>)>) -> Result<String, Failure> {
     let mut out = String::new();
     for (name, points) in functions {
         _ = writeln!(out, "{name}");
@@ -56,4 +70,19 @@ pub(crate) fn fit(table: &str) -> Result<String, Failure> {
         }
     }
     Ok(out)
+}
+
+fn fit_json(functions: Vec<(&str, Vec<Point>)>) -> Result<String, Failure> {
+    let mut fitted = Vec::new();
+    for (name, points) in functions {
+        let mut parts = Vec::new();
+        for (class, points) in by_class(Vec::new(), points)? {
+            parts.push((class, pieces(&points)?));
+        }
+        fitted.push(report::Fitted {
+            name: name.to_owned(),
+            parts,
+        });
+    }
+    Ok(report::fit_json(&fitted)?)
 }

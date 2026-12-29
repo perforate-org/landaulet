@@ -6,13 +6,13 @@ use landaulet_core::Declaration;
 use landaulet_protocol::{Description, Function};
 
 use crate::advice::advisor::Advisor;
-use crate::args::{File, Measure};
+use crate::args::{File, Format, Measure};
 use crate::finding::Finding;
 use crate::finding::limits::Limit;
-use crate::finding::recurring::Recurring;
 use crate::known::Known;
 use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
+use crate::report::Checked;
 use crate::{Failure, measured, report};
 
 /// Measures a driver's functions and reports what they cost.
@@ -39,33 +39,54 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
 
     let against = matches!(measure.file, Some(File::Against(_)));
     let mut outcomes = Vec::new();
+    let mut collected = Vec::new();
     for ((function, declaration), measured) in functions.iter().zip(measured) {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
-        let advice = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
-        print!(
-            "{}",
-            report::function(declaration, &findings, recurring.as_ref(), &limits, &advice)
-        );
-        outcomes.extend(findings.iter().map(Finding::outcome));
-        outcomes.extend(recurring.iter().map(Recurring::outcome));
-        outcomes.extend(limits.iter().map(Limit::outcome));
+        let advised = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
         let entry = Entry::new(function.declared().clone(), |case| {
             let of_case = findings.iter().find(|finding| finding.case == case);
             of_case.map(Finding::costs).unwrap_or_default()
         });
         known.learn(function.name(), entry.clone())?;
         record.functions.insert(function.name().to_owned(), entry);
+        let item = Checked {
+            declaration: declaration.clone(),
+            findings,
+            recurring,
+            limits,
+            advised,
+        };
+        outcomes.push(item.outcome());
+        if measure.format == Format::Text {
+            print!(
+                "{}",
+                report::function(
+                    &item.declaration,
+                    &item.findings,
+                    item.recurring.as_ref(),
+                    &item.limits,
+                    &item.advised,
+                )
+            );
+        } else {
+            collected.push(item);
+        }
     }
+    let outcome: Outcome = outcomes.into_iter().collect();
     let names = functions.iter().map(|(function, _)| function.name());
     let as_before: Vec<_> = names.filter(|it| counting.is_as_before(it)).collect();
-    print!("{}", report::as_before(&as_before));
+    match measure.format {
+        Format::Text => print!("{}", report::as_before(&as_before)),
+        Format::Json => print!("{}", report::measure_json(outcome, &collected, &as_before)?),
+        Format::Sarif => print!("{}", report::measure_sarif(&collected)?),
+    }
     if let Some(File::Record(path)) = &measure.file {
         record.write(path)?;
     }
-    Ok(outcomes.into_iter().collect())
+    Ok(outcome)
 }
 
 /// What the file says, and the record to add to: recording one function anew keeps the others.

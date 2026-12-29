@@ -1,0 +1,26 @@
+[
+  {
+    "many": "m * memchr(n)",
+    "instead": "qsort(n) + m * bsearch(n)",
+    "how": "sort the elements once with qsort and look each up with bsearch",
+    "if": "all the calls search the same elements, which have an order"
+  },
+  {
+    "many": "m * qsort(n)",
+    "instead": "qsort(n)",
+    "how": "sort once",
+    "if": "the elements are the same each time"
+  },
+  {
+    "many": "m * memcpy(n)",
+    "instead": "memcpy(n)",
+    "how": "copy once, or pass a const pointer",
+    "if": "nothing mutates the copies"
+  },
+  {
+    "many": "m * strlen(n)",
+    "instead": "strlen(n)",
+    "how": "compute the length once and pass it alongside the pointer",
+    "if": "the string does not change between calls"
+  }
+]

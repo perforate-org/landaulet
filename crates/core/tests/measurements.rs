@@ -4,7 +4,7 @@
 
 use landaulet_core::{
     Bound, Cost, Fit, Formula, Order, Point, Shape, Sizes, apart, beside, between, explain,
-    explore, peaks, pieces, split,
+    explore, explore_with, peaks, pieces, pieces_with, split,
 };
 use proptest::prelude::*;
 
@@ -677,4 +677,56 @@ proptest! {
         // No size is measured twice, and there are only so many.
         refined(cost, 5);
     }
+}
+
+#[test]
+fn explore_with_finds_declared_non_standard_terms() {
+    let quartic = cost("3 * n^4 + 20");
+    let extra: Vec<_> = quartic.order().terms().cloned().collect();
+    let points = along("3 * n^4 + 20", 1, 10);
+    let Shape::Known(fit) = explore_with(&points, &extra).unwrap() else {
+        panic!("expected Known fit for n^4");
+    };
+    assert_eq!(fit.cost().order(), quartic.order());
+
+    let log_sq = cost("5 * log(n)^2 + 10");
+    let extra: Vec<_> = log_sq.order().terms().cloned().collect();
+    let points = along("5 * log(n)^2 + 10", 2, 20);
+    let parts = pieces_with(&points, &extra).unwrap();
+    assert_eq!(parts.len(), 1);
+    let Shape::Known(fit) = parts[0].shape() else {
+        panic!("expected Known fit for log(n)^2");
+    };
+    assert_eq!(fit.cost().order(), log_sq.order());
+}
+
+#[test]
+fn explore_with_finds_three_variable_declared_cost() {
+    let declared = cost("2 * m * n * k + 15");
+    let extra: Vec<_> = declared.order().terms().cloned().collect();
+    let mut points = Vec::new();
+    for m in [2.0, 4.0, 8.0] {
+        for n in [2.0, 4.0, 8.0] {
+            for k in [2.0, 4.0, 8.0] {
+                let sizes = Sizes::from_iter([("m", m), ("n", n), ("k", k)]);
+                points.push(Point::new(sizes.clone(), declared.eval(&sizes).unwrap()));
+            }
+        }
+    }
+    assert!(matches!(explore(&points).unwrap(), Shape::Unfit(_)));
+    let Shape::Known(fit) = explore_with(&points, &extra).unwrap() else {
+        panic!("expected Known fit for 3-variable m * n * k");
+    };
+    assert_eq!(fit.cost().order(), declared.order());
+}
+
+#[test]
+fn explore_with_does_not_force_a_wrong_declaration() {
+    let declared = cost("log(n)^2");
+    let extra: Vec<_> = declared.order().terms().cloned().collect();
+    let points = along("4 * n^2 + 10", 2, 12);
+    let Shape::Known(fit) = explore_with(&points, &extra).unwrap() else {
+        panic!("expected Known fit for true n^2 growth");
+    };
+    assert_eq!(fit.cost().order(), cost("n^2").order());
 }

@@ -81,6 +81,7 @@ impl Record {
     pub(crate) fn of_language(language: &str) -> Result<Self, Failure> {
         match language {
             "rust" => Ok(serde_json::from_str(include_str!("../costs/rust.json"))?),
+            "python" => Ok(serde_json::from_str(include_str!("../costs/python.json"))?),
             _ => Ok(Self::default()),
         }
     }
@@ -204,5 +205,22 @@ mod formula {
             .parse()
             .map_err(de::Error::custom)?;
         Ok(formula.own().clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Record;
+
+    #[test]
+    fn bundled_language_records_load() {
+        for language in ["rust", "python"] {
+            let record = Record::of_language(language);
+            assert!(record.is_ok(), "{language} record failed to load");
+            assert!(
+                !record.is_ok_and(|record| record.functions.is_empty()),
+                "{language} record should not be empty"
+            );
+        }
     }
 }

@@ -43,6 +43,7 @@ impl Advisor {
     pub(crate) fn of_language(language: &str) -> Result<Self, Failure> {
         let written: Vec<Written> = match language {
             "rust" => serde_json::from_str(include_str!("../../advice/rust.json"))?,
+            "python" => serde_json::from_str(include_str!("../../advice/python.json"))?,
             _ => Vec::new(),
         };
         let rules = written.into_iter().map(|written| {
@@ -145,4 +146,21 @@ fn advise(
             saves,
             guessed: None,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Advisor;
+
+    #[test]
+    fn bundled_language_advice_loads() {
+        for language in ["rust", "python"] {
+            let advisor = Advisor::of_language(language);
+            assert!(advisor.is_ok(), "{language} advice failed to load");
+            assert!(
+                !advisor.is_ok_and(|advisor| advisor.rules.is_empty()),
+                "{language} advice rules should not be empty"
+            );
+        }
+    }
 }

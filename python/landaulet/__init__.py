@@ -131,6 +131,19 @@ def _nothing(*_arguments: Any) -> None:
     """What a round that only readies the input calls: calling is no work of the function's."""
 
 
+_NOOPS: tuple[Callable[..., None], ...] = (
+    lambda: None,
+    lambda _a: None,
+    lambda _a, _b: None,
+    lambda _a, _b, _c: None,
+    lambda _a, _b, _c, _d: None,
+)
+
+
+def _noop_for(arity: int) -> Callable[..., None]:
+    return _NOOPS[arity] if arity < len(_NOOPS) else _nothing
+
+
 @dataclass(frozen=True)
 class Inputs:
     """Inputs of the sizes ``points``.
@@ -195,7 +208,7 @@ class Bench:
 
     def _loop(self, part: str, rounds: int, arguments: tuple[Any, ...]) -> None:
         fresh, call = self.fresh, self.function
-        target = call if part == "work" else _nothing
+        target = call if part == "work" else _noop_for(len(arguments))
         for _ in range(rounds):
             fresh(*arguments)
             target(*arguments)

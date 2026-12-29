@@ -1,0 +1,51 @@
+[
+  {
+    "many": "m * list.contains(n)",
+    "instead": "n * set.add(n) + m * set.contains(n)",
+    "how": "put the elements in a set once and look each up there",
+    "if": "all the calls search the same elements",
+    "bound": "expected"
+  },
+  {
+    "many": "m * list.contains(n)",
+    "instead": "list.sort(n) + m * bisect.bisect_left(n)",
+    "how": "sort the elements once and use bisect.bisect_left",
+    "if": "all the calls search the same elements, which have an order"
+  },
+  {
+    "many": "m * list.sort(n)",
+    "instead": "list.sort(n)",
+    "how": "sort once",
+    "if": "the elements are the same each time"
+  },
+  {
+    "many": "m * list.sort(n)",
+    "instead": "n * heapq.heappush(n) + m * heapq.heappush(n) + m * heapq.heappop(n)",
+    "how": "keep the elements in a heapq heap",
+    "if": "only the least or greatest is wanted each time"
+  },
+  {
+    "many": "m * list.pop_front(n)",
+    "instead": "m * deque.popleft(n)",
+    "how": "use collections.deque",
+    "if": "the elements are removed at the front"
+  },
+  {
+    "many": "m * list.insert(n)",
+    "instead": "m * deque.append(n)",
+    "how": "use collections.deque, whose appendleft costs what its append does",
+    "if": "the elements are inserted at the front"
+  },
+  {
+    "many": "m * list.insert(n)",
+    "instead": "m * list.append(n) + list.sort(n)",
+    "how": "append the elements and sort once",
+    "if": "the order is wanted only after the last one"
+  },
+  {
+    "many": "m * list.copy(n)",
+    "instead": "list.copy(n)",
+    "how": "copy once, or share the list",
+    "if": "nothing mutates the copies"
+  }
+]

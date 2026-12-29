@@ -40,5 +40,20 @@ fn go(command: &Command) -> Result<Outcome, Failure> {
             print!("{}", table::fit(&std::fs::read_to_string(file)?, *format)?);
             Ok(Outcome::Holds)
         }
+        Command::Report(spec) => {
+            let input = std::fs::read_to_string(&spec.input)?;
+            let against = spec
+                .against
+                .as_ref()
+                .map(std::fs::read_to_string)
+                .transpose()?;
+            let rendered = report::html(&input, against.as_deref())?;
+            if let Some(output) = &spec.output {
+                std::fs::write(output, rendered)?;
+            } else {
+                print!("{rendered}");
+            }
+            Ok(Outcome::Holds)
+        }
     }
 }

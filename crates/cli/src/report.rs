@@ -1,8 +1,10 @@
 //! What a person reads, in the notation of mathematics: `T(n)` is the cost on an input of size
 //! `n`.
 
+mod html;
 mod json;
 mod sarif;
+mod svg;
 
 use std::fmt::Write as _;
 
@@ -62,6 +64,11 @@ pub(crate) struct Fitted {
 /// Renders a `fit` run as pretty-printed JSON.
 pub(crate) fn fit_json(functions: &[Fitted]) -> Result<String, serde_json::Error> {
     json::fit(functions)
+}
+
+/// Renders a self-contained HTML/SVG report from JSON report text.
+pub(crate) fn html(input: &str, against: Option<&str>) -> Result<String, serde_json::Error> {
+    html::render(input, against)
 }
 
 /// A function's costs and how they stand to what it declares.

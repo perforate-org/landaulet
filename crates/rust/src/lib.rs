@@ -77,6 +77,8 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(feature = "std")]
+pub mod adapt;
+#[cfg(feature = "std")]
 mod bench;
 mod declared;
 #[cfg(feature = "std")]

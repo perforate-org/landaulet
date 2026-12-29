@@ -4,6 +4,20 @@ version = "0.0.1"
 description = "Declares what Python functions cost, and runs them for landaulet to measure."
 requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
+keywords = ["complexity", "big-o", "benchmark", "valgrind", "callgrind"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Repository = "https://github.com/perforate-org/landaulet"
 
 [build-system]
 requires = ["setuptools>=77"]

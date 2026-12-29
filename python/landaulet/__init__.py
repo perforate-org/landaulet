@@ -30,7 +30,20 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any
 
-__all__ = ["Bench", "Declared", "Inputs", "Row", "Suite", "at", "by", "cost", "doubling"]
+__all__ = [
+    "Bench",
+    "Declared",
+    "Inputs",
+    "Row",
+    "Suite",
+    "at",
+    "by",
+    "cost",
+    "doubling",
+    "from_parametrize",
+    "from_pedantic",
+    "parametrize_points",
+]
 
 Sizes = dict[str, float]
 
@@ -281,3 +294,10 @@ class Suite:
     def main(self) -> None:
         """Does what the program's arguments ask for."""
         sys.stdout.write(self.answer(sys.argv[1:]))
+
+
+from landaulet.adapters import (  # noqa: E402
+    from_parametrize,
+    from_pedantic,
+    parametrize_points,
+)

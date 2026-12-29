@@ -65,6 +65,7 @@ impl Declared {
         known.map(|(_, value)| value())
     }
 
+    #[cfg(feature = "std")]
     pub(crate) fn read(&self) -> landaulet_protocol::Declared {
         let constants = self.constants.iter();
         let constants = constants.map(|(name, value)| ((*name).to_owned(), value()));

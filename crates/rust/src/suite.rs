@@ -3,7 +3,7 @@
 use std::io::BufRead;
 use std::process::ExitCode;
 
-use landaulet_protocol::{Description, Run};
+use landaulet_protocol::{Counted, Description, Part, Run};
 
 use crate::bench::Measured;
 
@@ -46,9 +46,10 @@ impl Suite {
                 self.run_batch(std::io::stdin().lock())?;
                 Ok(String::new())
             }
+            Some("count") => self.count_run(args.get(1..).unwrap_or_default()),
             _ => {
                 let run = Run::from_args(args)
-                    .map_err(|error| format!("{error}, `batch`, or `describe`"))?;
+                    .map_err(|error| format!("{error}, `count ...`, `batch`, or `describe`"))?;
                 self.find(run.function())?.go(&run);
                 Ok(String::new())
             }
@@ -60,9 +61,33 @@ impl Suite {
             .functions
             .iter()
             .map(|function| function.described().clone());
-        let description =
-            Description::new("rust", functions.collect()).with_batch_marker(BATCH_MARKER);
+        let description = Description::new("rust", functions.collect())
+            .with_batch_marker(BATCH_MARKER)
+            .with_counter("driver");
         serde_json::to_string_pretty(&description).map_err(|error| error.to_string())
+    }
+
+    fn count_run(&self, tail: &[String]) -> Result<String, String> {
+        let mut run_args = Vec::with_capacity(tail.len().saturating_add(1));
+        run_args.push("run".to_owned());
+        run_args.extend_from_slice(tail);
+        let run = Run::from_args(&run_args).map_err(|error| error.to_string())?;
+        let function = self.find(run.function())?;
+        let mut recorded = crate::metrics::collect(|| function.go(&run));
+        let default_instructions = match run.part() {
+            Part::Work => u64::from(run.rounds()),
+            Part::Fresh => 0,
+        };
+        let instructions = recorded
+            .remove("instructions")
+            .unwrap_or(default_instructions);
+        let mut counted = Counted::new(instructions);
+        for (name, value) in recorded {
+            counted = counted.with_metric(name, value);
+        }
+        let mut json = serde_json::to_string(&counted).map_err(|error| error.to_string())?;
+        json.push('\n');
+        Ok(json)
     }
 
     fn find(&self, name: &str) -> Result<&Measured, String> {
@@ -99,9 +124,9 @@ mod tests {
     use std::rc::Rc;
 
     use landaulet_core::Case;
-    use landaulet_protocol::{Description, Part, Run};
+    use landaulet_protocol::{Counted, Description, Part, Run};
 
-    use crate::{Bench, Declared, Points, Suite};
+    use crate::{Bench, Declared, Points, Suite, record};
 
     #[test]
     fn describes_batch_marker_and_runs_batch() {
@@ -115,6 +140,7 @@ mod tests {
         let described: Description = serde_json::from_str(&suite.describe().unwrap_or_default())
             .unwrap_or_else(|_| Description::new("", Vec::new()));
         assert!(described.batch_marker().is_some());
+        assert_eq!(described.counter(), Some("driver"));
 
         let first = Run::new(
             "bump",
@@ -137,5 +163,29 @@ mod tests {
         );
         assert!(suite.run_batch(batch.as_bytes()).is_ok());
         assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn counts_recorded_domain_metrics() {
+        let suite = Suite::default().with(
+            Bench::new(
+                Declared::new("sync", "1, metric(queries): 1, metric(message_bytes): n"),
+                Points::at("n", [16.0]),
+                |sizes| sizes.count("n"),
+            )
+            .run(|n| {
+                record("queries", 1);
+                record("message_bytes", *n * 4);
+            }),
+        );
+        let args: Vec<String> = ["count", "sync", "average", "work", "3", "n=16"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let output = suite.answer(&args).unwrap_or_default();
+        let counted: Counted = serde_json::from_str(&output).unwrap_or_default();
+        assert_eq!(counted.instructions(), 3);
+        assert_eq!(counted.metric("queries"), Some(3));
+        assert_eq!(counted.metric("message_bytes"), Some(192));
     }
 }

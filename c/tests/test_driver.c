@@ -29,6 +29,7 @@ static void demo_fresh(void *ptr) {
 static void demo_work(void *ptr) {
     demo_state *st = (demo_state *)ptr;
     *st->work_calls += st->n;
+    landaulet_record("message_bytes", (uint64_t)st->n * 4);
     LANDAULET_BLACK_BOX(*st->work_calls);
 }
 
@@ -84,6 +85,7 @@ static void test_describe_run_and_batch(void) {
     assert(strstr(buf, "\"name\":\"demo\"") != NULL);
     assert(strstr(buf, "\"cost\":\"n\"") != NULL);
     assert(strstr(buf, "\"batch_marker\":\"*landaulet_batch_boundary*\"") != NULL);
+    assert(strstr(buf, "\"counter\":\"driver\"") != NULL);
     fclose(out);
 
     const char *fresh_argv[] = {"run", "demo", "average", "fresh", "3", "n=8"};
@@ -96,6 +98,16 @@ static void test_describe_run_and_batch(void) {
     assert(g_fresh_calls == 5);
     assert(g_work_calls == 32);
 
+    FILE *count_out = tmpfile();
+    assert(count_out != NULL);
+    const char *count_argv[] = {"count", "demo", "average", "work", "3", "n=8"};
+    assert(landaulet_suite_answer(&suite, 6, count_argv, count_out, stdin) == 0);
+    rewind(count_out);
+    char count_buf[256] = {0};
+    assert(fread(count_buf, 1, sizeof(count_buf) - 1, count_out) > 0);
+    assert(strcmp(count_buf, "{\"instructions\":3,\"metrics\":{\"message_bytes\":96}}\n") == 0);
+    fclose(count_out);
+
     FILE *batch_in = tmpfile();
     assert(batch_in != NULL);
     fputs("[\"run\",\"demo\",\"average\",\"fresh\",\"2\",\"n=8\"]\n", batch_in);
@@ -104,8 +116,8 @@ static void test_describe_run_and_batch(void) {
     const char *batch_argv[] = {"batch"};
     assert(landaulet_suite_answer(&suite, 1, batch_argv, stdout, batch_in) == 0);
     fclose(batch_in);
-    assert(g_fresh_calls == 10);
-    assert(g_work_calls == 56);
+    assert(g_fresh_calls == 13);
+    assert(g_work_calls == 80);
 
     landaulet_suite_free(&suite);
 }

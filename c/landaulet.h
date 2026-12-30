@@ -8,6 +8,7 @@
 #ifndef LANDAULET_H
 #define LANDAULET_H
 
+#include "landaulet/metrics.h"
 #include "landaulet/parse.h"
 #include "landaulet/protocol.h"
 
@@ -112,7 +113,7 @@ static inline void landaulet_suite_describe(const landaulet_suite *suite, FILE *
         }
         landaulet_write_bench(out, &suite->items[i]);
     }
-    fputs("],\"batch_marker\":\"*landaulet_batch_boundary*\"}\n", out);
+    fputs("],\"batch_marker\":\"*landaulet_batch_boundary*\",\"counter\":\"driver\"}\n", out);
 }
 
 static inline const landaulet_bench *landaulet_suite_find(const landaulet_suite *suite,
@@ -188,31 +189,45 @@ static inline void landaulet_run_batch(const landaulet_suite *suite, FILE *in) {
     free(reqs);
 }
 
+static inline void landaulet_count_request(const landaulet_suite *suite,
+                                           const landaulet_request *req,
+                                           FILE *out) {
+    landaulet_metric_bag bag = {{NULL}, {0}, 0};
+    landaulet_metric_bag **slot = landaulet_active_metrics();
+    landaulet_metric_bag *previous = *slot;
+    *slot = &bag;
+    landaulet_run_request(suite, req, false);
+    *slot = previous;
+    uint64_t default_instructions = req->part == LANDAULET_PART_WORK ? (uint64_t)req->rounds : 0;
+    landaulet_write_counted_json(out, default_instructions, &bag);
+}
+
 static inline int landaulet_suite_answer(const landaulet_suite *suite,
                                          int argc,
                                          const char *const *argv,
                                          FILE *out,
                                          FILE *in) {
     if (argc < 1) {
-        fprintf(stderr, "landaulet: usage: describe | run ... | batch\n");
+        fprintf(stderr, "landaulet: usage: describe | run ... | count ... | batch\n");
         return 1;
     }
     if (strcmp(argv[0], "describe") == 0) {
         landaulet_suite_describe(suite, out);
-        return 0;
-    }
-    if (strcmp(argv[0], "run") == 0) {
+    } else if (strcmp(argv[0], "run") == 0 || strcmp(argv[0], "count") == 0) {
         landaulet_request req = landaulet_parse_request(argv + 1, (size_t)(argc - 1));
-        landaulet_run_request(suite, &req, false);
+        if (argv[0][0] == 'c') {
+            landaulet_count_request(suite, &req, out);
+        } else {
+            landaulet_run_request(suite, &req, false);
+        }
         landaulet_request_free(&req);
-        return 0;
-    }
-    if (strcmp(argv[0], "batch") == 0) {
+    } else if (strcmp(argv[0], "batch") == 0) {
         landaulet_run_batch(suite, in);
-        return 0;
+    } else {
+        fprintf(stderr, "landaulet: unknown command: %s\n", argv[0]);
+        return 1;
     }
-    fprintf(stderr, "landaulet: unknown command: %s\n", argv[0]);
-    return 1;
+    return 0;
 }
 
 static inline int landaulet_suite_main(const landaulet_suite *suite, int argc, char **argv) {

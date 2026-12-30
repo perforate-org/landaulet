@@ -58,7 +58,7 @@ struct FunctionJson {
 
 #[derive(Serialize)]
 struct MetricJson {
-    metric: &'static str,
+    metric: String,
     outcome: &'static str,
     parts: Vec<PartJson>,
 }
@@ -238,7 +238,7 @@ fn function_json(checked: &Checked) -> FunctionJson {
 
 fn metric_json(finding: &MetricFinding) -> MetricJson {
     MetricJson {
-        metric: finding.metric.as_str(),
+        metric: finding.metric.as_str().to_owned(),
         outcome: outcome_str(finding.outcome()),
         parts: finding.parts.iter().map(part_json).collect(),
     }

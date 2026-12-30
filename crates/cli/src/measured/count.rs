@@ -130,6 +130,9 @@ impl Driver {
             )
             .into());
         }
+        if backend == Backend::Valgrind && metrics.has_custom() {
+            return Err("custom metrics require `--backend driver`".into());
+        }
         let words = [&self.program].into_iter().chain(&self.arguments);
         let words: Vec<_> = words.cloned().collect();
         let sources: Vec<PathBuf> = description.sources().map(PathBuf::from).collect();
@@ -220,7 +223,7 @@ impl Counting<'_> {
         function: &Function,
         average: &[Point],
     ) -> BTreeMap<Metric, Vec<Point>> {
-        let enabled: Vec<Metric> = match self.backend {
+        let enabled: Vec<&Metric> = match self.backend {
             Backend::Valgrind => self.metrics.callgrind_iter().collect(),
             Backend::Driver => self.metrics.iter().collect(),
         };
@@ -242,7 +245,7 @@ impl Counting<'_> {
                 }
             }
             if !points.is_empty() {
-                by_metric.insert(metric, points);
+                by_metric.insert(metric.clone(), points);
             }
         }
         by_metric
@@ -262,7 +265,7 @@ impl Counting<'_> {
         let measured = at_once(average, |point| {
             dhat::measure(&target, function, point.sizes())
         })?;
-        if self.metrics.contains(Metric::Space) {
+        if self.metrics.contains(&Metric::Space) {
             let points = average
                 .iter()
                 .zip(&measured)
@@ -270,7 +273,7 @@ impl Counting<'_> {
                 .collect();
             by_metric.insert(Metric::Space, points);
         }
-        if self.metrics.contains(Metric::Allocs) {
+        if self.metrics.contains(&Metric::Allocs) {
             let points = average
                 .iter()
                 .zip(&measured)
@@ -361,16 +364,20 @@ impl Counting<'_> {
 fn metric_cost_of(
     counted: &BTreeMap<Vec<String>, Counts>,
     runs: &Runs,
-    metric: Metric,
+    metric: &Metric,
 ) -> Option<f64> {
-    let at = |part, rounds| {
+    let at_work = |rounds| {
         counted
-            .get(&runs.with(part, rounds).to_args())?
+            .get(&runs.with(Part::Work, rounds).to_args())?
             .metric(metric)
             .map(float)
     };
-    let work = at(Part::Work, runs.longer.rounds())? - at(Part::Work, runs.from)?;
-    let fresh = at(Part::Fresh, runs.longer.rounds())? - at(Part::Fresh, runs.from)?;
+    let at_fresh = |rounds| {
+        let entry = counted.get(&runs.with(Part::Fresh, rounds).to_args())?;
+        Some(float(entry.metric(metric).unwrap_or(0)))
+    };
+    let work = at_work(runs.longer.rounds())? - at_work(runs.from)?;
+    let fresh = at_fresh(runs.longer.rounds())? - at_fresh(runs.from)?;
     Some(work - fresh)
 }
 

@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// A named deterministic resource metric that a function can declare a cost for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Metric {
     /// L1 instruction and data cache misses (`I1mr + D1mr + D1mw`).
@@ -14,14 +14,16 @@ pub enum Metric {
     Branches,
     /// Conditional and indirect branch mispredictions (`Bcm + Bim`).
     Mispredicts,
-    /// Peak heap memory usage in bytes.
+    /// Heap memory usage in bytes.
     Space,
     /// Heap allocation count.
     Allocs,
+    /// Any user-defined deterministic domain metric (e.g. `message_bytes`, `queries`, `pages_read`).
+    Custom(String),
 }
 
 impl Metric {
-    /// Parses a metric name as written in a declaration or CLI flag.
+    /// Parses a built-in metric name as written in a bare declaration label (e.g. `space: n`).
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -35,9 +37,23 @@ impl Metric {
         }
     }
 
+    /// Parses either a built-in metric or a custom lowercase ASCII metric name
+    /// (as written in `metric(message_bytes): n` or `--metric queries`).
+    #[must_use]
+    pub fn parse_custom(name: &str) -> Option<Self> {
+        if let Some(builtin) = Self::parse(name) {
+            return Some(builtin);
+        }
+        let mut bytes = name.bytes();
+        let first = bytes.next()?;
+        let valid_first = first.is_ascii_lowercase();
+        let valid_rest = bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'));
+        (valid_first && valid_rest).then(|| Self::Custom(name.to_owned()))
+    }
+
     /// The canonical name of this metric as written in declarations and reports.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::L1Misses => "l1_misses",
             Self::LlMisses => "ll_misses",
@@ -45,6 +61,7 @@ impl Metric {
             Self::Mispredicts => "mispredicts",
             Self::Space => "space",
             Self::Allocs => "allocs",
+            Self::Custom(name) => name.as_str(),
         }
     }
 }

@@ -143,10 +143,15 @@ private:
             return bench_.build_(sizes);
         }
 
+        /// `Counting` is known beforehand, so that forgetting states costs nothing under Valgrind.
+        template <bool Counting>
         void loop(Part p, std::uint32_t rounds, S& state) const {
             for (std::uint32_t i = 0; i < rounds; ++i) {
                 if (bench_.fresh_) {
                     bench_.fresh_(state);
+                }
+                if constexpr (Counting) {
+                    detail::forget_states();
                 }
                 if (p == Part::Work) {
                     work_(state);
@@ -156,13 +161,17 @@ private:
 
         void run(Case c, Part p, std::uint32_t rounds, const Sizes& sizes) const override {
             S state = make_state(c, sizes);
-            loop(p, rounds, state);
+            if (is_counting()) {
+                loop<true>(p, rounds, state);
+            } else {
+                loop<false>(p, rounds, state);
+            }
         }
 
         void run_marked(Case c, Part p, std::uint32_t rounds, const Sizes& sizes) const override {
             S state = make_state(c, sizes);
             landaulet_batch_boundary();
-            loop(p, rounds, state);
+            loop<false>(p, rounds, state);
             landaulet_batch_boundary();
         }
     };

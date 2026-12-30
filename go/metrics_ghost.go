@@ -11,6 +11,11 @@ func Ghost(func()) {}
 // Record is a no-op in ghost builds (`-tags landaulet_ghost`).
 func Record(string, uint64) {}
 
+// State is a no-op in ghost builds (`-tags landaulet_ghost`).
+func State[K comparable](K) {}
+
+func forgetStates() {}
+
 // TrackAlloc runs action directly with zero overhead in ghost builds (`-tags landaulet_ghost`).
 func TrackAlloc(action func()) { action() }
 

@@ -5,6 +5,9 @@ import { FUEL_GLOBAL, instrumentFuel } from "./fuel.mjs";
 
 let activeMetrics = null;
 
+/** The states of the current call: a `Map` for each part of a key, by how many parts it has. */
+let states = new Map();
+
 /**
  * Records a deterministic domain metric value (e.g. "message_bytes", "queries", "space")
  * for the current `driver count` run. Ignored outside `count` mode.
@@ -13,6 +16,32 @@ export function record(metric, value) {
   if (activeMetrics !== null) {
     activeMetrics[metric] = (activeMetrics[metric] ?? 0) + Number(value);
   }
+}
+
+/**
+ * Says that the function got to a state of the problem it solves: what a call of a recursion is
+ * given, as `state(i, j)`. A module can import it and call it itself.
+ *
+ * `landaulet measure --backend driver` sets how often that happens (`calls`) against how many
+ * different states there are (`states`), and says so where the same is solved again and again. Say
+ * it first thing in the call, before a result kept is looked up. Leave out of the key what does not
+ * change the result. Each call that is measured starts without any states.
+ */
+export function state(...key) {
+  if (activeMetrics === null) return;
+  record("calls", 1);
+  let isNew = false;
+  let node = states;
+  for (const part of [key.length, ...key]) {
+    let next = node.get(part);
+    if (next === undefined) {
+      next = new Map();
+      node.set(part, next);
+      isNew = true;
+    }
+    node = next;
+  }
+  if (isNew) record("states", 1);
 }
 
 /**
@@ -113,6 +142,7 @@ export class Bench {
       if (this.fuel) this.fuel(state, true);
       for (let i = 0; i < rounds; i++) {
         if (this.fresh) this.fresh(state);
+        states = new Map();
         if (part === "work") this.work(state);
       }
       const rawFuel = this.fuel ? Number(this.fuel(state, false)) : part === "work" ? rounds : 0;
@@ -123,6 +153,7 @@ export class Bench {
       return payload;
     } finally {
       activeMetrics = prev;
+      states = new Map();
     }
   }
 }

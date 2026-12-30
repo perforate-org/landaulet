@@ -250,10 +250,13 @@ A recursion can say which state of its problem it is in, first thing in each cal
 
 ```rust
 fn paths(i: usize, j: usize) -> u64 {
-    landaulet::state((i, j)); // in Python, `state(i, j)`
+    landaulet::state((i, j));
     // ...
 }
 ```
+
+In Python and C++ it is `state(i, j)`, in Go `State([2]int{i, j})`, in C `LANDAULET_STATE(i, j)`, and a
+WebAssembly module imports `state`.
 
 `landaulet measure --backend driver` then has the driver count how often it gets to a state
 (`calls`) and how many different ones there are (`states`), and needs no Valgrind:
@@ -265,6 +268,8 @@ fibonacci
 ```
 
 - The state is what the result depends on. What is left in it beside that hides what is the same.
+- Give it sizes in even steps, as 6, 8 ... 18, where it may grow exponentially: few doubled sizes do not
+  settle that.
 - This fails no check. Declare `calls: n^2` to have one fail when a key goes wrong.
 
 ## Checking for changes

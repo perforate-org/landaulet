@@ -122,7 +122,69 @@ static void test_describe_run_and_batch(void) {
     landaulet_suite_free(&suite);
 }
 
+static uint64_t fibonacci(uint64_t n) {
+    LANDAULET_STATE(n);
+    return n < 2 ? n : fibonacci(n - 1) + fibonacci(n - 2);
+}
+
+static void ready_state(void *ptr) {
+    (void)ptr;
+    LANDAULET_STATE(-1, -1);
+}
+
+static void fibonacci_work(void *ptr) {
+    LANDAULET_BLACK_BOX(fibonacci(((demo_state *)ptr)->n));
+}
+
+static void count_states(const landaulet_suite *suite, const char *part, const char *expected) {
+    FILE *out = tmpfile();
+    assert(out != NULL);
+    const char *argv[] = {"count", "fibonacci", "average", part, "2", "n=5"};
+    assert(landaulet_suite_answer(suite, 6, argv, out, stdin) == 0);
+    rewind(out);
+    char buf[256] = {0};
+    assert(fread(buf, 1, sizeof(buf) - 1, out) > 0);
+    assert(strstr(buf, expected) != NULL);
+    fclose(out);
+}
+
+static void test_states_are_counted_for_each_call_by_itself(void) {
+    landaulet_suite suite;
+    landaulet_suite_init(&suite);
+    landaulet_bench bench = {0};
+    bench.name = "fibonacci";
+    bench.cost = "1, states: n";
+    bench.points = landaulet_points_doubling("n", 5, 5);
+    bench.build = demo_build;
+    bench.fresh = ready_state;
+    bench.work = fibonacci_work;
+    bench.drop = demo_drop;
+    landaulet_suite_add(&suite, bench);
+    count_states(&suite, "work", "{\"calls\":32,\"states\":14}");
+    count_states(&suite, "fresh", "{\"calls\":2,\"states\":2}");
+    landaulet_suite_free(&suite);
+}
+
+static void test_many_states_are_told_apart(void) {
+    landaulet_state_set set = {NULL, 0, 0};
+    for (int round = 0; round < 2; ++round) {
+        for (int64_t i = 0; i < 1000; ++i) {
+            const int64_t key[] = {i % 10, i / 10};
+            assert(landaulet_state_insert(&set, key, sizeof(key)) == (round == 0));
+        }
+    }
+    const int64_t shorter[] = {0};
+    assert(landaulet_state_insert(&set, shorter, sizeof(shorter)));
+    assert(set.len == 1001);
+    for (size_t i = 0; i < set.cap; ++i) {
+        free(set.slots[i].key);
+    }
+    free(set.slots);
+}
+
 int main(void) {
+    test_states_are_counted_for_each_call_by_itself();
+    test_many_states_are_told_apart();
     test_points_doubling_and_product();
     test_describe_run_and_batch();
     puts("c driver tests passed");

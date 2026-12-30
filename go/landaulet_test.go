@@ -89,3 +89,40 @@ func TestCountAndBatch(t *testing.T) {
 		t.Fatalf("unexpected counts after batch: fresh=%d work=%d", freshCalls, workCalls)
 	}
 }
+
+func fibonacci(n int) int {
+	State(n)
+	if n < 2 {
+		return n
+	}
+	return fibonacci(n-1) + fibonacci(n-2)
+}
+
+func TestStatesAreCountedForEachCallByItself(t *testing.T) {
+	suite := &Suite{}
+	suite.With(NewBench(
+		Declared{Name: "fibonacci", Cost: "1, states: n"},
+		Doubling("n", 5, 5),
+		func(s Sizes) int { return s.Count("n") },
+	).Fresh(func(*int) {
+		State("readied")
+	}).Run(func(n *int) {
+		BlackBox(fibonacci(*n))
+		// Another type of key is another state.
+		State([2]int{*n, 0})
+	}))
+	for part, want := range map[string][2]uint64{"work": {34, 16}, "fresh": {2, 2}} {
+		var out bytes.Buffer
+		args := []string{"count", "fibonacci", "average", part, "2", "n=5"}
+		if err := suite.Answer(args, &out, strings.NewReader("")); err != nil {
+			t.Fatalf("count failed: %v", err)
+		}
+		var counted countedPayload
+		if err := json.Unmarshal(out.Bytes(), &counted); err != nil {
+			t.Fatalf("bad count JSON: %v", err)
+		}
+		if got := [2]uint64{counted.Metrics["calls"], counted.Metrics["states"]}; got != want {
+			t.Fatalf("%s: calls and states are %v, not %v", part, got, want)
+		}
+	}
+}

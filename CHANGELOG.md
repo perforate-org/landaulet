@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **WebAssembly basic-block fuel driver**: Added zero-dependency `wasm/` basic-block fuel instrumenter and driver (`counter: "wasm-fuel"`) with runnable `.wasm` examples and Node.js tests (#32).
 - **Zero-overhead ghost mode**: Added compile-time / zero-overhead ghost code erasure (`landaulet::ghost!` under `default-features = false` in Rust, `-DLANDAULET_GHOST` in C/C++, `-tags landaulet_ghost` in Go, and `ghost()` / `-O` / `LANDAULET_GHOST=1` in Python) (#33).
 - **Exponential and branching-factor models**: Added `b^n` and `n * b^n` to formulas, order comparison, curve fitting and the Lean proofs (#36).
-- **Overlapping subproblems**: Added `landaulet::state(key)` in Rust and `state(*key)` in Python, the metrics `calls` and `states`, and a diagnosis in text, JSON, SARIF and HTML of functions that solve the same subproblems again, for `--backend driver`.
+- **Overlapping subproblems**: Added `state` to the Rust, Python, C, C++, Go and WebAssembly drivers, the metrics `calls` and `states`, and a diagnosis in text, JSON, SARIF and HTML of functions that solve the same subproblems again, for `--backend driver` (#37).
 
 ### Fixed
 

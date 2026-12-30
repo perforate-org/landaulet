@@ -18,6 +18,17 @@ gcc -std=c11 -O2 -g -Ic c/examples/std.c -o /tmp/c-std -lm
 landaulet measure --record crates/cli/costs/c.json -- /tmp/c-std
 ```
 
+## Finding what is solved again
+
+A recursion can say which state of its problem it is in, first thing in each call. `landaulet measure --backend driver` then tells whether it solves the same subproblems again ([README](../README.md#solving-the-same-again)):
+
+```c
+static uint64_t paths(int i, int j) {
+    LANDAULET_STATE(i, j); /* or landaulet_state(&key, sizeof key) */
+    /* ... */
+}
+```
+
 ## Running driver tests
 
 ```sh

@@ -10,6 +10,8 @@ import (
 var (
 	metricsMu     sync.Mutex
 	activeMetrics map[string]uint64
+	// The states of the current call. A key of another type is another state.
+	states map[any]struct{}
 )
 
 // IsCounting reports whether a `driver count` run is currently active.
@@ -35,6 +37,36 @@ func Record(metric string, value uint64) {
 	if activeMetrics != nil {
 		activeMetrics[metric] += value
 	}
+	metricsMu.Unlock()
+}
+
+// State says that the function got to the state key of the problem it solves: what a call of a
+// recursion is given, as [2]int{i, j}.
+//
+// `landaulet measure --backend driver` sets how often that happens ("calls") against how many
+// different states there are ("states"), and says so where the same is solved again and again. Say it
+// first thing in the call, before a result kept is looked up. Leave out of the key what does not
+// change the result. Each call that is measured starts without any states.
+func State[K comparable](key K) {
+	metricsMu.Lock()
+	defer metricsMu.Unlock()
+	if activeMetrics == nil {
+		return
+	}
+	activeMetrics["calls"]++
+	if _, known := states[key]; !known {
+		if states == nil {
+			states = make(map[any]struct{})
+		}
+		states[key] = struct{}{}
+		activeMetrics["states"]++
+	}
+}
+
+// forgetStates starts the next call without any states.
+func forgetStates() {
+	metricsMu.Lock()
+	states = nil
 	metricsMu.Unlock()
 }
 
@@ -66,6 +98,7 @@ func collectMetrics(action func()) map[string]uint64 {
 	defer func() {
 		metricsMu.Lock()
 		activeMetrics = previous
+		states = nil
 		metricsMu.Unlock()
 	}()
 	action()

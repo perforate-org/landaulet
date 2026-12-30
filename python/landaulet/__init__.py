@@ -230,10 +230,14 @@ class Bench:
             boundary(0)
 
 
-    def count(self, case: str, part: str, rounds: int, sizes: Sizes) -> int:
+    def count(self, case: str, part: str, rounds: int, sizes: Sizes) -> dict[str, Any]:
         arguments = self._build_input(case, sizes)
         gc.disable()
-        return count_instructions(lambda: self._loop(part, rounds, arguments))
+        instructions, metrics = count_run(lambda: self._loop(part, rounds, arguments))
+        payload: dict[str, Any] = {"instructions": instructions}
+        if metrics:
+            payload["metrics"] = metrics
+        return payload
 
 
 def _whole(size: float) -> float:
@@ -312,8 +316,7 @@ class Suite:
                 return ""
             case ["count", *rest]:
                 bench, case, part, rounds, given = self._parse_run(["run", *rest])
-                counted = bench.count(case, part, rounds, given)
-                return json.dumps({"instructions": counted}) + "\n"
+                return json.dumps(bench.count(case, part, rounds, given)) + "\n"
             case _:
                 bench, case, part, rounds, given = self._parse_run(arguments)
                 bench.run(case, part, rounds, given)
@@ -329,4 +332,4 @@ from landaulet.adapters import (  # noqa: E402
     from_pedantic,
     parametrize_points,
 )
-from landaulet.counter import count_instructions, counter_name  # noqa: E402
+from landaulet.counter import count_run, counter_name, record, track_memory  # noqa: E402

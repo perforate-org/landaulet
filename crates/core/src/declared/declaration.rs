@@ -186,9 +186,29 @@ fn put_metric(
         return Err(other);
     };
     let cost = Ranged::read(reader)?;
+    let key = metric.as_str().to_owned();
     match metrics.insert(metric, cost) {
         None => Ok(()),
-        Some(_) => Err(ParseError::Twice(metric.as_str().to_owned())),
+        Some(_) => Err(ParseError::Twice(key)),
+    }
+}
+
+/// Reads `(<name>): <cost>` after the `metric` keyword for built-in or custom domain metrics.
+fn put_custom_metric(
+    metrics: &mut BTreeMap<Metric, Ranged>,
+    from: &mut Reader<'_>,
+) -> Result<(), ParseError> {
+    from.need("(", "`(`")?;
+    let name = from.name().to_owned();
+    let metric =
+        Metric::parse_custom(&name).ok_or_else(|| from.expected("a lowercase metric name"))?;
+    from.need(")", "`)`")?;
+    from.need(":", "`:`")?;
+    let cost = Ranged::read(from)?;
+    let key = metric.as_str().to_owned();
+    match metrics.insert(metric, cost) {
+        None => Ok(()),
+        Some(_) => Err(ParseError::Twice(key)),
     }
 }
 
@@ -256,6 +276,9 @@ impl Declaration {
                 None if !first && reader.eat_word("keep") => kept.push(Kept::read(&mut reader)?),
                 None if !first && reader.eat_word("every") => {
                     put(&mut every, Every::read(&mut reader)?, "every")?;
+                }
+                None if !first && reader.eat_word("metric") => {
+                    put_custom_metric(&mut metrics, &mut reader)?;
                 }
                 None if first => mean = Some((Mean::Average, Ranged::read(&mut reader)?)),
                 Some("average") => put(
@@ -388,15 +411,13 @@ impl Declaration {
 
     /// The cost declared for a named metric, if any.
     #[must_use]
-    pub fn metric(&self, metric: Metric) -> Option<&Ranged> {
-        self.metrics.get(&metric)
+    pub fn metric(&self, metric: &Metric) -> Option<&Ranged> {
+        self.metrics.get(metric)
     }
 
     /// All named metrics declared for this function.
-    pub fn metrics(&self) -> impl Iterator<Item = (Metric, &Ranged)> {
-        self.metrics
-            .iter()
-            .map(|(&metric, ranged)| (metric, ranged))
+    pub fn metrics(&self) -> impl Iterator<Item = (&Metric, &Ranged)> {
+        self.metrics.iter()
     }
 
     /// Expands a part of the cost declared for `metric`.
@@ -406,7 +427,7 @@ impl Declaration {
     /// When the metric is not declared or calls a function whose cost cannot be expanded.
     pub fn expand_metric<'a>(
         &'a self,
-        metric: Metric,
+        metric: &Metric,
         part: usize,
         find: &dyn Fn(&str) -> Option<&'a Self>,
     ) -> Result<Cost, ExpandError> {

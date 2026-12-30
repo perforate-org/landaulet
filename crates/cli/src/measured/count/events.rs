@@ -9,13 +9,8 @@ use landaulet_core::Metric;
 pub(crate) struct Metrics(BTreeSet<Metric>);
 
 impl Metrics {
-    /// Whether any built-in Valgrind backend (Callgrind or DHAT) can measure `metric`.
-    pub(crate) fn is_supported(metric: Metric) -> bool {
-        Self::is_callgrind(metric) || Self::is_dhat(metric)
-    }
-
     /// Whether Callgrind can measure `metric` directly.
-    pub(crate) fn is_callgrind(metric: Metric) -> bool {
+    pub(crate) fn is_callgrind(metric: &Metric) -> bool {
         matches!(
             metric,
             Metric::L1Misses | Metric::LlMisses | Metric::Branches | Metric::Mispredicts
@@ -23,40 +18,45 @@ impl Metrics {
     }
 
     /// Whether Valgrind DHAT measures `metric`.
-    pub(crate) fn is_dhat(metric: Metric) -> bool {
+    pub(crate) fn is_dhat(metric: &Metric) -> bool {
         matches!(metric, Metric::Space | Metric::Allocs)
     }
 
-    /// Adds a metric if supported by Callgrind or DHAT.
+    /// Adds any built-in or custom metric.
     pub(crate) fn insert(&mut self, metric: Metric) {
-        if Self::is_supported(metric) {
-            self.0.insert(metric);
-        }
+        self.0.insert(metric);
+    }
+
+    /// Whether any custom (driver-only) metric is enabled.
+    pub(crate) fn has_custom(&self) -> bool {
+        self.0
+            .iter()
+            .any(|metric| matches!(metric, Metric::Custom(_)))
     }
 
     /// Whether any extra Callgrind simulation metric is enabled.
     pub(crate) fn has_callgrind(&self) -> bool {
-        self.0.iter().copied().any(Self::is_callgrind)
+        self.0.iter().any(Self::is_callgrind)
     }
 
     /// Whether any DHAT heap metric (`space` or `allocs`) is enabled.
     pub(crate) fn has_dhat(&self) -> bool {
-        self.0.iter().copied().any(Self::is_dhat)
+        self.0.iter().any(Self::is_dhat)
     }
 
     /// Whether `metric` is enabled.
-    pub(crate) fn contains(&self, metric: Metric) -> bool {
-        self.0.contains(&metric)
+    pub(crate) fn contains(&self, metric: &Metric) -> bool {
+        self.0.contains(metric)
     }
 
     /// All enabled metrics in canonical order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = Metric> + '_ {
-        self.0.iter().copied()
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Metric> {
+        self.0.iter()
     }
 
     /// The enabled Callgrind metrics in canonical order.
-    pub(crate) fn callgrind_iter(&self) -> impl Iterator<Item = Metric> + '_ {
-        self.0.iter().copied().filter(|m| Self::is_callgrind(*m))
+    pub(crate) fn callgrind_iter(&self) -> impl Iterator<Item = &Metric> {
+        self.0.iter().filter(|m| Self::is_callgrind(m))
     }
 
     /// Extra Valgrind Callgrind flags needed to collect the Callgrind metrics.
@@ -82,15 +82,8 @@ pub(super) struct Counts {
 impl Counts {
     pub(super) fn from_counted(counted: &landaulet_protocol::Counted) -> Self {
         let mut metrics = BTreeMap::new();
-        for metric in [
-            Metric::L1Misses,
-            Metric::LlMisses,
-            Metric::Branches,
-            Metric::Mispredicts,
-            Metric::Space,
-            Metric::Allocs,
-        ] {
-            if let Some(value) = counted.metric(metric.as_str()) {
+        for (name, value) in counted.metrics() {
+            if let Some(metric) = Metric::parse_custom(name) {
                 metrics.insert(metric, value);
             }
         }
@@ -104,8 +97,8 @@ impl Counts {
         self.instructions
     }
 
-    pub(super) fn metric(&self, metric: Metric) -> Option<u64> {
-        self.metrics.get(&metric).copied()
+    pub(super) fn metric(&self, metric: &Metric) -> Option<u64> {
+        self.metrics.get(metric).copied()
     }
 
     /// Parses Callgrind's `Events : ...` and `Collected : ...` lines from stderr.
@@ -176,7 +169,7 @@ mod tests {
         let counts = Counts::from_stderr(ir_only);
         assert_eq!(counts.as_ref().map(Counts::instructions), Some(12345));
         assert_eq!(
-            counts.as_ref().and_then(|c| c.metric(Metric::L1Misses)),
+            counts.as_ref().and_then(|c| c.metric(&Metric::L1Misses)),
             None
         );
 
@@ -185,20 +178,39 @@ mod tests {
         let counts = Counts::from_dump(full);
         assert_eq!(counts.as_ref().map(Counts::instructions), Some(922_392));
         assert_eq!(
-            counts.as_ref().and_then(|c| c.metric(Metric::L1Misses)),
+            counts.as_ref().and_then(|c| c.metric(&Metric::L1Misses)),
             Some(2467 + 3196 + 2677)
         );
         assert_eq!(
-            counts.as_ref().and_then(|c| c.metric(Metric::LlMisses)),
+            counts.as_ref().and_then(|c| c.metric(&Metric::LlMisses)),
             Some(2383 + 1644 + 2600)
         );
         assert_eq!(
-            counts.as_ref().and_then(|c| c.metric(Metric::Branches)),
+            counts.as_ref().and_then(|c| c.metric(&Metric::Branches)),
             Some(134_340 + 6978)
         );
         assert_eq!(
-            counts.as_ref().and_then(|c| c.metric(Metric::Mispredicts)),
+            counts.as_ref().and_then(|c| c.metric(&Metric::Mispredicts)),
             Some(8538 + 685)
+        );
+    }
+
+    #[test]
+    fn converts_driver_counted_builtin_and_custom_metrics() {
+        let counted = landaulet_protocol::Counted::new(42)
+            .with_metric("space", 1024)
+            .with_metric("message_bytes", 256)
+            .with_metric("queries", 3);
+        let counts = Counts::from_counted(&counted);
+        assert_eq!(counts.instructions(), 42);
+        assert_eq!(counts.metric(&Metric::Space), Some(1024));
+        assert_eq!(
+            counts.metric(&Metric::Custom("message_bytes".to_owned())),
+            Some(256)
+        );
+        assert_eq!(
+            counts.metric(&Metric::Custom("queries".to_owned())),
+            Some(3)
         );
     }
 

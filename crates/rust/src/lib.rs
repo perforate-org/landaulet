@@ -97,7 +97,7 @@ pub use landaulet_macros::cost;
 /// `of!(Table::get)`.
 pub use landaulet_macros::of;
 #[cfg(feature = "std")]
-pub use metrics::{is_counting, record};
+pub use metrics::{is_counting, record, state};
 #[cfg(feature = "std")]
 pub use points::{Points, Sizes};
 #[cfg(feature = "std")]
@@ -115,6 +115,11 @@ pub const fn is_counting() -> bool {
 #[cfg(not(feature = "std"))]
 #[inline]
 pub fn record(_metric: &str, _value: u64) {}
+
+/// Says that the function got to a state of its problem (compiled away to a no-op under `no_std`).
+#[cfg(not(feature = "std"))]
+#[inline]
+pub fn state<K: Eq + core::hash::Hash + 'static>(_key: K) {}
 
 /// Runs measurement-only ("ghost") code solely during `driver count` (`--backend driver`).
 ///

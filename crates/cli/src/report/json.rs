@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
+use crate::finding::overlap::{Again, Overlap};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
@@ -49,6 +50,8 @@ struct FunctionJson {
     cases: Vec<CaseJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     metrics: Vec<MetricJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overlap: Option<OverlapJson>,
     limits: Vec<LimitJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recurring: Option<RecurringJson>,
@@ -61,6 +64,17 @@ struct MetricJson {
     metric: String,
     outcome: &'static str,
     parts: Vec<PartJson>,
+}
+
+#[derive(Serialize)]
+struct OverlapJson {
+    verdict: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calls: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    states: Option<String>,
+    times: f64,
+    at: BTreeMap<String, f64>,
 }
 
 #[derive(Serialize)]
@@ -229,6 +243,7 @@ fn function_json(checked: &Checked) -> FunctionJson {
         outcome: outcome_str(checked.outcome()),
         cases,
         metrics,
+        overlap: checked.overlap.as_ref().map(overlap_json),
         limits,
         recurring,
         advice,
@@ -241,6 +256,24 @@ fn metric_json(finding: &MetricFinding) -> MetricJson {
         metric: finding.metric.as_str().to_owned(),
         outcome: outcome_str(finding.outcome()),
         parts: finding.parts.iter().map(part_json).collect(),
+    }
+}
+
+fn overlap_json(overlap: &Overlap) -> OverlapJson {
+    let (verdict, orders) = match &overlap.again {
+        Again::Ever(calls, states) => ("overlapping", Some((calls, states))),
+        Again::Bounded => ("bounded", None),
+        Again::Unclear => ("unclear", None),
+    };
+    let (calls, states) = orders
+        .map(|(calls, states)| (calls.to_string(), states.to_string()))
+        .unzip();
+    OverlapJson {
+        verdict,
+        calls,
+        states,
+        times: overlap.times,
+        at: sizes_map(&overlap.at),
     }
 }
 

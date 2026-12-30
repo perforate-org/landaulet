@@ -43,6 +43,7 @@ __all__ = [
     "from_parametrize",
     "from_pedantic",
     "parametrize_points",
+    "state",
 ]
 
 Sizes = dict[str, float]
@@ -206,9 +207,13 @@ class Bench:
             build = self.in_a_row.empty
         return build(**{name: _whole(size) for name, size in sizes.items()})
 
-    def _loop(self, part: str, rounds: int, arguments: tuple[Any, ...]) -> None:
-        fresh, call = self.fresh, self.function
-        target = call if part == "work" else _noop_for(len(arguments))
+    def _target(self, part: str, arguments: tuple[Any, ...]) -> Callable[..., Any]:
+        return self.function if part == "work" else _noop_for(len(arguments))
+
+    def _loop(
+        self, target: Callable[..., Any], rounds: int, arguments: tuple[Any, ...]
+    ) -> None:
+        fresh = self.fresh
         for _ in range(rounds):
             fresh(*arguments)
             target(*arguments)
@@ -217,7 +222,7 @@ class Bench:
         arguments = self._build_input(case, sizes)
         # When the collector runs depends on everything allocated before.
         gc.disable()
-        self._loop(part, rounds, arguments)
+        self._loop(self._target(part, arguments), rounds, arguments)
 
     def run_marked(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
         arguments = self._build_input(case, sizes)
@@ -225,7 +230,7 @@ class Bench:
         boundary = getattr(os, "getsid", None)
         if boundary is not None:
             boundary(0)
-        self._loop(part, rounds, arguments)
+        self._loop(self._target(part, arguments), rounds, arguments)
         if boundary is not None:
             boundary(0)
 
@@ -233,7 +238,8 @@ class Bench:
     def count(self, case: str, part: str, rounds: int, sizes: Sizes) -> dict[str, Any]:
         arguments = self._build_input(case, sizes)
         gc.disable()
-        instructions, metrics = count_run(lambda: self._loop(part, rounds, arguments))
+        target = without_states(self._target(part, arguments))
+        instructions, metrics = count_run(lambda: self._loop(target, rounds, arguments))
         payload: dict[str, Any] = {"instructions": instructions}
         if metrics:
             payload["metrics"] = metrics
@@ -338,5 +344,7 @@ from landaulet.counter import (  # noqa: E402
     ghost,
     is_counting,
     record,
+    state,
     track_memory,
+    without_states,
 )

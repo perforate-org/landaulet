@@ -83,7 +83,8 @@ new dependency can leave its functions as they are and declare their costs in th
 | `#[cost(if n % 2 == 0 { n } else { 1 })]` | The cost changes with a remainder, as where a step handles 8 elements at a time. `!=` works too. |
 | `#[cost(sort(m) + m * look(n))]` | It costs what the functions it calls do. |
 
-A formula is a sum of products of sizes, `log(...)`, `sqrt(...)`, powers such as `n^2`, and calls.
+A formula is a sum of products of sizes, `log(...)`, `sqrt(...)`, powers such as `n^2`,
+exponentials such as `1.618^n`, and calls.
 Coefficients do not matter: they are measured.
 
 - A name with parentheses is a function. It is given the sizes in the order in which it first names
@@ -242,6 +243,29 @@ asked in another way, write [a program that answers the same questions](crates/p
 functions, 12 of which solve no known problem. In December 2026, `jev-1.16` named the problem of all
 the other 43 and of none of the 12. It was sure of the right one for 38 of 54 pieces of code from
 cp-algorithms, and wrong about 2 of 500 functions of Python's standard library.
+
+### Solving the same again
+
+A recursion can say which state of its problem it is in, first thing in each call:
+
+```rust
+fn paths(i: usize, j: usize) -> u64 {
+    landaulet::state((i, j)); // in Python, `state(i, j)`
+    // ...
+}
+```
+
+`landaulet measure --backend driver` then has the driver count how often it gets to a state
+(`calls`) and how many different ones there are (`states`), and needs no Valgrind:
+
+```text
+fibonacci
+  overlap   SOLVES THE SAME AGAIN: O(1.618^n) calls for O(n) states, each state came 440 times at n = 18
+            keep the result of each state; if it is kept, the key it is kept under tells apart what is the same
+```
+
+- The state is what the result depends on. What is left in it beside that hides what is the same.
+- This fails no check. Declare `calls: n^2` to have one fail when a key goes wrong.
 
 ## Checking for changes
 

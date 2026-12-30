@@ -1,6 +1,7 @@
 //! Where to measure next.
 
-use super::line::{Line, peaks};
+use super::line::Line;
+use super::peak::peaks;
 use super::piece::{Piece, pieces, settled};
 use super::point::Point;
 use crate::sizes::{MissingSize, Sizes};

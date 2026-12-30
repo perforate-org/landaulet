@@ -17,17 +17,23 @@ use crate::advice::advisor::Advised;
 use crate::advice::problems::Solved;
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
+use crate::finding::overlap::{Again, Overlap};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::measured::row::again::Pace;
 use crate::measured::row::{Dearest, Found};
 use crate::outcome::Outcome;
 
+/// What helps where states come again ever more often.
+const OVERLAP_ADVICE: &str = "keep the result of each state; if it is kept, the key it is kept \
+                              under tells apart what is the same";
+
 /// Everything measured and checked for one function.
 pub(crate) struct Checked {
     pub(crate) declaration: Declaration,
     pub(crate) findings: Vec<Finding>,
     pub(crate) metrics: Vec<MetricFinding>,
+    pub(crate) overlap: Option<Overlap>,
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
     pub(crate) advised: Advised,
@@ -111,6 +117,8 @@ pub(crate) fn checked(item: &Checked) -> String {
             .collect();
         write(&mut out, metric.metric.as_str(), &lines);
     }
+    let overlap = item.overlap.as_ref().map(overlap);
+    write(&mut out, "overlap", &overlap.unwrap_or_default());
     let sizes = declaration.sizes().iter().map(String::as_str);
     let extra = format!("Δ{}", cost_of(sizes));
     let recurring = item.recurring.as_ref().map(|it| recurring(it, &extra));
@@ -185,6 +193,22 @@ fn faster(advice: &Advice) -> Vec<String> {
     }));
     lines.extend(way.source.iter().map(|it| format!("see {it}")));
     lines
+}
+
+/// Whether the same is worked out again, and what to do about it.
+fn overlap(overlap: &Overlap) -> Vec<String> {
+    let times = number((overlap.times * 10.0).round() / 10.0);
+    let seen = format!("each state came {times} times at {}", overlap.at);
+    match &overlap.again {
+        Again::Ever(calls, states) => vec![
+            format!("SOLVES THE SAME AGAIN: {calls} calls for {states} states, {seen}"),
+            OVERLAP_ADVICE.to_owned(),
+        ],
+        Again::Bounded => vec![format!("the calls grow no faster than the states: {seen}")],
+        Again::Unclear => vec![format!(
+            "the measurements do not tell whether the calls grow faster than the states: {seen}"
+        )],
+    }
 }
 
 /// How often a call costs more than the others, and how much more, which is `cost`.

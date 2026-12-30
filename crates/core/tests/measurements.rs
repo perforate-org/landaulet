@@ -333,6 +333,30 @@ fn a_peak_costs_more_than_both_its_neighbours() {
 }
 
 #[test]
+fn growth_up_to_the_largest_size_is_no_peak() {
+    let points = |text: &str, sizes: &[i32]| -> Vec<_> {
+        let sizes = sizes.iter();
+        let sizes = sizes.map(|n| Sizes::from_iter([("n", f64::from(*n))]));
+        sizes
+            .map(|sizes| Point::new(sizes.clone(), cost(text).eval(&sizes).unwrap()))
+            .collect()
+    };
+    let small = [6, 8, 10, 12, 14, 16, 17];
+    for text in [
+        "2 * n^2 + 1",
+        "n^2 + 2 * n",
+        "85 * 1.618^n + 173",
+        "2^n + 1000",
+    ] {
+        assert_eq!(peaks(&points(text, &small)).1, [], "{text}");
+    }
+    // Far above what the others lead up to, it is one still.
+    let mut spiked = points("2 * n^2 + 1", &small[..6]);
+    spiked.push(Point::new(Sizes::from_iter([("n", 17.0)]), 900.0));
+    assert_eq!(peaks(&spiked).1.len(), 1);
+}
+
+#[test]
 fn growth_is_looked_for_in_even_steps_of_the_logarithm() {
     let points = [(1.0, 900.0), (16.0, 500.0), (256.0, 450.0), (4096.0, 10.0)];
     let points = points.map(|(n, cost)| Point::new(Sizes::from_iter([("n", n)]), cost));

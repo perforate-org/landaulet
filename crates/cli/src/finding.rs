@@ -1,6 +1,7 @@
 //! How what a function costs stands to what it declares.
 
 pub(crate) mod limits;
+pub(crate) mod overlap;
 pub(crate) mod recurring;
 
 use landaulet_core::{
@@ -73,6 +74,22 @@ pub(crate) struct Part {
     pub(crate) explained: Option<Explained>,
 }
 
+/// All that was measured.
+fn points(parts: &[Part]) -> impl Iterator<Item = &Point> {
+    let parts = parts.iter();
+    parts.flat_map(|part| part.points.iter().chain(&part.peaks))
+}
+
+/// The parts that speak for large inputs: the last for each remainder.
+fn large(parts: &[Part]) -> impl Iterator<Item = &Part> {
+    parts.iter().enumerate().filter_map(|(at, part)| {
+        let mut later = parts.iter().skip(at.saturating_add(1));
+        later
+            .all(|later| later.classes != part.classes)
+            .then_some(part)
+    })
+}
+
 fn has_broken_part(parts: &[Part]) -> bool {
     parts.iter().any(|part| match part.verdict {
         Verdict::Exceeds(_) | Verdict::Untold(_) => true,
@@ -84,18 +101,12 @@ fn has_broken_part(parts: &[Part]) -> bool {
 
 impl Finding {
     pub(crate) fn points(&self) -> impl Iterator<Item = &Point> {
-        let parts = self.parts.iter();
-        parts.flat_map(|part| part.points.iter().chain(&part.peaks))
+        points(&self.parts)
     }
 
-    /// The parts that speak for large inputs: the last for each remainder.
+    /// The parts that speak for large inputs.
     pub(crate) fn large(&self) -> impl Iterator<Item = &Part> {
-        self.parts.iter().enumerate().filter_map(|(at, part)| {
-            let mut later = self.parts.iter().skip(at.saturating_add(1));
-            later
-                .all(|later| later.classes != part.classes)
-                .then_some(part)
-        })
+        large(&self.parts)
     }
 
     /// What to keep of the cost.

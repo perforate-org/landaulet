@@ -8,8 +8,12 @@ use std::process::{Command, Output};
 use std::sync::LazyLock;
 
 fn landaulet(args: &[&str]) -> Output {
+    landaulet_on("driver", args)
+}
+
+fn landaulet_on(example: &str, args: &[&str]) -> Output {
     let tool = Path::new(env!("CARGO_BIN_EXE_landaulet"));
-    let driver = tool.parent().unwrap().join("examples/driver");
+    let driver = tool.parent().unwrap().join("examples").join(example);
     let mut command = Command::new(tool);
     command.args(["measure", "--anew"]).args(args);
     command.arg("--").arg(driver);
@@ -501,5 +505,59 @@ fn measure_with_dhat_space_and_allocs_metrics() {
         alloc_points
             .iter()
             .all(|p| (p["cost"].as_f64().unwrap() - 1.0).abs() < 1e-6)
+    );
+}
+
+fn subproblems(args: &[&str]) -> Output {
+    landaulet_on("subproblems", &[&["--backend", "driver"], args].concat())
+}
+
+#[test]
+fn solving_the_same_again_is_told_and_fails_nothing() {
+    let output = subproblems(&["--only", "fibonacci"]);
+    let said = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    let told = "SOLVES THE SAME AGAIN: O(1.618^n) calls for O(n) states";
+    assert!(said.contains(told), "{said}");
+}
+
+#[test]
+fn a_result_kept_under_a_wrong_key_is_solved_again() {
+    let read = |name| -> serde_json::Value {
+        let output = subproblems(&["--only", name, "--format", "json"]);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let (kept, wrong) = (read("kept"), read("wrong_key"));
+    assert_eq!(kept["outcome"], "holds");
+    assert_eq!(kept["functions"][0]["overlap"]["verdict"], "bounded");
+    // Its calls were declared.
+    assert_eq!(wrong["outcome"], "broken");
+    let overlap = &wrong["functions"][0]["overlap"];
+    assert_eq!(overlap["verdict"], "overlapping");
+    assert_eq!(overlap["states"], "O(n²)");
+
+    let report = file("overlap.json");
+    std::fs::write(&report, wrong.to_string()).unwrap();
+    let tool = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+        .arg("report")
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(said(&tool).contains("Overlapping subproblems"));
+
+    let sarif = said(&subproblems(&["--only", "wrong_key", "--format", "sarif"]));
+    assert!(
+        sarif.contains("landaulet/overlapping-subproblems"),
+        "{sarif}"
+    );
+}
+
+#[test]
+fn valgrind_cannot_count_states() {
+    let output = landaulet_on("subproblems", &[]);
+    assert!(
+        said(&output).contains("`calls` requires `--backend driver`"),
+        "{}",
+        said(&output)
     );
 }

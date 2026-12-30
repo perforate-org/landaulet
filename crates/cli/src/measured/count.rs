@@ -130,8 +130,10 @@ impl Driver {
             )
             .into());
         }
-        if backend == Backend::Valgrind && metrics.has_custom() {
-            return Err("custom metrics require `--backend driver`".into());
+        if backend == Backend::Valgrind
+            && let Some(metric) = metrics.driver_only()
+        {
+            return Err(format!("`{}` requires `--backend driver`", metric.as_str()).into());
         }
         let words = [&self.program].into_iter().chain(&self.arguments);
         let words: Vec<_> = words.cloned().collect();

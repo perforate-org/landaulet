@@ -149,6 +149,30 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(counted["metrics"]["message_bytes"], 128)
         self.assertGreaterEqual(counted["metrics"]["space"], 64)
 
+    def test_states_are_counted_for_each_call_by_itself(self) -> None:
+        if not hasattr(sys, "monitoring"):
+            return
+        from landaulet import state
+
+        @cost("1.618^n, states: n", name="fibonacci")
+        def fibonacci(n: int) -> int:
+            state(n)
+            return n if n < 2 else fibonacci(n - 1) + fibonacci(n - 2)
+
+        def ready(_n: int) -> None:
+            state("readied")
+
+        suite = Suite()
+        inputs = Inputs(at("n", [5]), lambda n: (n,))
+        suite.add(Bench(fibonacci, inputs, fresh=ready, rounds=2))
+
+        def count(part: str) -> dict[str, int]:
+            run = ["count", "fibonacci", "average", part, "2", "n=5"]
+            return json.loads(suite.answer(run))["metrics"]
+
+        self.assertEqual(count("work"), {"calls": 32, "states": 14})
+        self.assertEqual(count("fresh"), {"calls": 2, "states": 2})
+
     def test_ghost_runs_only_during_count(self) -> None:
         if not hasattr(sys, "monitoring"):
             return

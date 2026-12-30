@@ -1,8 +1,8 @@
+//go:build !landaulet_ghost
+
 package landaulet
 
 import (
-	"encoding/json"
-	"io"
 	"runtime"
 	"sync"
 )
@@ -11,6 +11,22 @@ var (
 	metricsMu     sync.Mutex
 	activeMetrics map[string]uint64
 )
+
+// IsCounting reports whether a `driver count` run is currently active.
+func IsCounting() bool {
+	metricsMu.Lock()
+	active := activeMetrics != nil
+	metricsMu.Unlock()
+	return active
+}
+
+// Ghost runs measurement-only code solely during `driver count`.
+// Build with `-tags landaulet_ghost` to erase all Ghost/Record/TrackAlloc calls at compile time.
+func Ghost(action func()) {
+	if IsCounting() {
+		action()
+	}
+}
 
 // Record accumulates a deterministic domain metric value (e.g. "message_bytes", "queries",
 // "pages_read", "space") for the current `driver count` run. Ignored outside `count` mode.
@@ -25,10 +41,7 @@ func Record(metric string, value uint64) {
 // TrackAlloc runs action and records exact Go heap bytes ("space") and allocation count ("allocs")
 // via runtime.ReadMemStats during `driver count`.
 func TrackAlloc(action func()) {
-	metricsMu.Lock()
-	active := activeMetrics != nil
-	metricsMu.Unlock()
-	if !active {
+	if !IsCounting() {
 		action()
 		return
 	}
@@ -57,27 +70,4 @@ func collectMetrics(action func()) map[string]uint64 {
 	}()
 	action()
 	return collected
-}
-
-type countedPayload struct {
-	Instructions uint64            `json:"instructions"`
-	Metrics      map[string]uint64 `json:"metrics,omitempty"`
-}
-
-func writeCountedJSON(out io.Writer, defaultInstructions uint64, recorded map[string]uint64) error {
-	instructions := defaultInstructions
-	if v, ok := recorded["instructions"]; ok {
-		instructions = v
-		delete(recorded, "instructions")
-	}
-	payload := countedPayload{Instructions: instructions}
-	if len(recorded) > 0 {
-		payload.Metrics = recorded
-	}
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	_, err = out.Write(append(data, '\n'))
-	return err
 }

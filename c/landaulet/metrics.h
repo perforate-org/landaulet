@@ -20,9 +20,21 @@ static inline landaulet_metric_bag **landaulet_active_metrics(void) {
     return &active;
 }
 
+static inline bool landaulet_is_counting(void) {
+#ifdef LANDAULET_GHOST
+    return false;
+#else
+    return *landaulet_active_metrics() != NULL;
+#endif
+}
+
 /* Records a deterministic domain metric value (e.g. "message_bytes", "queries", "pages_read")
- * for the current `driver count` run. Ignored outside `count` mode. */
+ * for the current `driver count` run. Compiled away under `-DLANDAULET_GHOST`. */
 static inline void landaulet_record(const char *metric, uint64_t value) {
+#ifdef LANDAULET_GHOST
+    (void)metric;
+    (void)value;
+#else
     landaulet_metric_bag *bag = *landaulet_active_metrics();
     if (bag == NULL) {
         return;
@@ -38,7 +50,22 @@ static inline void landaulet_record(const char *metric, uint64_t value) {
         bag->values[bag->len] = value;
         bag->len++;
     }
+#endif
 }
+
+#ifdef LANDAULET_GHOST
+#define LANDAULET_GHOST_CODE(stmt) ((void)0)
+#define LANDAULET_RECORD(metric, value) ((void)0)
+#else
+#define LANDAULET_GHOST_CODE(stmt)       \
+    do {                                 \
+        if (landaulet_is_counting()) {   \
+            stmt;                        \
+        }                                \
+    } while (0)
+#define LANDAULET_RECORD(metric, value) \
+    LANDAULET_GHOST_CODE(landaulet_record((metric), (value)))
+#endif
 
 static inline void landaulet_write_metrics_map(FILE *out, const landaulet_metric_bag *bag) {
     fputs(",\"metrics\":{", out);

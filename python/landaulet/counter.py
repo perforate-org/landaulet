@@ -1,13 +1,15 @@
-"""Deterministic Python bytecode counter, domain metric recording, and tracemalloc helpers."""
+"""Deterministic Python bytecode counter, domain metric recording, ghost mode, and tracemalloc."""
 
 from __future__ import annotations
 
+import os
 import sys
 import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 _active_metrics: dict[str, int] | None = None
+_GHOST_DISABLED = (not __debug__) or os.environ.get("LANDAULET_GHOST") == "1"
 
 
 def counter_name() -> str | None:
@@ -15,12 +17,26 @@ def counter_name() -> str | None:
     return "sys.monitoring" if hasattr(sys, "monitoring") else None
 
 
+def is_counting() -> bool:
+    """Returns True while executing inside a ``driver count`` run (False in ghost / ``-O`` mode)."""
+    return (not _GHOST_DISABLED) and (_active_metrics is not None)
+
+
+def ghost(action: Callable[[], None]) -> None:
+    """Runs measurement-only ("ghost") code solely during ``driver count``.
+
+    Skipped with zero callback evaluation in normal runs, ``python -O``, or ``LANDAULET_GHOST=1``.
+    """
+    if is_counting():
+        action()
+
+
 def record(metric: str, value: int) -> None:
     """Accumulates a deterministic domain metric (e.g. ``message_bytes``, ``queries``, ``space``).
 
     Values are summed across rounds during ``driver count`` and ignored during normal runs.
     """
-    if _active_metrics is not None:
+    if is_counting() and _active_metrics is not None:
         _active_metrics[metric] = _active_metrics.get(metric, 0) + int(value)
 
 
@@ -28,7 +44,7 @@ def record(metric: str, value: int) -> None:
 def track_memory(metric: str = "space") -> Iterator[None]:
     """Measures peak Python heap bytes allocated within the block via ``tracemalloc`` and records
     them under ``metric`` (default ``"space"``)."""
-    if _active_metrics is None:
+    if not is_counting():
         yield
         return
     was_tracing = tracemalloc.is_tracing()

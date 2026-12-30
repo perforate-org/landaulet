@@ -12,11 +12,18 @@ use mean::{Growing, reaches};
 
 use crate::sizes::{MissingSize, Sizes};
 
-/// How fast a term grows with one size: `n^(halves / 2) * log2(n)^logs`.
+/// Scale factor for exponential growth rates: `exp` stores `round(log2(base) * EXP_SCALE)`.
+///
+/// With `1_000_000`, `2^n` is exact (`1_000_000`), `sqrt(2^n)` is exact (`500_000`), and any
+/// branching factor `b > 1` is represented to six decimal places of `log2(b)`.
+pub(crate) const EXP_SCALE: u32 = 1_000_000;
+
+/// How fast a term grows with one size: `2^(exp / EXP_SCALE * n) * n^(halves / 2) * log2(n)^logs`.
 ///
 /// The order of the fields makes the derived order that of growth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Power {
+    exp: u32,
     halves: u32,
     logs: u32,
 }
@@ -24,18 +31,34 @@ struct Power {
 impl Power {
     fn plus(self, other: Self) -> Self {
         Self {
+            exp: self.exp.saturating_add(other.exp),
             halves: self.halves.saturating_add(other.halves),
             logs: self.logs.saturating_add(other.logs),
         }
     }
 
     fn eval(self, size: f64) -> f64 {
+        let exp = if self.exp == 0 {
+            1.0
+        } else {
+            let rate = f64::from(self.exp) / f64::from(EXP_SCALE);
+            (rate * size).exp2()
+        };
         let grown = size.powf(f64::from(self.halves) / 2.0);
-        grown * size.max(1.0).log2().powf(f64::from(self.logs))
+        exp * grown * size.max(1.0).log2().powf(f64::from(self.logs))
     }
 }
 
-/// A product of powers of sizes and of their logarithms.
+/// One size's contribution to a [`Monomial`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Factor<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) exp: u32,
+    pub(crate) halves: u32,
+    pub(crate) logs: u32,
+}
+
+/// A product of exponentials, powers of sizes, and their logarithms.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Monomial(BTreeMap<String, Power>);
 
@@ -49,13 +72,54 @@ impl Monomial {
     /// The size itself.
     #[must_use]
     pub fn size(name: &str) -> Self {
-        Self::power(name, Power { halves: 2, logs: 0 })
+        Self::power(
+            name,
+            Power {
+                exp: 0,
+                halves: 2,
+                logs: 0,
+            },
+        )
     }
 
     /// The logarithm of the size, to base 2.
     #[must_use]
     pub fn log2(name: &str) -> Self {
-        Self::power(name, Power { halves: 0, logs: 1 })
+        Self::power(
+            name,
+            Power {
+                exp: 0,
+                halves: 0,
+                logs: 1,
+            },
+        )
+    }
+
+    /// An exponential in the size: `base^name`, for any finite `base >= 1`.
+    ///
+    /// Returns `None` if `base` is less than `1`, not finite, or too large to represent.
+    #[must_use]
+    pub fn exp(name: &str, base: f64) -> Option<Self> {
+        if !base.is_finite() || base < 1.0 {
+            return None;
+        }
+        let exp = round_u32(base.log2() * f64::from(EXP_SCALE))?;
+        Some(Self::exp_rate(name, exp))
+    }
+
+    /// An exponential in the size from its scaled `log2(base)` rate.
+    pub(crate) fn exp_rate(name: &str, exp: u32) -> Self {
+        if exp == 0 {
+            return Self::one();
+        }
+        Self::power(
+            name,
+            Power {
+                exp,
+                halves: 0,
+                logs: 0,
+            },
+        )
     }
 
     fn power(name: &str, power: Power) -> Self {
@@ -77,8 +141,9 @@ impl Monomial {
     #[must_use]
     pub fn sqrt(&self) -> Option<Self> {
         let halved = self.0.iter().map(|(name, power)| {
-            let whole = power.halves % 2 == 0 && power.logs % 2 == 0;
+            let whole = power.exp % 2 == 0 && power.halves % 2 == 0 && power.logs % 2 == 0;
             let half = Power {
+                exp: power.exp / 2,
                 halves: power.halves / 2,
                 logs: power.logs / 2,
             };
@@ -91,6 +156,12 @@ impl Monomial {
     #[must_use]
     pub fn is_one(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether the term has an exponential factor in any size.
+    #[must_use]
+    pub fn is_exponential(&self) -> bool {
+        self.0.values().any(|power| power.exp > 0)
     }
 
     fn power_of(&self, name: &str) -> Power {
@@ -155,12 +226,41 @@ impl Monomial {
         self.0.keys().map(String::as_str)
     }
 
-    /// Each size with how often the product holds its square root and its logarithm.
-    pub(crate) fn factors(&self) -> impl Iterator<Item = (&str, u32, u32)> {
-        self.0
-            .iter()
-            .map(|(name, power)| (name.as_str(), power.halves, power.logs))
+    /// Each size with its exponential rate, half-powers, and logarithm count.
+    pub(crate) fn factors(&self) -> impl Iterator<Item = Factor<'_>> {
+        self.0.iter().map(|(name, power)| Factor {
+            name: name.as_str(),
+            exp: power.exp,
+            halves: power.halves,
+            logs: power.logs,
+        })
     }
+}
+
+/// Formats an exponential base `2^(exp / EXP_SCALE)` cleanly (e.g. `2`, `1.5`, `1.618`).
+pub(crate) fn format_base(exp: u32) -> String {
+    let base = (f64::from(exp) / f64::from(EXP_SCALE)).exp2();
+    let shown = format!("{base:.3}");
+    shown.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// Rounds a non-negative finite `f64` to `u32` without lossy `as` casts.
+pub(crate) fn round_u32(value: f64) -> Option<u32> {
+    let rounded = value.round();
+    if !rounded.is_finite() || rounded < 0.0 || rounded > f64::from(u32::MAX) {
+        return None;
+    }
+    let mut remaining = rounded;
+    let mut out = 0_u32;
+    for shift in (0_u32..32).rev() {
+        let bit = 1_u32 << shift;
+        let step = f64::from(bit);
+        if remaining >= step {
+            remaining -= step;
+            out |= bit;
+        }
+    }
+    Some(out)
 }
 
 impl fmt::Display for Monomial {
@@ -184,6 +284,11 @@ impl fmt::Display for Monomial {
             factor(name.clone(), whole)?;
             factor(format!("sqrt({name})"), power.halves % 2)?;
             factor(format!("log2({name})"), power.logs)?;
+            if power.exp > 0 {
+                let base = format_base(power.exp);
+                write!(out, "{times}{base}^{name}")?;
+                times = " * ";
+            }
         }
         Ok(())
     }

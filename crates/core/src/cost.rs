@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::monomial::Monomial;
+use crate::monomial::{EXP_SCALE, Monomial, round_u32};
 use crate::notation::three_digits;
 use crate::order::Order;
 use crate::sizes::{MissingSize, Sizes};
@@ -22,6 +22,10 @@ pub enum SubstituteError {
     /// The square root of a sum, or of an odd power.
     #[error("sqrt({0}) is not a sum of products of sizes and their logarithms")]
     Sqrt(String),
+    /// An exponential whose base is below 1 or whose exponent is not a non-negative linear
+    /// combination of sizes.
+    #[error("{0} is not a sum of products of exponentials, sizes and their logarithms")]
+    Exp(String),
 }
 
 impl Cost {
@@ -69,6 +73,49 @@ impl Cost {
         (0..exponent).fold(Self::constant(1.0), |power, _| power.times(self))
     }
 
+    /// A constant base raised to a linear cost: `base^(c + k * n + ...)`.
+    ///
+    /// # Errors
+    ///
+    /// When `base < 1`, is not finite, or `exponent` is not a non-negative linear combination of
+    /// sizes plus a constant.
+    pub fn exp(base: f64, exponent: &Self) -> Result<Self, SubstituteError> {
+        let unsupported = || SubstituteError::Exp(format!("{base}^({exponent})"));
+        if !base.is_finite() || base < 1.0 {
+            return Err(unsupported());
+        }
+        let rate = base.log2() * f64::from(EXP_SCALE);
+        exponent.exp_with_rate(rate, unsupported)
+    }
+
+    fn exp_with_rate(
+        &self,
+        rate: f64,
+        unsupported: impl Fn() -> SubstituteError,
+    ) -> Result<Self, SubstituteError> {
+        let mut coefficient = 1.0;
+        let mut product = Monomial::one();
+        for (term, by) in self.terms() {
+            if term.is_one() {
+                let scale = (rate / f64::from(EXP_SCALE) * by).exp2();
+                if !scale.is_finite() {
+                    return Err(unsupported());
+                }
+                coefficient *= scale;
+                continue;
+            }
+            let Some(name) = linear_size(term) else {
+                return Err(unsupported());
+            };
+            if by < 0.0 {
+                return Err(unsupported());
+            }
+            let scaled = round_u32(rate * by).ok_or_else(&unsupported)?;
+            product = product.times(&Monomial::exp_rate(name, scaled));
+        }
+        Ok(Self::term(coefficient, product))
+    }
+
     /// The square root.
     ///
     /// # Errors
@@ -93,9 +140,21 @@ impl Cost {
             .filter(|&(_, by)| by > 0.0)
             .ok_or_else(unsupported)?;
         term.factors()
-            .try_fold(Self::constant(by.log2()), |sum, (name, halves, logs)| {
-                let log = Self::term(f64::from(halves) / 2.0, Monomial::log2(name));
-                (logs == 0).then(|| sum.plus(&log)).ok_or_else(unsupported)
+            .try_fold(Self::constant(by.log2()), |sum, factor| {
+                if factor.logs != 0 {
+                    return Err(unsupported());
+                }
+                let mut next = sum;
+                if factor.exp > 0 {
+                    let rate = f64::from(factor.exp) / f64::from(EXP_SCALE);
+                    next = next.plus(&Self::term(rate, Monomial::size(factor.name)));
+                }
+                if factor.halves > 0 {
+                    let half =
+                        Self::term(f64::from(factor.halves) / 2.0, Monomial::log2(factor.name));
+                    next = next.plus(&half);
+                }
+                Ok(next)
             })
     }
 
@@ -108,24 +167,42 @@ impl Cost {
     ///
     /// # Errors
     ///
-    /// When a logarithm or a square root of a replacement cannot be written as a [`Cost`].
+    /// When a logarithm, square root, or exponential of a replacement cannot be written as a
+    /// [`Cost`].
     pub fn substitute(&self, with: &BTreeMap<String, Self>) -> Result<Self, SubstituteError> {
         let mut sum = Self::default();
         for (term, by) in self.terms() {
             let mut product = Self::constant(by);
-            for (name, halves, logs) in term.factors() {
-                let size = with.get(name).cloned().unwrap_or_else(|| Self::size(name));
-                product = product.times(&size.powi(halves / 2));
-                if halves % 2 == 1 {
-                    product = product.times(&size.sqrt()?);
-                }
-                if logs > 0 {
-                    product = product.times(&size.log2()?.powi(logs));
-                }
+            for factor in term.factors() {
+                let size = with
+                    .get(factor.name)
+                    .cloned()
+                    .unwrap_or_else(|| Self::size(factor.name));
+                product = product.times(&size.substitute_factor(factor)?);
             }
             sum = sum.plus(&product);
         }
         Ok(sum)
+    }
+
+    fn substitute_factor(
+        &self,
+        factor: crate::monomial::Factor<'_>,
+    ) -> Result<Self, SubstituteError> {
+        let mut product = self.powi(factor.halves / 2);
+        if factor.exp > 0 {
+            let exp_part = self.exp_with_rate(f64::from(factor.exp), || {
+                SubstituteError::Exp(format!("2^({self})"))
+            })?;
+            product = product.times(&exp_part);
+        }
+        if factor.halves % 2 == 1 {
+            product = product.times(&self.sqrt()?);
+        }
+        if factor.logs > 0 {
+            product = product.times(&self.log2()?.powi(factor.logs));
+        }
+        Ok(product)
     }
 
     /// The cost at the sizes given.
@@ -247,4 +324,14 @@ impl fmt::Display for Cost {
         }
         Ok(())
     }
+}
+
+/// The single size name if `term` is purely `name^1`, otherwise `None`.
+fn linear_size(term: &Monomial) -> Option<&str> {
+    let mut factors = term.factors();
+    let factor = factors.next()?;
+    if factors.next().is_some() {
+        return None;
+    }
+    (factor.exp == 0 && factor.halves == 2 && factor.logs == 0).then_some(factor.name)
 }

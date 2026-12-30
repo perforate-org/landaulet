@@ -709,3 +709,52 @@ fn named_metrics_are_parsed_and_expanded() {
         Ok(cost("1"))
     );
 }
+
+#[test]
+fn exponential_formulas_parse_display_and_round_trip() {
+    for text in ["2^n", "1.5^n", "1.618^n", "n * 2^n", "3 * 1.5^n + 10"] {
+        let parsed = cost(text);
+        assert_eq!(cost(&parsed.to_string()), parsed, "{text}");
+    }
+    assert_eq!(cost("2^(2 * n)"), cost("4^n"));
+    assert_eq!(cost("2^(n + 1)"), cost("2 * 2^n"));
+    assert_eq!(cost("2^(n + m)"), cost("2^n * 2^m"));
+    assert_eq!(cost("log2(2^n)"), cost("n"));
+    assert_eq!(cost("sqrt(4^n)"), cost("2^n"));
+    assert_eq!(cost("2^n").order().to_string(), "O(2^n)");
+    assert_eq!(cost("n * 2^n").order().to_string(), "O(n · 2^n)");
+    assert_eq!(
+        Math::of(&cost("5 * 1.5^n + 10")).to_string(),
+        "5 1.5^n + 10"
+    );
+
+    let with = BTreeMap::from([("n".to_owned(), cost("2 * m + 1"))]);
+    assert_eq!(cost("2^n").substitute(&with), Ok(cost("2 * 4^m")));
+
+    for bad in ["0.5^n", "2^(n^2)", "n^m"] {
+        assert!(bad.parse::<Formula>().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn exponential_order_comparison_and_convex_hull() {
+    let within = |a: &str, b: &str| cost(a).order().is_within(&cost(b).order());
+
+    assert!(within("n^3", "1.1^n"));
+    assert!(within("n^2 * log(n)", "1.5^n"));
+    assert!(!within("1.1^n", "n^10"));
+
+    assert!(within("1.3^n", "1.5^n"));
+    assert!(!within("1.5^n", "1.3^n"));
+    assert!(within("1.5^n", "2^n"));
+
+    assert!(within("2^n", "n * 2^n"));
+    assert!(!within("n * 2^n", "2^n"));
+    assert!(within("n^2 * 2^n", "2.1^n"));
+
+    // Multivariate geometric mean and 3-variable LP convex hull with exponentials.
+    assert!(within("2^n * 2^m", "4^n + 4^m"));
+    assert!(!within("2^n * 2^m", "3^n + 3^m"));
+    assert!(within("2^n * 2^m * 2^k", "8^n + 8^m + 8^k"));
+    assert!(!within("2^n * 2^m * 2^k", "7^n + 7^m + 7^k"));
+}

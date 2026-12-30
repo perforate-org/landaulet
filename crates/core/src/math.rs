@@ -42,11 +42,12 @@ impl<'a> Math<'a> {
         let fixed = self.cost.fixed();
         let mut growing = self.cost.terms().filter(|(term, _)| !term.is_one());
         let (term, by) = growing.next().filter(|_| growing.next().is_none())?;
-        let (name, 2, 0) = term.factors().next()? else {
+        let factor = term.factors().next()?;
+        if factor.exp != 0 || factor.halves != 2 || factor.logs != 0 {
             return None;
-        };
+        }
         let single = term.sizes().count() == 1;
-        (single && fixed > 0.0 && by > 0.0).then(|| (by, name, fixed / by))
+        (single && fixed > 0.0 && by > 0.0).then(|| (by, factor.name, fixed / by))
     }
 
     /// The fastest growing term first.

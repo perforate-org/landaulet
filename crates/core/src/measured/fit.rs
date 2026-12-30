@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use super::exp;
 use super::point::{Point, varying};
 use super::solve::Solution;
 use crate::cost::Cost;
@@ -142,11 +143,15 @@ pub fn explore_with(points: &[Point], extra: &[Monomial]) -> Result<Shape, Missi
         return Ok(Shape::Unfit(None));
     }
     let mut fits = Vec::new();
-    for terms in all_hypotheses(points, extra) {
+    let candidates = all_hypotheses(points, extra);
+    let mut seen: BTreeSet<Vec<Monomial>> =
+        candidates.iter().map(|terms| sorted_terms(terms)).collect();
+    for terms in candidates {
         if let Some(fit) = fit_candidate(&terms, points)? {
             fits.push(fit);
         }
     }
+    add_exponential_fits(points, &mut seen, &mut fits)?;
     // Noise that a formula follows better by chance is no growth.
     if fixed.error <= TOLERANCE {
         fits.push(fixed.clone());
@@ -165,6 +170,44 @@ pub fn explore_with(points: &[Point], extra: &[Monomial]) -> Result<Shape, Missi
         .into_iter()
         .next()
         .map_or(Shape::Unfit(None), Shape::Known))
+}
+
+fn add_exponential_fits(
+    points: &[Point],
+    seen: &mut BTreeSet<Vec<Monomial>>,
+    fits: &mut Vec<Fit>,
+) -> Result<(), MissingSize> {
+    if fits.iter().any(|fit| fit.error <= NOISE) {
+        return Ok(());
+    }
+    let names = varying(points);
+    let [name] = names.as_slice() else {
+        return Ok(());
+    };
+    let declared_exp = best_declared_exp(fits);
+    let score = |term: &Monomial| {
+        Fit::of([term.clone(), Monomial::one()], points).map_or(f64::INFINITY, |fit| fit.error())
+    };
+    for term in exp::candidates(points, name, TOLERANCE * 2.0, score) {
+        let candidate = vec![term];
+        if !seen.insert(candidate.clone()) {
+            continue;
+        }
+        let Some(fit) = fit_candidate(&candidate, points)? else {
+            continue;
+        };
+        if !(declared_exp <= TOLERANCE && fit.error + NOISE >= declared_exp) {
+            fits.push(fit);
+        }
+    }
+    Ok(())
+}
+
+fn best_declared_exp(fits: &[Fit]) -> f64 {
+    fits.iter()
+        .filter(|fit| fit.cost.terms().any(|(term, _)| term.is_exponential()))
+        .map(Fit::error)
+        .fold(f64::INFINITY, f64::min)
 }
 
 fn fit_candidate(terms: &[Monomial], points: &[Point]) -> Result<Option<Fit>, MissingSize> {

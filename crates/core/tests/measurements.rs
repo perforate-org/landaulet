@@ -730,3 +730,65 @@ fn explore_with_does_not_force_a_wrong_declaration() {
     };
     assert_eq!(fit.cost().order(), cost("n^2").order());
 }
+
+fn sample_points(formula: &str, sizes: &[f64]) -> Vec<Point> {
+    let model = cost(formula);
+    sizes
+        .iter()
+        .map(|&n| {
+            let input = Sizes::from_iter([("n", n)]);
+            Point::new(input.clone(), model.eval(&input).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn explore_discovers_exponential_and_branching_factor() {
+    let binary = sample_points("5 * 2^n + 30", &[2.0, 4.0, 6.0, 8.0, 10.0, 12.0]);
+    let Shape::Known(fit) = explore(&binary).unwrap() else {
+        panic!("expected Known fit for 2^n");
+    };
+    assert_eq!(fit.cost().order(), cost("2^n").order());
+
+    let fib = sample_points(
+        "10 * 1.618^n + 100",
+        &[4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0],
+    );
+    let Shape::Known(fit) = explore(&fib).unwrap() else {
+        panic!("expected Known fit for 1.618^n");
+    };
+    assert_eq!(fit.cost().order(), cost("1.618^n").order());
+
+    let tsp = sample_points("3 * n * 2^n + 50", &[4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]);
+    let Shape::Known(fit) = explore(&tsp).unwrap() else {
+        panic!("expected Known fit for n * 2^n");
+    };
+    assert_eq!(fit.cost().order(), cost("n * 2^n").order());
+}
+
+#[test]
+fn explore_with_tracks_branching_factor_pruning_regressions() {
+    let bound = cost("1.5^n");
+    let extra: Vec<_> = bound.order().terms().cloned().collect();
+    let grid = &[4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0];
+
+    let pruned = sample_points("8 * 1.3^n + 20", grid);
+    let Shape::Known(fit) = explore_with(&pruned, &extra).unwrap() else {
+        panic!("expected Known fit for 1.3^n");
+    };
+    assert_eq!(fit.cost().order(), cost("1.3^n").order());
+    assert!(fit.cost().order().is_within(&bound.order()));
+
+    let exact = sample_points("8 * 1.5^n + 20", grid);
+    let Shape::Known(fit) = explore_with(&exact, &extra).unwrap() else {
+        panic!("expected Known fit for declared 1.5^n");
+    };
+    assert_eq!(fit.cost().order(), bound.order());
+
+    let regressed = sample_points("8 * 1.7^n + 20", grid);
+    let Shape::Known(fit) = explore_with(&regressed, &extra).unwrap() else {
+        panic!("expected Known fit for regressed 1.7^n");
+    };
+    assert_eq!(fit.cost().order(), cost("1.7^n").order());
+    assert!(!fit.cost().order().is_within(&bound.order()));
+}

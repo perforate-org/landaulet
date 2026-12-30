@@ -33,11 +33,13 @@ pub(super) fn reaches(sizes: &[Growing]) -> bool {
 }
 
 impl Growing {
-    /// The shares at which the mean has just as many powers, or as many logarithms, as the term.
+    /// The shares at which the mean has the same exponential rate, powers, or logarithms as the
+    /// term.
     fn turns(&self) -> impl Iterator<Item = Share> {
+        let exps = Share::turn(self.term.exp, self.one.exp, self.other.exp);
         let halves = Share::turn(self.term.halves, self.one.halves, self.other.halves);
         let logs = Share::turn(self.term.logs, self.one.logs, self.other.logs);
-        halves.into_iter().chain(logs)
+        exps.into_iter().chain(halves).chain(logs)
     }
 
     fn holds(&self, share: Share) -> bool {
@@ -47,9 +49,10 @@ impl Growing {
             one.saturating_add(other)
         };
         let term = |of: fn(Power) -> u32| product(share.of, of(self.term));
+        let exps = mean(|power| power.exp).cmp(&term(|power| power.exp));
         let powers = mean(|power| power.halves).cmp(&term(|power| power.halves));
         let logs = mean(|power| power.logs).cmp(&term(|power| power.logs));
-        powers.then(logs).is_ge()
+        exps.then(powers).then(logs).is_ge()
     }
 }
 

@@ -6,11 +6,13 @@ import os
 import sys
 import tracemalloc
 from collections.abc import Callable, Hashable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 _active_metrics: dict[str, int] | None = None
 _states: set[Hashable] = set()
+# The nodes that the search is in, the innermost last: whether each led to a result yet.
+_open_nodes: list[bool] = []
 _GHOST_DISABLED = (not __debug__) or os.environ.get("LANDAULET_GHOST") == "1"
 
 
@@ -59,11 +61,46 @@ def state(*key: Hashable) -> None:
         record("states", 1)
 
 
-def without_states(call: Callable[..., Any]) -> Callable[..., Any]:
-    """``call``, each time started without any states."""
+class _Node:
+    def __init__(self) -> None:
+        self._is_counted = is_counting()
+
+    def __enter__(self) -> None:
+        if self._is_counted:
+            _open_nodes.append(False)
+            record("nodes", 1)
+            # Told also if none does.
+            record("live", 0)
+
+    def __exit__(self, *_error: object) -> None:
+        if self._is_counted and _open_nodes and _open_nodes.pop():
+            record("live", 1)
+            useful()
+
+
+def node() -> AbstractContextManager[None]:
+    """A node of a search: ``with node():`` around all that the call of the recursion does. Where
+    there is a result, say ``useful()``.
+
+    ``landaulet measure --backend driver`` sets how many nodes there are (``nodes``) against how
+    many led to a result (``live``), themselves or by a node within: only the others can be pruned.
+    """
+    return _Node()
+
+
+def useful() -> None:
+    """Says that the search found a result, as a solution or a better one than before, in the
+    innermost ``node()``."""
+    if _open_nodes:
+        _open_nodes[-1] = True
+
+
+def each_alone(call: Callable[..., Any]) -> Callable[..., Any]:
+    """``call``, each time started without any states or open nodes."""
 
     def alone(*arguments: Any) -> None:
         _states.clear()
+        _open_nodes.clear()
         call(*arguments)
 
     return alone

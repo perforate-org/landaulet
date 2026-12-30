@@ -552,6 +552,56 @@ fn a_result_kept_under_a_wrong_key_is_solved_again() {
     );
 }
 
+fn searches(args: &[&str]) -> String {
+    let output = landaulet_on("searches", &[&["--backend", "driver"], args].concat());
+    let said = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    said
+}
+
+#[test]
+fn how_much_of_a_search_is_in_vain_is_told() {
+    let everything = searches(&["--only", "everything"]);
+    let told = "SEARCHES MOSTLY IN VAIN: O(2^n) nodes for O(n) nodes that led to a result";
+    assert!(everything.contains(told), "{everything}");
+    let sarif = searches(&["--only", "everything", "--format", "sarif"]);
+    assert!(sarif.contains("landaulet/pruning-headroom\""), "{sarif}");
+
+    let could_fit = searches(&["--only", "could_fit"]);
+    let told = "the nodes grow no faster than the nodes that led to a result";
+    assert!(could_fit.contains(told), "{could_fit}");
+
+    let too_much = searches(&["--only", "too_much"]);
+    let told = "there are no nodes that led to a result, on any input";
+    assert!(too_much.contains(told), "{too_much}");
+}
+
+#[test]
+fn the_headroom_is_in_json_and_html() {
+    let read = |name| -> serde_json::Value {
+        serde_json::from_str(&searches(&["--only", name, "--format", "json"])).unwrap()
+    };
+    let everything = read("everything");
+    let headroom = &everything["functions"][0]["headroom"];
+    assert_eq!(headroom["verdict"], "in_vain");
+    assert_eq!(headroom["nodes"], "O(2^n)");
+    assert_eq!(headroom["live"], "O(n)");
+    let too_much = read("too_much");
+    assert_eq!(
+        too_much["functions"][0]["headroom"]["verdict"],
+        "none_needed"
+    );
+
+    let report = file("headroom.json");
+    std::fs::write(&report, everything.to_string()).unwrap();
+    let tool = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+        .arg("report")
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(said(&tool).contains("Pruning headroom"));
+}
+
 #[test]
 fn valgrind_cannot_count_states() {
     let output = landaulet_on("subproblems", &[]);

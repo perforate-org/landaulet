@@ -112,17 +112,50 @@ func TestStatesAreCountedForEachCallByItself(t *testing.T) {
 		State([2]int{*n, 0})
 	}))
 	for part, want := range map[string][2]uint64{"work": {34, 16}, "fresh": {2, 2}} {
-		var out bytes.Buffer
-		args := []string{"count", "fibonacci", "average", part, "2", "n=5"}
-		if err := suite.Answer(args, &out, strings.NewReader("")); err != nil {
-			t.Fatalf("count failed: %v", err)
-		}
-		var counted countedPayload
-		if err := json.Unmarshal(out.Bytes(), &counted); err != nil {
-			t.Fatalf("bad count JSON: %v", err)
-		}
-		if got := [2]uint64{counted.Metrics["calls"], counted.Metrics["states"]}; got != want {
+		metrics := countedMetrics(t, suite, "fibonacci", "average", part, "2", "n=5")
+		if got := [2]uint64{metrics["calls"], metrics["states"]}; got != want {
 			t.Fatalf("%s: calls and states are %v, not %v", part, got, want)
 		}
+	}
+}
+
+func countedMetrics(t *testing.T, suite *Suite, args ...string) map[string]uint64 {
+	t.Helper()
+	var out bytes.Buffer
+	if err := suite.Answer(append([]string{"count"}, args...), &out, strings.NewReader("")); err != nil {
+		t.Fatalf("count failed: %v", err)
+	}
+	var counted countedPayload
+	if err := json.Unmarshal(out.Bytes(), &counted); err != nil {
+		t.Fatalf("bad count JSON: %v", err)
+	}
+	return counted.Metrics
+}
+
+// search goes through a binary tree of which only the sixth leaf is a result.
+func search(depth, at int) {
+	defer Node()()
+	if depth > 0 {
+		search(depth-1, 2*at)
+		search(depth-1, 2*at+1)
+	} else if at == 5 {
+		Useful()
+	}
+}
+
+func TestNodesOnTheWayToAResultAreLive(t *testing.T) {
+	suite := &Suite{}
+	suite.With(NewBench(
+		Declared{Name: "search", Cost: "1, nodes: 2^n"},
+		Doubling("n", 3, 3),
+		func(s Sizes) int { return s.Count("n") },
+	).Run(func(n *int) {
+		search(*n, 0)
+		// Without its end: the next call must not take it for its own.
+		Node()
+	}))
+	metrics := countedMetrics(t, suite, "search", "average", "work", "2", "n=3")
+	if got := [2]uint64{metrics["nodes"], metrics["live"]}; got != [2]uint64{32, 8} {
+		t.Fatalf("nodes and live ones are %v", got)
 	}
 }

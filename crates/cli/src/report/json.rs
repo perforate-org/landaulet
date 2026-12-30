@@ -7,11 +7,12 @@ use serde::Serialize;
 
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
-use crate::finding::overlap::{Again, Overlap};
 use crate::finding::recurring::{Holds, Often, Recurring};
+use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
 use crate::report::Checked;
+use crate::report::signature::{times, words};
 
 const VERSION: u32 = 1;
 
@@ -51,7 +52,9 @@ struct FunctionJson {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     metrics: Vec<MetricJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    overlap: Option<OverlapJson>,
+    overlap: Option<SignatureJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headroom: Option<SignatureJson>,
     limits: Vec<LimitJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recurring: Option<RecurringJson>,
@@ -67,13 +70,14 @@ struct MetricJson {
 }
 
 #[derive(Serialize)]
-struct OverlapJson {
+struct SignatureJson {
     verdict: &'static str,
+    /// How each of the two metrics grows, where one grows faster.
+    #[serde(flatten)]
+    orders: BTreeMap<String, String>,
+    /// How many there are for each one needed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    calls: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    states: Option<String>,
-    times: f64,
+    times: Option<f64>,
     at: BTreeMap<String, f64>,
 }
 
@@ -243,7 +247,8 @@ fn function_json(checked: &Checked) -> FunctionJson {
         outcome: outcome_str(checked.outcome()),
         cases,
         metrics,
-        overlap: checked.overlap.as_ref().map(overlap_json),
+        overlap: signature_json(checked, Kind::Overlap),
+        headroom: signature_json(checked, Kind::Headroom),
         limits,
         recurring,
         advice,
@@ -259,22 +264,26 @@ fn metric_json(finding: &MetricFinding) -> MetricJson {
     }
 }
 
-fn overlap_json(overlap: &Overlap) -> OverlapJson {
-    let (verdict, orders) = match &overlap.again {
-        Again::Ever(calls, states) => ("overlapping", Some((calls, states))),
-        Again::Bounded => ("bounded", None),
-        Again::Unclear => ("unclear", None),
+fn signature_json(checked: &Checked, kind: Kind) -> Option<SignatureJson> {
+    let of_kind = |signature: &&Signature| signature.kind == kind;
+    let signature = checked.signatures.iter().find(of_kind)?;
+    let mut orders = BTreeMap::new();
+    let verdict = match &signature.growth {
+        Growth::Faster(all, needed) => {
+            let metrics = kind.metrics().into_iter().zip([all, needed]);
+            orders.extend(metrics.map(|(it, order)| (it.as_str().to_owned(), order.to_string())));
+            words(kind).verdict
+        }
+        Growth::Bounded => "bounded",
+        Growth::Unclear => "unclear",
+        Growth::NoneNeeded => "none_needed",
     };
-    let (calls, states) = orders
-        .map(|(calls, states)| (calls.to_string(), states.to_string()))
-        .unzip();
-    OverlapJson {
+    Some(SignatureJson {
         verdict,
-        calls,
-        states,
-        times: overlap.times,
-        at: sizes_map(&overlap.at),
-    }
+        orders,
+        times: times(signature),
+        at: sizes_map(&signature.at),
+    })
 }
 
 fn case_json(finding: &Finding, mean: Mean) -> CaseJson {

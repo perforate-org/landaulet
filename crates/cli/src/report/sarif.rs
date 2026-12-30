@@ -5,10 +5,11 @@ use serde::Serialize;
 
 use crate::advice::way::Advice;
 use crate::finding::limits::{Limit, Stands, What};
-use crate::finding::overlap::{Again, Overlap};
 use crate::finding::recurring::{Holds, Often, Recurring};
+use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::{Finding, Part, Verdict};
-use crate::report::{Checked, OVERLAP_ADVICE};
+use crate::report::Checked;
+use crate::report::signature::words;
 
 const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 const SARIF_VERSION: &str = "2.1.0";
@@ -19,7 +20,6 @@ const RULE_REGRESSION: &str = "landaulet/regression";
 const RULE_LIMIT: &str = "landaulet/limit-exceeded";
 const RULE_RECURRING: &str = "landaulet/recurring-exceeded";
 const RULE_FASTER: &str = "landaulet/faster-way";
-const RULE_OVERLAP: &str = "landaulet/overlapping-subproblems";
 const RULE_STALE_KEEP: &str = "landaulet/stale-keep";
 
 #[derive(Serialize)]
@@ -111,7 +111,8 @@ fn rules() -> Vec<SarifRule> {
             text: text.to_owned(),
         },
     };
-    vec![
+    let signatures = Kind::ALL.map(|kind| rule(words(kind).rule, words(kind).title));
+    let mut rules = vec![
         rule(RULE_EXCEEDS, "Function grows faster than declared"),
         rule(RULE_UNTOLD, "Declared order could not be resolved"),
         rule(RULE_REGRESSION, "Function costs more than recorded"),
@@ -121,9 +122,10 @@ fn rules() -> Vec<SarifRule> {
             "Recurring dear calls exceed declared frequency or cost",
         ),
         rule(RULE_FASTER, "A faster known way or call exists"),
-        rule(RULE_OVERLAP, "The same subproblems are solved again"),
         rule(RULE_STALE_KEEP, "Declared keep(...) is no longer needed"),
-    ]
+    ];
+    rules.extend(signatures);
+    rules
 }
 
 fn push_result(
@@ -156,8 +158,8 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
             collect_part(name, metric.metric.as_str(), part, results);
         }
     }
-    if let Some(overlap) = &checked.overlap {
-        collect_overlap(name, overlap, results);
+    for signature in &checked.signatures {
+        collect_signature(name, signature, results);
     }
     for limit in &checked.limits {
         collect_limit(name, limit, results);
@@ -225,15 +227,12 @@ fn collect_part(name: &str, case: &str, part: &Part, results: &mut Vec<SarifResu
     }
 }
 
-fn collect_overlap(name: &str, overlap: &Overlap, results: &mut Vec<SarifResult>) {
-    if let Again::Ever(calls, states) = &overlap.again {
-        push_result(
-            results,
-            RULE_OVERLAP,
-            "note",
-            name,
-            format!("{name}: {calls} calls for {states} states: {OVERLAP_ADVICE}"),
-        );
+fn collect_signature(name: &str, signature: &Signature, results: &mut Vec<SarifResult>) {
+    if let Growth::Faster(all, needed) = &signature.growth {
+        let words = words(signature.kind);
+        let growth = words.growth(&all.to_string(), &needed.to_string());
+        let text = format!("{name}: {growth}: {}", words.advice);
+        push_result(results, words.rule, "note", name, text);
     }
 }
 

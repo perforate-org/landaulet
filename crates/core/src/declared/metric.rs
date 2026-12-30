@@ -23,6 +23,10 @@ pub enum Metric {
     Calls,
     /// How many different states those were.
     States,
+    /// How many nodes of a search the function visited.
+    Nodes,
+    /// How many of those led to a result, or are on the way to one that did.
+    Live,
     /// Any user-defined deterministic domain metric (e.g. `message_bytes`, `queries`, `pages_read`).
     Custom(String),
 }
@@ -40,6 +44,8 @@ impl Metric {
             "allocs" => Some(Self::Allocs),
             "calls" => Some(Self::Calls),
             "states" => Some(Self::States),
+            "nodes" => Some(Self::Nodes),
+            "live" => Some(Self::Live),
             _ => None,
         }
     }
@@ -70,6 +76,8 @@ impl Metric {
             Self::Allocs => "allocs",
             Self::Calls => "calls",
             Self::States => "states",
+            Self::Nodes => "nodes",
+            Self::Live => "live",
             Self::Custom(name) => name.as_str(),
         }
     }

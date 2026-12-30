@@ -8,6 +8,7 @@
 
 #include "landaulet/metrics.hpp"
 #include "landaulet/protocol.hpp"
+#include "landaulet/search.hpp"
 
 #include <cstdint>
 #include <functional>

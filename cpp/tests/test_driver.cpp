@@ -100,9 +100,34 @@ void test_states_are_counted_for_each_call_by_itself() {
     assert(count("fresh") == "{\"instructions\":0,\"metrics\":{\"calls\":2,\"states\":2}}\n");
 }
 
+/// Goes through a binary tree of which only the sixth leaf is a result.
+void search(std::uint64_t depth, std::uint64_t at) {
+    landaulet::Node node;
+    if (depth > 0) {
+        search(depth - 1, 2 * at);
+        search(depth - 1, 2 * at + 1);
+    } else if (at == 5) {
+        landaulet::useful();
+    }
+}
+
+void test_nodes_on_the_way_to_a_result_are_live() {
+    landaulet::Suite suite;
+    suite.with(landaulet::Bench<std::uint64_t>(
+                   landaulet::Declared("search", "1, nodes: 2^n"),
+                   landaulet::Points::doubling("n", 3, 3),
+                   [](const landaulet::Sizes& s) { return s.count("n"); })
+                   .run([](std::uint64_t& n) { search(n, 0); }));
+    std::ostringstream out;
+    std::istringstream in;
+    suite.answer({"count", "search", "average", "work", "2", "n=3"}, out, in);
+    assert(out.str() == "{\"instructions\":2,\"metrics\":{\"live\":8,\"nodes\":30}}\n");
+}
+
 }  // namespace
 
 int main() {
+    test_nodes_on_the_way_to_a_result_are_live();
     test_states_are_counted_for_each_call_by_itself();
     test_points_doubling_and_product();
     test_describe_run_and_batch();

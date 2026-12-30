@@ -29,6 +29,18 @@ std::uint64_t paths(int i, int j) {
 }
 ```
 
+## Finding what is searched in vain
+
+A search can say where a node begins and ends, and where it found something. `landaulet measure --backend driver` then tells how much of it led to nothing ([README](../README.md#searching-in-vain)):
+
+```cpp
+void search(Board& board) {
+    landaulet::Node node; // ends with the call
+    if (board.is_solved()) landaulet::useful();
+    // ...
+}
+```
+
 ## Running driver tests
 
 ```sh

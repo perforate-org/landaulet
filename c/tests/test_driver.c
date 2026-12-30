@@ -136,16 +136,20 @@ static void fibonacci_work(void *ptr) {
     LANDAULET_BLACK_BOX(fibonacci(((demo_state *)ptr)->n));
 }
 
-static void count_states(const landaulet_suite *suite, const char *part, const char *expected) {
+static void expect_metrics(const landaulet_suite *suite, const char **argv, const char *expected) {
     FILE *out = tmpfile();
     assert(out != NULL);
-    const char *argv[] = {"count", "fibonacci", "average", part, "2", "n=5"};
     assert(landaulet_suite_answer(suite, 6, argv, out, stdin) == 0);
     rewind(out);
     char buf[256] = {0};
     assert(fread(buf, 1, sizeof(buf) - 1, out) > 0);
     assert(strstr(buf, expected) != NULL);
     fclose(out);
+}
+
+static void count_states(const landaulet_suite *suite, const char *part, const char *expected) {
+    const char *argv[] = {"count", "fibonacci", "average", part, "2", "n=5"};
+    expect_metrics(suite, argv, expected);
 }
 
 static void test_states_are_counted_for_each_call_by_itself(void) {
@@ -182,7 +186,42 @@ static void test_many_states_are_told_apart(void) {
     free(set.slots);
 }
 
+/* Goes through a binary tree of which only the sixth leaf is a result. */
+static void search(uint64_t depth, uint64_t at) {
+    landaulet_node_enter();
+    if (depth > 0) {
+        search(depth - 1, 2 * at);
+        search(depth - 1, 2 * at + 1);
+    } else if (at == 5) {
+        landaulet_useful();
+    }
+    landaulet_node_leave();
+}
+
+static void search_work(void *ptr) {
+    search(((demo_state *)ptr)->n, 0);
+    /* Without its end: the next call must not take it for its own. */
+    landaulet_node_enter();
+}
+
+static void test_nodes_on_the_way_to_a_result_are_live(void) {
+    landaulet_suite suite;
+    landaulet_suite_init(&suite);
+    landaulet_bench bench = {0};
+    bench.name = "search";
+    bench.cost = "1, nodes: 2^n";
+    bench.points = landaulet_points_doubling("n", 3, 3);
+    bench.build = demo_build;
+    bench.work = search_work;
+    bench.drop = demo_drop;
+    landaulet_suite_add(&suite, bench);
+    const char *argv[] = {"count", "search", "average", "work", "2", "n=3"};
+    expect_metrics(&suite, argv, "{\"nodes\":32,\"live\":8}");
+    landaulet_suite_free(&suite);
+}
+
 int main(void) {
+    test_nodes_on_the_way_to_a_result_are_live();
     test_states_are_counted_for_each_call_by_itself();
     test_many_states_are_told_apart();
     test_points_doubling_and_product();

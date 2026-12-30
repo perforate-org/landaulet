@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use landaulet_core::Metric;
 use serde::Deserialize;
 
-use crate::report::OVERLAP_ADVICE;
+use crate::finding::signature::Kind;
+use crate::report::signature::words;
 use crate::report::svg::{escape, plot};
 
 const STYLE: &str = r"
@@ -68,15 +70,17 @@ struct FunctionDoc {
     cases: Vec<CaseDoc>,
     #[serde(default)]
     limits: Vec<LimitDoc>,
-    overlap: Option<OverlapDoc>,
+    overlap: Option<SignatureDoc>,
+    headroom: Option<SignatureDoc>,
     #[serde(default)]
     advice: Vec<AdviceDoc>,
 }
 
 #[derive(Deserialize)]
-struct OverlapDoc {
-    calls: Option<String>,
-    states: Option<String>,
+struct SignatureDoc {
+    /// With how the two metrics grow, by their names, where one grows faster.
+    #[serde(flatten)]
+    fields: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -218,7 +222,8 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         write_case(out, case, base_case);
     }
     write_limits(out, &function.limits);
-    write_overlap(out, function.overlap.as_ref());
+    write_signature(out, Kind::Overlap, function.overlap.as_ref());
+    write_signature(out, Kind::Headroom, function.headroom.as_ref());
     write_advice(out, &function.advice);
     out.push_str("</section>\n");
 }
@@ -332,15 +337,18 @@ fn write_limits(out: &mut String, limits: &[LimitDoc]) {
     out.push_str("  </tbody></table>\n");
 }
 
-fn write_overlap(out: &mut String, overlap: Option<&OverlapDoc>) {
-    let orders = overlap.and_then(|it| it.calls.as_ref().zip(it.states.as_ref()));
-    if let Some((calls, states)) = orders {
+fn write_signature(out: &mut String, kind: Kind, signature: Option<&SignatureDoc>) {
+    let order = |metric: Metric| {
+        let order = signature?.fields.get(metric.as_str())?.as_str()?;
+        Some(format!("<code>{}</code>", escape(order)))
+    };
+    if let [Some(all), Some(needed)] = kind.metrics().map(order) {
+        let words = words(kind);
+        let growth = words.growth(&all, &needed);
         _ = writeln!(
             out,
-            "  <h3>Overlapping subproblems</h3>\n  <p><code>{}</code> calls for <code>{}</code> \
-             states: {OVERLAP_ADVICE}</p>",
-            escape(calls),
-            escape(states),
+            "  <h3>{}</h3>\n  <p>{growth}: {}</p>",
+            words.title, words.advice
         );
     }
 }

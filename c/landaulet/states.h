@@ -35,14 +35,6 @@ static inline void landaulet_forget_states(void) {
     set->len = 0;
 }
 
-static inline void *landaulet_allocated(void *ptr) {
-    if (ptr == NULL) {
-        fprintf(stderr, "landaulet: out of memory\n");
-        exit(1);
-    }
-    return ptr;
-}
-
 /* FNV-1a. */
 static inline uint64_t landaulet_hash(const void *key, size_t size) {
     const unsigned char *bytes = (const unsigned char *)key;

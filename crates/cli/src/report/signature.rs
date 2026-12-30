@@ -1,0 +1,98 @@
+//! How signatures are put.
+
+use landaulet_core::number;
+
+use crate::finding::signature::{Growth, Kind, Signature};
+
+/// What is said of a [`Kind`] of signature, in all formats.
+pub(super) struct Words {
+    pub(super) label: &'static str,
+    pub(super) title: &'static str,
+    /// The rule in SARIF.
+    pub(super) rule: &'static str,
+    /// What a program that reads the result is told where there are ever more.
+    pub(super) verdict: &'static str,
+    /// The same for a person.
+    found: &'static str,
+    all: &'static str,
+    needed: &'static str,
+    pub(super) advice: &'static str,
+}
+
+const OVERLAP: Words = Words {
+    label: "overlap",
+    title: "Overlapping subproblems",
+    rule: "landaulet/overlapping-subproblems",
+    verdict: "overlapping",
+    found: "SOLVES THE SAME AGAIN",
+    all: "calls",
+    needed: "states",
+    advice: "keep the result of each state; if it is kept, the key it is kept under tells apart \
+             what is the same",
+};
+
+const HEADROOM: Words = Words {
+    label: "headroom",
+    title: "Pruning headroom",
+    rule: "landaulet/pruning-headroom",
+    verdict: "in_vain",
+    found: "SEARCHES MOSTLY IN VAIN",
+    all: "nodes",
+    needed: "nodes that led to a result",
+    advice: "pruning can save at most the others: look for a tighter bound, an earlier check, or an \
+             order of choices that fails sooner",
+};
+
+pub(super) const fn words(kind: Kind) -> &'static Words {
+    match kind {
+        Kind::Overlap => &OVERLAP,
+        Kind::Headroom => &HEADROOM,
+    }
+}
+
+/// How many there are for each one needed. None if none is.
+pub(super) fn times(signature: &Signature) -> Option<f64> {
+    (signature.needed > 0.0).then(|| signature.all / signature.needed)
+}
+
+impl Words {
+    /// `O(1.618^n) calls for O(n) states`.
+    pub(super) fn growth(&self, all: &str, needed: &str) -> String {
+        format!("{all} {} for {needed} {}", self.all, self.needed)
+    }
+
+    /// What was found, and what to do about it.
+    pub(super) fn lines(&self, signature: &Signature) -> Vec<String> {
+        let (all, needed, seen) = (self.all, self.needed, seen(signature));
+        match &signature.growth {
+            Growth::Faster(many, few) => vec![
+                format!(
+                    "{}: {}, {seen}",
+                    self.found,
+                    self.growth(&many.to_string(), &few.to_string())
+                ),
+                self.advice.to_owned(),
+            ],
+            Growth::Bounded => vec![format!(
+                "the {all} grow no faster than the {needed}: {seen}"
+            )],
+            Growth::Unclear => vec![format!(
+                "the measurements do not tell whether the {all} grow faster than the {needed}: {seen}"
+            )],
+            Growth::NoneNeeded => vec![format!("there are no {needed}, on any input")],
+        }
+    }
+}
+
+fn seen(signature: &Signature) -> String {
+    let at = &signature.at;
+    let tenth = |value: f64| number((value * 10.0).round() / 10.0);
+    match (signature.kind, times(signature)) {
+        (Kind::Overlap, Some(times)) => format!("each state came {} times at {at}", tenth(times)),
+        (Kind::Overlap | Kind::Headroom, _) => {
+            // Rounded down: all but a few is not all.
+            let spare = ((1.0 - signature.needed / signature.all) * 1000.0).floor() / 10.0;
+            format!("{}% led to none at {at}", number(spare))
+        }
+    }
+}

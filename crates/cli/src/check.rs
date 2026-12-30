@@ -2,14 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use landaulet_core::{Declaration, Metric};
+use landaulet_core::Declaration;
 use landaulet_protocol::{Description, Function};
 
 use crate::advice::advisor::Advisor;
 use crate::args::{File, Format, Measure};
 use crate::finding::Finding;
 use crate::finding::limits::Limit;
-use crate::finding::overlap::Overlap;
+use crate::finding::signature::{Kind, Signature};
 use crate::known::Known;
 use crate::measured::count::Backend;
 use crate::outcome::Outcome;
@@ -54,7 +54,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let metrics = known.find_metrics(declaration, &measured)?;
-        let overlap = Overlap::of(&metrics);
+        let signatures = Signature::all(&metrics);
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
         let advised = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
@@ -68,7 +68,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             declaration: declaration.clone(),
             findings,
             metrics,
-            overlap,
+            signatures,
             recurring,
             limits,
             advised,
@@ -94,16 +94,17 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     Ok(outcome)
 }
 
-/// Extra metrics requested on the CLI or declared by any measured function, and the states that a
-/// driver may count unasked.
+/// Extra metrics requested on the CLI or declared by any measured function, and those of the
+/// signatures, which a driver may count unasked.
 fn requested_metrics(
     measure: &Measure,
     functions: &[(&Function, Declaration)],
 ) -> measured::count::Metrics {
     let mut metrics = measure.metrics.clone();
     if measure.backend == Backend::Driver {
-        metrics.insert(Metric::Calls);
-        metrics.insert(Metric::States);
+        for metric in Kind::ALL.into_iter().flat_map(Kind::metrics) {
+            metrics.insert(metric);
+        }
     }
     for (_, declaration) in functions {
         for (metric, _) in declaration.metrics() {

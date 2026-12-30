@@ -1,0 +1,222 @@
+/* Header-only C11 driver library for landaulet.
+ *
+ * Speaks the landaulet driver protocol (`describe`, `run`, `batch`) with zero external
+ * dependencies. Compile with `-std=c11 -O2 -g` so Callgrind and landaulet's binary-normalized
+ * incremental cache can identify every function cleanly.
+ */
+
+#ifndef LANDAULET_H
+#define LANDAULET_H
+
+#include "landaulet/parse.h"
+#include "landaulet/protocol.h"
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void landaulet_batch_boundary(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" ::: "memory");
+#endif
+}
+
+/* Prevents the compiler from optimizing away a value produced by the measured function. */
+#if defined(__GNUC__) || defined(__clang__)
+#define LANDAULET_BLACK_BOX(value)                          \
+    do {                                                    \
+        __typeof__(value) landaulet_bb_ = (value);          \
+        __asm__ __volatile__("" : "+r,m"(landaulet_bb_) :: "memory"); \
+    } while (0)
+#else
+#define LANDAULET_BLACK_BOX(value)                          \
+    do {                                                    \
+        volatile unsigned char landaulet_bb_ = (unsigned char)(value); \
+        (void)landaulet_bb_;                                \
+    } while (0)
+#endif
+
+typedef struct {
+    const char *name;
+    const char *cost;
+    uint32_t rounds;
+    landaulet_points points;
+    landaulet_points worst_points;
+    const char *row_size;
+    uint32_t row_calls;
+    void *(*build)(const landaulet_sizes *sizes);
+    void *(*worst_build)(const landaulet_sizes *sizes);
+    void *(*empty)(void);
+    void (*fresh)(void *state);
+    void (*work)(void *state);
+    void (*drop)(void *state);
+} landaulet_bench;
+
+typedef struct {
+    landaulet_bench *items;
+    size_t len;
+    size_t cap;
+} landaulet_suite;
+
+static inline void landaulet_suite_init(landaulet_suite *suite) {
+    suite->items = NULL;
+    suite->len = 0;
+    suite->cap = 0;
+}
+
+static inline void landaulet_suite_add(landaulet_suite *suite, landaulet_bench bench) {
+    if (bench.rounds == 0) {
+        bench.rounds = 128;
+    }
+    if (suite->len == suite->cap) {
+        suite->items =
+            (landaulet_bench *)landaulet_grow(suite->items, &suite->cap, sizeof(landaulet_bench));
+    }
+    suite->items[suite->len++] = bench;
+}
+
+static inline void landaulet_suite_free(landaulet_suite *suite) {
+    for (size_t i = 0; i < suite->len; ++i) {
+        landaulet_points_free(&suite->items[i].points);
+        landaulet_points_free(&suite->items[i].worst_points);
+    }
+    free(suite->items);
+    suite->items = NULL;
+    suite->len = 0;
+    suite->cap = 0;
+}
+
+static inline void landaulet_write_bench(FILE *out, const landaulet_bench *b) {
+    fputs("{\"name\":", out);
+    landaulet_write_json_str(out, b->name);
+    fputs(",\"cost\":", out);
+    landaulet_write_json_str(out, b->cost);
+    fprintf(out, ",\"rounds\":%u,\"points\":", b->rounds);
+    landaulet_write_points(out, &b->points);
+    if (b->worst_points.len > 0) {
+        fputs(",\"worst_points\":", out);
+        landaulet_write_points(out, &b->worst_points);
+    }
+    if (b->row_size != NULL && b->row_calls > 0) {
+        fputs(",\"row\":{\"size\":", out);
+        landaulet_write_json_str(out, b->row_size);
+        fprintf(out, ",\"calls\":%u}", b->row_calls);
+    }
+    fputc('}', out);
+}
+
+static inline void landaulet_suite_describe(const landaulet_suite *suite, FILE *out) {
+    fputs("{\"language\":\"c\",\"functions\":[", out);
+    for (size_t i = 0; i < suite->len; ++i) {
+        if (i > 0) {
+            fputc(',', out);
+        }
+        landaulet_write_bench(out, &suite->items[i]);
+    }
+    fputs("],\"batch_marker\":\"*landaulet_batch_boundary*\"}\n", out);
+}
+
+static inline const landaulet_bench *landaulet_suite_find(const landaulet_suite *suite,
+                                                          const char *name) {
+    for (size_t i = 0; i < suite->len; ++i) {
+        if (strcmp(suite->items[i].name, name) == 0) {
+            return &suite->items[i];
+        }
+    }
+    fprintf(stderr, "landaulet: unknown function: %s\n", name);
+    exit(1);
+}
+
+static inline void *landaulet_make_state(const landaulet_bench *b, const landaulet_request *req) {
+    if (req->which == LANDAULET_CASE_WORST && b->worst_build != NULL) {
+        return b->worst_build(&req->sizes);
+    }
+    if (req->which == LANDAULET_CASE_AMORTIZED && b->empty != NULL) {
+        return b->empty();
+    }
+    return b->build(&req->sizes);
+}
+
+static inline void landaulet_run_request(const landaulet_suite *suite,
+                                         const landaulet_request *req,
+                                         bool marked) {
+    const landaulet_bench *b = landaulet_suite_find(suite, req->name);
+    void *state = landaulet_make_state(b, req);
+    if (marked) {
+        landaulet_batch_boundary();
+    }
+    for (uint32_t i = 0; i < req->rounds; ++i) {
+        if (b->fresh != NULL) {
+            b->fresh(state);
+        }
+        if (req->part == LANDAULET_PART_WORK) {
+            b->work(state);
+        }
+    }
+    if (marked) {
+        landaulet_batch_boundary();
+    }
+    if (b->drop != NULL) {
+        b->drop(state);
+    }
+}
+
+static inline void landaulet_run_batch(const landaulet_suite *suite, FILE *in) {
+    size_t len = 0;
+    size_t cap = 16;
+    landaulet_request *reqs = (landaulet_request *)malloc(cap * sizeof(landaulet_request));
+    char line[4096];
+    while (fgets(line, (int)sizeof(line), in) != NULL) {
+        if (*landaulet_skip_ws(line) == '\0') {
+            continue;
+        }
+        landaulet_tokens toks = landaulet_parse_batch_line(line);
+        if (toks.len == 0 || strcmp(toks.items[0], "run") != 0) {
+            fprintf(stderr, "landaulet: batch line must start with \"run\"\n");
+            exit(1);
+        }
+        if (len == cap) {
+            cap *= 2;
+            reqs = (landaulet_request *)realloc(reqs, cap * sizeof(landaulet_request));
+        }
+        reqs[len++] = landaulet_parse_request((const char *const *)&toks.items[1], toks.len - 1);
+        landaulet_tokens_free(&toks);
+    }
+    for (size_t i = 0; i < len; ++i) {
+        landaulet_run_request(suite, &reqs[i], true);
+        landaulet_request_free(&reqs[i]);
+    }
+    free(reqs);
+}
+
+static inline int landaulet_suite_answer(const landaulet_suite *suite,
+                                         int argc,
+                                         const char *const *argv,
+                                         FILE *out,
+                                         FILE *in) {
+    if (argc < 1) {
+        fprintf(stderr, "landaulet: usage: describe | run ... | batch\n");
+        return 1;
+    }
+    if (strcmp(argv[0], "describe") == 0) {
+        landaulet_suite_describe(suite, out);
+        return 0;
+    }
+    if (strcmp(argv[0], "run") == 0) {
+        landaulet_request req = landaulet_parse_request(argv + 1, (size_t)(argc - 1));
+        landaulet_run_request(suite, &req, false);
+        landaulet_request_free(&req);
+        return 0;
+    }
+    if (strcmp(argv[0], "batch") == 0) {
+        landaulet_run_batch(suite, in);
+        return 0;
+    }
+    fprintf(stderr, "landaulet: unknown command: %s\n", argv[0]);
+    return 1;
+}
+
+static inline int landaulet_suite_main(const landaulet_suite *suite, int argc, char **argv) {
+    return landaulet_suite_answer(suite, argc - 1, (const char *const *)(argv + 1), stdout, stdin);
+}
+
+#endif /* LANDAULET_H */

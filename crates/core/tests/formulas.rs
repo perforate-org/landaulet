@@ -686,13 +686,26 @@ fn named_metrics_are_parsed_and_expanded() {
     assert_eq!(declared.sizes(), ["n", "m"]);
     assert_eq!(declared.metrics().count(), 6);
     assert_eq!(
-        declared.expand_metric(Metric::Mispredicts, 0, &|_| None),
+        declared.expand_metric(&Metric::Mispredicts, 0, &|_| None),
         Ok(cost("log2(n)"))
     );
     assert_eq!(
-        declared.expand_metric(Metric::Space, 0, &|_| None),
+        declared.expand_metric(&Metric::Space, 0, &|_| None),
         Ok(cost("m"))
     );
     assert!(Declaration::read("f", "n, l1_misses: 1, l1_misses: n", &|_| None).is_err());
     assert!(Declaration::read("f", "n, unknown_metric: 1", &|_| None).is_err());
+
+    let custom = declaration(
+        "sync",
+        "n * log(n), metric(message_bytes): n, metric(queries): 1",
+    );
+    assert_eq!(
+        custom.expand_metric(&Metric::Custom("message_bytes".to_owned()), 0, &|_| None),
+        Ok(cost("n"))
+    );
+    assert_eq!(
+        custom.expand_metric(&Metric::Custom("queries".to_owned()), 0, &|_| None),
+        Ok(cost("1"))
+    );
 }

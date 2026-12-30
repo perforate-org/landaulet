@@ -131,6 +131,24 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertGreater(first["instructions"], fresh["instructions"])
 
+    def test_record_and_track_memory_in_count(self) -> None:
+        if not hasattr(sys, "monitoring"):
+            return
+        from landaulet import record, track_memory
+
+        @cost("n, space: n, metric(message_bytes): n", name="pack")
+        def pack(n: int) -> bytes:
+            with track_memory("space"):
+                data = bytes(n)
+            record("message_bytes", len(data))
+            return data
+
+        suite = Suite()
+        suite.add(Bench(pack, Inputs(at("n", [64]), lambda n: (n,)), rounds=2))
+        counted = json.loads(suite.answer(["count", "pack", "average", "work", "2", "n=64"]))
+        self.assertEqual(counted["metrics"]["message_bytes"], 128)
+        self.assertGreaterEqual(counted["metrics"]["space"], 64)
+
 
 if __name__ == "__main__":
     unittest.main()

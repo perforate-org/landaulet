@@ -127,6 +127,23 @@ static uint64_t fibonacci(uint64_t n) {
     return n < 2 ? n : fibonacci(n - 1) + fibonacci(n - 2);
 }
 
+static size_t rods(size_t length, size_t *kept) {
+    LANDAULET_STATE((int64_t)length);
+    if (kept[length] == 0) {
+        size_t found = 1;
+        for (size_t rest = 0; rest < length; ++rest) {
+            found += rods(rest, kept);
+        }
+        kept[length] = found;
+    }
+    return kept[length];
+}
+
+static void rods_work(void *ptr) {
+    size_t kept[7] = {0};
+    LANDAULET_BLACK_BOX(rods(((demo_state *)ptr)->n, kept));
+}
+
 static void ready_state(void *ptr) {
     (void)ptr;
     LANDAULET_STATE(-1, -1);
@@ -164,8 +181,25 @@ static void test_states_are_counted_for_each_call_by_itself(void) {
     bench.work = fibonacci_work;
     bench.drop = demo_drop;
     landaulet_suite_add(&suite, bench);
-    count_states(&suite, "work", "{\"calls\":32,\"states\":14}");
-    count_states(&suite, "fresh", "{\"calls\":2,\"states\":2}");
+    count_states(&suite, "work", "{\"calls\":32,\"states\":14,\"solved\":32}");
+    count_states(&suite, "fresh", "{\"calls\":2,\"states\":2,\"solved\":2}");
+    landaulet_suite_free(&suite);
+}
+
+static void test_a_result_looked_up_is_not_solved_again(void) {
+    landaulet_suite suite;
+    landaulet_suite_init(&suite);
+    landaulet_bench bench = {0};
+    bench.name = "rods";
+    bench.cost = "1";
+    bench.points = landaulet_points_doubling("n", 6, 6);
+    bench.build = demo_build;
+    bench.work = rods_work;
+    bench.drop = demo_drop;
+    landaulet_suite_add(&suite, bench);
+    const char *argv[] = {"count", "rods", "average", "work", "2", "n=6"};
+    /* Length 0 asks for none, and is solved each of the 6 times; the 6 others once. */
+    expect_metrics(&suite, argv, "{\"calls\":44,\"states\":14,\"solved\":24}");
     landaulet_suite_free(&suite);
 }
 
@@ -174,14 +208,16 @@ static void test_many_states_are_told_apart(void) {
     for (int round = 0; round < 2; ++round) {
         for (int64_t i = 0; i < 1000; ++i) {
             const int64_t key[] = {i % 10, i / 10};
-            assert(landaulet_state_insert(&set, key, sizeof(key)) == (round == 0));
+            size_t known = set.len;
+            landaulet_state_known(&set, key, sizeof(key));
+            assert(set.len - known == (round == 0 ? 1 : 0));
         }
     }
     const int64_t shorter[] = {0};
-    assert(landaulet_state_insert(&set, shorter, sizeof(shorter)));
+    landaulet_state_known(&set, shorter, sizeof(shorter));
     assert(set.len == 1001);
     for (size_t i = 0; i < set.cap; ++i) {
-        free(set.slots[i].key);
+        free(set.slots[i].state);
     }
     free(set.slots);
 }
@@ -223,6 +259,7 @@ static void test_nodes_on_the_way_to_a_result_are_live(void) {
 int main(void) {
     test_nodes_on_the_way_to_a_result_are_live();
     test_states_are_counted_for_each_call_by_itself();
+    test_a_result_looked_up_is_not_solved_again();
     test_many_states_are_told_apart();
     test_points_doubling_and_product();
     test_describe_run_and_batch();

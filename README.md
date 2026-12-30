@@ -258,21 +258,20 @@ fn paths(i: usize, j: usize) -> u64 {
 In Python and C++ it is `state(i, j)`, in Go `State([2]int{i, j})`, in C `LANDAULET_STATE(i, j)`, and a
 WebAssembly module imports `state`.
 
-`landaulet measure --backend driver` then has the driver count how often it gets to a state
-(`calls`) and how many different ones there are (`states`), and needs no Valgrind:
+`landaulet measure --backend driver` then has the driver count how often it solves a state
+(`solved`) and how many different ones there are (`states`), and needs no Valgrind:
 
 ```text
 fibonacci
-  overlap   SOLVES THE SAME AGAIN: O(1.618^n) calls for O(n) states, each state came 440 times at n = 18
+  overlap   SOLVES THE SAME AGAIN: O(1.618^n) solutions for O(n) states, each state was solved 440 times at n = 18
             keep the result of each state; if it is kept, the key it is kept under tells apart what is the same
 ```
 
 - The state is what the result depends on. What is left in it beside that hides what is the same.
 - Give it sizes in even steps, as 6, 8 ... 18, where it may grow exponentially: few doubled sizes do not
   settle that.
-- Where each state asks for ever more others, as the best way to cut a rod does, this is said even if
-  all results are kept. Say `landaulet::record("solved", 1)` after a kept result is looked up, and set
-  `--metric solved` against `states`: they are the same if nothing is solved again.
+- A call that asks for no other state, where the same state did before, only looked up a result kept:
+  it is one of the `calls`, but not of those that solve a state.
 - [How often it is right](crates/cli/tests/signatures.md), next to a threshold on a single input.
 - This fails no check. Declare `calls: n^2` to have one fail when a key goes wrong.
 

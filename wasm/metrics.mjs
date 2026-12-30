@@ -5,12 +5,19 @@ let activeMetrics = null;
 /** The states of the current call: a `Map` for each part of a key, by how many parts it has. */
 let states = new Map();
 
+/**
+ * The calls for a state that the function is in, the innermost last: the state, how deep on the
+ * stack the call is, and whether it is counted as one that solves the state.
+ */
+let stateCalls = [];
+
 /** The nodes that the search is in, the innermost last: whether each led to a result yet. */
 let openNodes = [];
 
 /** Starts the next call without any states or open nodes. */
 export function startCall() {
   states = new Map();
+  stateCalls = [];
   openNodes = [];
 }
 
@@ -28,10 +35,13 @@ export function record(metric, value) {
  * Says that the function got to a state of the problem it solves: what a call of a recursion is
  * given, as `state(i, j)`. A module can import it and call it itself.
  *
- * `landaulet measure --backend driver` sets how often that happens (`calls`) against how many
- * different states there are (`states`), and says so where the same is solved again and again. Say
- * it first thing in the call, before a result kept is looked up. Leave out of the key what does not
- * change the result. Each call that is measured starts without any states.
+ * `landaulet measure --backend driver` sets how often a state is solved (`solved`) against how many
+ * different ones there are (`states`), and says so where the same is solved again and again. A call
+ * that asks for no other state, where the same state did before, has only looked up a result kept
+ * and is not one that solves it. All are counted as `calls`.
+ *
+ * Say it first thing in the call, before a result kept is looked up. Leave out of the key what does
+ * not change the result. Each call that is measured starts without any states.
  */
 export function state(...key) {
   if (activeMetrics === null) return;
@@ -48,6 +58,37 @@ export function state(...key) {
     node = next;
   }
   if (isNew) record("states", 1);
+  enterState(node, stackDepth());
+}
+
+/** Goes into a call for a state. `state.asks` says whether one asked for another in any call. */
+function enterState(state, depth) {
+  // Those no less deep have ended.
+  while (stateCalls.length > 0 && stateCalls.at(-1).depth >= depth) stateCalls.pop();
+  const caller = stateCalls.at(-1);
+  if (caller !== undefined) {
+    caller.state.asks = true;
+    solve(caller);
+  }
+  const call = { state, depth, isSolved: false };
+  stateCalls.push(call);
+  // One that asked before and now asks for none only looks its result up.
+  if (!state.asks) solve(call);
+}
+
+/** Counts a call, once, as one that solves its state. */
+function solve(call) {
+  if (!call.isSolved) record("solved", 1);
+  call.isSolved = true;
+}
+
+/** How many calls the stack holds, those of WebAssembly too. */
+function stackDepth() {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = Infinity;
+  const { stack } = new Error();
+  Error.stackTraceLimit = limit;
+  return stack.split("\n").length;
 }
 
 /**

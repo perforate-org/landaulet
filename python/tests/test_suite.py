@@ -170,8 +170,25 @@ class SuiteTest(unittest.TestCase):
             run = ["count", "fibonacci", "average", part, "2", "n=5"]
             return json.loads(suite.answer(run))["metrics"]
 
-        self.assertEqual(count("work"), {"calls": 32, "states": 14})
-        self.assertEqual(count("fresh"), {"calls": 2, "states": 2})
+        self.assertEqual(count("work"), {"calls": 32, "states": 14, "solved": 32})
+        self.assertEqual(count("fresh"), {"calls": 2, "states": 2, "solved": 2})
+
+    def test_a_result_looked_up_is_not_solved_again(self) -> None:
+        if not hasattr(sys, "monitoring"):
+            return
+        from landaulet import state
+
+        def rods(length: int, kept: dict[int, int]) -> int:
+            state(length)
+            if length not in kept:
+                kept[length] = 1 + sum(rods(rest, kept) for rest in range(length))
+            return kept[length]
+
+        suite = Suite()
+        suite.add(Bench(cost("1", name="rods")(lambda n: rods(n, {})), Inputs(at("n", [6]), lambda n: (n,))))
+        counted = json.loads(suite.answer(["count", "rods", "average", "work", "2", "n=6"]))
+        # Length 0 asks for none, and is solved each of the 6 times; the 6 others once.
+        self.assertEqual(counted["metrics"], {"calls": 44, "states": 14, "solved": 24})
 
     def test_nodes_on_the_way_to_a_result_are_live(self) -> None:
         if not hasattr(sys, "monitoring"):

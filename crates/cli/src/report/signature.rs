@@ -25,7 +25,7 @@ const OVERLAP: Words = Words {
     rule: "landaulet/overlapping-subproblems",
     verdict: "overlapping",
     found: "SOLVES THE SAME AGAIN",
-    all: "calls",
+    all: "solutions",
     needed: "states",
     advice: "keep the result of each state; if it is kept, the key it is kept under tells apart \
              what is the same",
@@ -56,7 +56,7 @@ pub(super) fn times(signature: &Signature) -> Option<f64> {
 }
 
 impl Words {
-    /// `O(1.618^n) calls for O(n) states`.
+    /// `O(2^n) nodes for O(n) nodes that led to a result`.
     pub(super) fn growth(&self, all: &str, needed: &str) -> String {
         format!("{all} {} for {needed} {}", self.all, self.needed)
     }
@@ -88,7 +88,9 @@ fn seen(signature: &Signature) -> String {
     let at = &signature.at;
     let tenth = |value: f64| number((value * 10.0).round() / 10.0);
     match (signature.kind, times(signature)) {
-        (Kind::Overlap, Some(times)) => format!("each state came {} times at {at}", tenth(times)),
+        (Kind::Overlap, Some(times)) => {
+            format!("each state was solved {} times at {at}", tenth(times))
+        }
         (Kind::Overlap | Kind::Headroom, _) => {
             // Rounded down: all but a few is not all.
             let spare = ((1.0 - signature.needed / signature.all) * 1000.0).floor() / 10.0;

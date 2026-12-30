@@ -12,8 +12,8 @@ const MORE: f64 = 2.0;
 /// What is counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// The calls, against the different states that they are for: those of a subproblem solved
-    /// before could be saved.
+    /// How often a state was solved, against how many there are: a subproblem solved before need not
+    /// be solved again. Not how often one was asked for, as each may well ask for ever more others.
     Overlap,
     /// The nodes of a search, against those that led to a result: only the others can be pruned.
     Headroom,
@@ -58,7 +58,7 @@ impl Kind {
     /// What counts all of them, and what those needed.
     pub(crate) fn metrics(self) -> [Metric; 2] {
         match self {
-            Self::Overlap => [Metric::Calls, Metric::States],
+            Self::Overlap => [Metric::Solved, Metric::States],
             Self::Headroom => [Metric::Nodes, Metric::Live],
         }
     }

@@ -91,8 +91,32 @@ test("state() counts calls and states for each call by itself, also from within 
     }),
   );
   const count = (part) => JSON.parse(suite.answer(["count", "fibonacci", "average", part, "2", "n=5"])).metrics;
-  assert.deepEqual(count("work"), { calls: 36, states: 18 });
-  assert.deepEqual(count("fresh"), { calls: 2, states: 2 });
+  assert.deepEqual(count("work"), { calls: 36, states: 18, solved: 36 });
+  assert.deepEqual(count("fresh"), { calls: 2, states: 2, solved: 2 });
+});
+
+test("a result looked up is not solved again", () => {
+  const rods = (length, kept) => {
+    state(length);
+    if (!kept.has(length)) {
+      let found = 1;
+      for (let rest = 0; rest < length; rest += 1) found += rods(rest, kept);
+      kept.set(length, found);
+    }
+    return kept.get(length);
+  };
+  const suite = new Suite().with(
+    new Bench({
+      name: "rods",
+      cost: "1",
+      points: at("n", [6]),
+      build: ({ n }) => n,
+      work: (n) => rods(n, new Map()),
+    }),
+  );
+  const { metrics } = JSON.parse(suite.answer(["count", "rods", "average", "work", "2", "n=6"]));
+  // Length 0 asks for none, and is solved each of the 6 times; the 6 others once.
+  assert.deepEqual(metrics, { calls: 44, states: 14, solved: 24 });
 });
 
 test("nodes on the way to a result are live", () => {

@@ -12,7 +12,8 @@ Code, comments, commit messages and pull requests are in English.
   counts and tells by the machine code which still hold. `costs/` has the costs of the
   standard libraries, and `advice/` what to call instead of them,
   and the best ways to solve well-known problems.
-- `crates/rust` and `crates/macros`: a driver's part in Rust. `python`: the same in Python.
+- `crates/rust` and `crates/macros`: a driver's part in Rust. `python`, `c`, `cpp`, `go` and `wasm`:
+  the same in other languages. `drivers/check.sh` tests the last four.
 - `guess`: a program that asks a model which known problem a function solves, and the functions that
   tell how often it is right. `landaulet` runs it, or any other that answers the same, for `--guess`.
 
@@ -48,6 +49,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 (cd python && python3 -m unittest discover -s tests)
 (cd guess && python3 -m unittest discover -s tests)
 cargo build --release --workspace --bins --examples
+drivers/check.sh target/release/landaulet    # C, C++, Go and WebAssembly; needs gcc, clang, Go and Node
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
 target/release/landaulet measure -- target/release/examples/own    # what landaulet itself costs
 deslop-please                                # cargo install --locked deslop-please@0.1.4

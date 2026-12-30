@@ -1,0 +1,79 @@
+/* Domain metric accumulator for the C11 landaulet driver. */
+
+#ifndef LANDAULET_METRICS_H
+#define LANDAULET_METRICS_H
+
+#include "protocol.h"
+
+#include <inttypes.h>
+
+#define LANDAULET_MAX_METRICS 16
+
+typedef struct {
+    const char *names[LANDAULET_MAX_METRICS];
+    uint64_t values[LANDAULET_MAX_METRICS];
+    size_t len;
+} landaulet_metric_bag;
+
+static inline landaulet_metric_bag **landaulet_active_metrics(void) {
+    static landaulet_metric_bag *active = NULL;
+    return &active;
+}
+
+/* Records a deterministic domain metric value (e.g. "message_bytes", "queries", "pages_read")
+ * for the current `driver count` run. Ignored outside `count` mode. */
+static inline void landaulet_record(const char *metric, uint64_t value) {
+    landaulet_metric_bag *bag = *landaulet_active_metrics();
+    if (bag == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < bag->len; ++i) {
+        if (strcmp(bag->names[i], metric) == 0) {
+            bag->values[i] += value;
+            return;
+        }
+    }
+    if (bag->len < LANDAULET_MAX_METRICS) {
+        bag->names[bag->len] = metric;
+        bag->values[bag->len] = value;
+        bag->len++;
+    }
+}
+
+static inline void landaulet_write_metrics_map(FILE *out, const landaulet_metric_bag *bag) {
+    fputs(",\"metrics\":{", out);
+    bool first = true;
+    for (size_t i = 0; i < bag->len; ++i) {
+        if (strcmp(bag->names[i], "instructions") == 0) {
+            continue;
+        }
+        if (!first) {
+            fputc(',', out);
+        }
+        first = false;
+        landaulet_write_json_str(out, bag->names[i]);
+        fprintf(out, ":%" PRIu64, bag->values[i]);
+    }
+    fputc('}', out);
+}
+
+static inline void landaulet_write_counted_json(FILE *out,
+                                                uint64_t default_instructions,
+                                                const landaulet_metric_bag *bag) {
+    uint64_t instructions = default_instructions;
+    bool has_extra = false;
+    for (size_t i = 0; i < bag->len; ++i) {
+        if (strcmp(bag->names[i], "instructions") == 0) {
+            instructions = bag->values[i];
+        } else {
+            has_extra = true;
+        }
+    }
+    fprintf(out, "{\"instructions\":%" PRIu64, instructions);
+    if (has_extra) {
+        landaulet_write_metrics_map(out, bag);
+    }
+    fputs("}\n", out);
+}
+
+#endif /* LANDAULET_METRICS_H */

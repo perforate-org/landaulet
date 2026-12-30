@@ -82,6 +82,8 @@ pub mod adapt;
 mod bench;
 mod declared;
 #[cfg(feature = "std")]
+mod metrics;
+#[cfg(feature = "std")]
 mod points;
 #[cfg(feature = "std")]
 mod suite;
@@ -95,6 +97,12 @@ pub use landaulet_macros::cost;
 /// `of!(Table::get)`.
 pub use landaulet_macros::of;
 #[cfg(feature = "std")]
+pub use metrics::record;
+#[cfg(feature = "std")]
 pub use points::{Points, Sizes};
 #[cfg(feature = "std")]
 pub use suite::Suite;
+
+/// Records a deterministic domain metric value (no-op under `no_std`).
+#[cfg(not(feature = "std"))]
+pub fn record(_metric: &str, _value: u64) {}

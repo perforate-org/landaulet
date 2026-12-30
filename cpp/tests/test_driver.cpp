@@ -37,6 +37,7 @@ void test_describe_run_and_batch() {
             .fresh([&fresh_calls](std::size_t&) { ++fresh_calls; })
             .run([&work_calls](std::size_t& n) {
                 work_calls += n;
+                landaulet::record("message_bytes", static_cast<std::uint64_t>(n) * 4);
                 landaulet::black_box(work_calls);
             }));
 
@@ -49,6 +50,7 @@ void test_describe_run_and_batch() {
     assert(json.find("\"cost\":\"n\"") != std::string::npos);
     assert(json.find("\"K\":8") != std::string::npos);
     assert(json.find("\"batch_marker\":\"*landaulet_batch_boundary*\"") != std::string::npos);
+    assert(json.find("\"counter\":\"driver\"") != std::string::npos);
 
     suite.answer({"run", "demo", "average", "fresh", "3", "n=8"}, out, empty_in);
     assert(fresh_calls == 3);
@@ -58,12 +60,16 @@ void test_describe_run_and_batch() {
     assert(fresh_calls == 5);
     assert(work_calls == 32);
 
+    std::ostringstream count_out;
+    suite.answer({"count", "demo", "average", "work", "3", "n=8"}, count_out, empty_in);
+    assert(count_out.str() == "{\"instructions\":3,\"metrics\":{\"message_bytes\":96}}\n");
+
     std::istringstream batch_in(
         "[\"run\",\"demo\",\"average\",\"fresh\",\"2\",\"n=8\"]\n"
         "[\"run\",\"demo\",\"average\",\"work\",\"3\",\"n=8\"]\n");
     suite.answer({"batch"}, out, batch_in);
-    assert(fresh_calls == 10);
-    assert(work_calls == 56);
+    assert(fresh_calls == 13);
+    assert(work_calls == 80);
 }
 
 }  // namespace

@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "landaulet/metrics.hpp"
 #include "landaulet/protocol.hpp"
 
 #include <cstdint>
@@ -193,12 +194,12 @@ public:
             first = false;
             write_entry(out, entry.runner());
         }
-        out << "],\"batch_marker\":\"*landaulet_batch_boundary*\"}\n";
+        out << "],\"batch_marker\":\"*landaulet_batch_boundary*\",\"counter\":\"driver\"}\n";
     }
 
     void answer(const std::vector<std::string>& args, std::ostream& out, std::istream& in) const {
         if (args.empty()) {
-            throw std::runtime_error("usage: describe | run ... | batch");
+            throw std::runtime_error("usage: describe | run ... | count ... | batch");
         }
         if (args[0] == "describe") {
             describe(out);
@@ -206,6 +207,10 @@ public:
         }
         if (args[0] == "run") {
             run_one(parse_run_args(args, 1), false);
+            return;
+        }
+        if (args[0] == "count") {
+            count_one(parse_run_args(args, 1), out);
             return;
         }
         if (args[0] == "batch") {
@@ -290,6 +295,19 @@ private:
         } else {
             runner.run(req.c, req.p, req.rounds, req.sizes);
         }
+    }
+
+    void count_one(const RunRequest& req, std::ostream& out) const {
+        detail::MetricScope scope;
+        run_one(req, false);
+        auto& metrics = scope.metrics();
+        std::uint64_t instructions = req.p == Part::Work ? req.rounds : 0;
+        const auto it = metrics.find("instructions");
+        if (it != metrics.end()) {
+            instructions = it->second;
+            metrics.erase(it);
+        }
+        detail::write_counted_json(out, instructions, metrics);
     }
 
     void run_batch(std::istream& in) const {

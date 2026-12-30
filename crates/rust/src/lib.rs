@@ -97,12 +97,45 @@ pub use landaulet_macros::cost;
 /// `of!(Table::get)`.
 pub use landaulet_macros::of;
 #[cfg(feature = "std")]
-pub use metrics::record;
+pub use metrics::{is_counting, record};
 #[cfg(feature = "std")]
 pub use points::{Points, Sizes};
 #[cfg(feature = "std")]
 pub use suite::Suite;
 
-/// Records a deterministic domain metric value (no-op under `no_std`).
+/// Returns whether the current thread is inside a `driver count` run (always `false` under `no_std`).
 #[cfg(not(feature = "std"))]
+#[inline]
+#[must_use]
+pub const fn is_counting() -> bool {
+    false
+}
+
+/// Records a deterministic domain metric value (compiled away to a no-op under `no_std`).
+#[cfg(not(feature = "std"))]
+#[inline]
 pub fn record(_metric: &str, _value: u64) {}
+
+/// Runs measurement-only ("ghost") code solely during `driver count` (`--backend driver`).
+///
+/// With `default-features = false` (production / `no_std` builds), the entire block is erased at
+/// compile time: none of its expressions are evaluated or emitted into the binary.
+#[cfg(feature = "std")]
+#[macro_export]
+macro_rules! ghost {
+    ($($body:tt)*) => {
+        if $crate::is_counting() {
+            $($body)*
+        }
+    };
+}
+
+/// Runs measurement-only ("ghost") code solely during `driver count` (`--backend driver`).
+///
+/// With `default-features = false` (production / `no_std` builds), the entire block is erased at
+/// compile time: none of its expressions are evaluated or emitted into the binary.
+#[cfg(not(feature = "std"))]
+#[macro_export]
+macro_rules! ghost {
+    ($($body:tt)*) => {};
+}

@@ -52,12 +52,40 @@ inline void write_counted_json(std::ostream& out, std::uint64_t instructions,
 
 }  // namespace detail
 
+/// Returns true while executing inside a `driver count` run (always false under LANDAULET_GHOST).
+inline bool is_counting() noexcept {
+#ifdef LANDAULET_GHOST
+    return false;
+#else
+    return detail::active_metrics_slot() != nullptr;
+#endif
+}
+
 /// Records a deterministic domain metric value (e.g. "message_bytes", "queries", "pages_read")
-/// for the current `driver count` run. Ignored outside `count` mode.
+/// for the current `driver count` run. Compiled away under `-DLANDAULET_GHOST`.
 inline void record(const std::string& metric, std::uint64_t value) {
+#ifdef LANDAULET_GHOST
+    (void)metric;
+    (void)value;
+#else
     if (auto* active = detail::active_metrics_slot()) {
         (*active)[metric] += value;
     }
+#endif
 }
 
 }  // namespace landaulet
+
+#ifdef LANDAULET_GHOST
+#define LANDAULET_GHOST_CODE(stmt) ((void)0)
+#define LANDAULET_RECORD(metric, value) ((void)0)
+#else
+#define LANDAULET_GHOST_CODE(stmt)          \
+    do {                                    \
+        if (::landaulet::is_counting()) {   \
+            stmt;                           \
+        }                                   \
+    } while (0)
+#define LANDAULET_RECORD(metric, value) \
+    LANDAULET_GHOST_CODE(::landaulet::record((metric), (value)))
+#endif

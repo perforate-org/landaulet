@@ -149,6 +149,29 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(counted["metrics"]["message_bytes"], 128)
         self.assertGreaterEqual(counted["metrics"]["space"], 64)
 
+    def test_ghost_runs_only_during_count(self) -> None:
+        if not hasattr(sys, "monitoring"):
+            return
+        from landaulet import ghost
+
+        ghost_calls = 0
+
+        @cost("n", name="ghost_demo")
+        def ghost_demo(n: int) -> int:
+            def on_ghost() -> None:
+                nonlocal ghost_calls
+                ghost_calls += 1
+
+            ghost(on_ghost)
+            return n
+
+        suite = Suite()
+        suite.add(Bench(ghost_demo, Inputs(at("n", [8]), lambda n: (n,)), rounds=2))
+        suite.answer(["run", "ghost_demo", "average", "work", "2", "n=8"])
+        self.assertEqual(ghost_calls, 0)
+        suite.answer(["count", "ghost_demo", "average", "work", "3", "n=8"])
+        self.assertEqual(ghost_calls, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

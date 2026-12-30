@@ -4,9 +4,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 )
+
+type countedPayload struct {
+	Instructions uint64            `json:"instructions"`
+	Metrics      map[string]uint64 `json:"metrics,omitempty"`
+}
+
+func writeCountedJSON(out io.Writer, defaultInstructions uint64, recorded map[string]uint64) error {
+	instructions := defaultInstructions
+	if v, ok := recorded["instructions"]; ok {
+		instructions = v
+		delete(recorded, "instructions")
+	}
+	payload := countedPayload{Instructions: instructions}
+	if len(recorded) > 0 {
+		payload.Metrics = recorded
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(data, '\n'))
+	return err
+}
 
 type runRequest struct {
 	name   string

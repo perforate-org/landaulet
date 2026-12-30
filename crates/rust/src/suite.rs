@@ -167,23 +167,36 @@ mod tests {
 
     #[test]
     fn counts_recorded_domain_metrics() {
+        let ghost_runs = Rc::new(Cell::new(0_usize));
+        let seen = Rc::clone(&ghost_runs);
         let suite = Suite::default().with(
             Bench::new(
                 Declared::new("sync", "1, metric(queries): 1, metric(message_bytes): n"),
                 Points::at("n", [16.0]),
                 |sizes| sizes.count("n"),
             )
-            .run(|n| {
-                record("queries", 1);
-                record("message_bytes", *n * 4);
+            .run(move |n| {
+                crate::ghost! {
+                    seen.set(seen.get() + 1);
+                    record("queries", 1);
+                    record("message_bytes", *n * 4);
+                }
             }),
         );
+        let run_args: Vec<String> = ["run", "sync", "average", "work", "2", "n=16"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(suite.answer(&run_args).is_ok());
+        assert_eq!(ghost_runs.get(), 0);
+
         let args: Vec<String> = ["count", "sync", "average", "work", "3", "n=16"]
             .into_iter()
             .map(str::to_owned)
             .collect();
         let output = suite.answer(&args).unwrap_or_default();
         let counted: Counted = serde_json::from_str(&output).unwrap_or_default();
+        assert_eq!(ghost_runs.get(), 3);
         assert_eq!(counted.instructions(), 3);
         assert_eq!(counted.metric("queries"), Some(3));
         assert_eq!(counted.metric("message_bytes"), Some(192));

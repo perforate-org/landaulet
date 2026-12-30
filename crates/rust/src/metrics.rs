@@ -7,6 +7,12 @@ thread_local! {
     static ACTIVE: RefCell<Option<BTreeMap<String, u64>>> = const { RefCell::new(None) };
 }
 
+/// Returns whether the current thread is inside a `driver count` measurement run.
+#[must_use]
+pub fn is_counting() -> bool {
+    ACTIVE.with(|cell| cell.borrow().is_some())
+}
+
 /// Records a deterministic domain metric value (e.g. `"message_bytes"`, `"queries"`, `"pages_read"`,
 /// `"space"`) for the current `driver count` run.
 ///

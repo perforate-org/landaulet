@@ -332,4 +332,11 @@ from landaulet.adapters import (  # noqa: E402
     from_pedantic,
     parametrize_points,
 )
-from landaulet.counter import count_run, counter_name, record, track_memory  # noqa: E402
+from landaulet.counter import (  # noqa: E402
+    count_run,
+    counter_name,
+    ghost,
+    is_counting,
+    record,
+    track_memory,
+)

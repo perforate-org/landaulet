@@ -78,6 +78,9 @@ fn run_dhat(target: &Target<'_>, run: &Run) -> Result<HeapCounts, String> {
         .args(&args)
         .env("GLIBC_TUNABLES", target.copying)
         .env("PYTHONHASHSEED", "0")
+        .env("GODEBUG", "asyncpreemptoff=1")
+        .env("GOMAXPROCS", "1")
+        .env("GOGC", "off")
         .output()
         .map_err(|error| format!("`valgrind --tool=dhat` does not start: {error}"))?;
     let said = String::from_utf8_lossy(&output.stderr);

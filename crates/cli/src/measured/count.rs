@@ -309,6 +309,9 @@ impl Counting<'_> {
             .arg("count")
             .args(args)
             .env("PYTHONHASHSEED", "0")
+            .env("GODEBUG", "asyncpreemptoff=1")
+            .env("GOMAXPROCS", "1")
+            .env("GOGC", "off")
             .output()
             .map_err(|error| format!("`{}` does not start: {error}", self.driver.program))?;
         if !output.status.success() {
@@ -333,8 +336,11 @@ impl Counting<'_> {
             .args(&self.driver.arguments)
             .args(run)
             .env("GLIBC_TUNABLES", COPYING)
-            // Python seeds the hashes of strings at random.
+            // Python seeds the hashes of strings at random; Go's SIGURG async preemption breaks Callgrind.
             .env("PYTHONHASHSEED", "0")
+            .env("GODEBUG", "asyncpreemptoff=1")
+            .env("GOMAXPROCS", "1")
+            .env("GOGC", "off")
             .output()
             .map_err(|error| format!("`valgrind` does not start: {error}"))?;
         let said = String::from_utf8_lossy(&output.stderr);

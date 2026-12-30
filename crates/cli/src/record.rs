@@ -84,6 +84,7 @@ impl Record {
             "python" => Ok(serde_json::from_str(include_str!("../costs/python.json"))?),
             "cpp" => Ok(serde_json::from_str(include_str!("../costs/cpp.json"))?),
             "c" => Ok(serde_json::from_str(include_str!("../costs/c.json"))?),
+            "go" => Ok(serde_json::from_str(include_str!("../costs/go.json"))?),
             _ => Ok(Self::default()),
         }
     }
@@ -216,7 +217,7 @@ mod tests {
 
     #[test]
     fn bundled_language_records_load() {
-        for language in ["rust", "python", "cpp", "c"] {
+        for language in ["rust", "python", "cpp", "c", "go"] {
             let record = Record::of_language(language);
             assert!(record.is_ok(), "{language} record failed to load");
             assert!(

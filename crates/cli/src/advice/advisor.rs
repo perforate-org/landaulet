@@ -46,6 +46,7 @@ impl Advisor {
             "python" => serde_json::from_str(include_str!("../../advice/python.json"))?,
             "cpp" => serde_json::from_str(include_str!("../../advice/cpp.json"))?,
             "c" => serde_json::from_str(include_str!("../../advice/c.json"))?,
+            "go" => serde_json::from_str(include_str!("../../advice/go.json"))?,
             _ => Vec::new(),
         };
         let rules = written.into_iter().map(|written| {
@@ -156,7 +157,7 @@ mod tests {
 
     #[test]
     fn bundled_language_advice_loads() {
-        for language in ["rust", "python", "cpp", "c"] {
+        for language in ["rust", "python", "cpp", "c", "go"] {
             let advisor = Advisor::of_language(language);
             assert!(advisor.is_ok(), "{language} advice failed to load");
             assert!(

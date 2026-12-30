@@ -18,6 +18,17 @@ g++ -std=c++17 -O2 -g -Icpp cpp/examples/std.cpp -o /tmp/cpp-std
 landaulet measure --record crates/cli/costs/cpp.json -- /tmp/cpp-std
 ```
 
+## Finding what is solved again
+
+A recursion can say which state of its problem it is in, first thing in each call. `landaulet measure --backend driver` then tells whether it solves the same subproblems again ([README](../README.md#solving-the-same-again)):
+
+```cpp
+std::uint64_t paths(int i, int j) {
+    landaulet::state(i, j);
+    // ...
+}
+```
+
 ## Running driver tests
 
 ```sh

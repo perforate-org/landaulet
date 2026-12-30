@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildSuite } from "../examples/algo.mjs";
-import { Bench, Suite, at, record } from "../landaulet.mjs";
+import { Bench, Suite, at, instantiateWithFuel, record, state } from "../landaulet.mjs";
+import { concatBytes, encodeName, encodeSection } from "../leb128.mjs";
 
 test("describe advertises wasm language and wasm-fuel counter", () => {
   const suite = buildSuite();
@@ -46,4 +47,50 @@ test("record() attaches custom domain metrics to count output", () => {
   const counted = JSON.parse(suite.answer(["count", "pack", "average", "work", "3", "n=16"]));
   assert.equal(counted.instructions, 3);
   assert.equal(counted.metrics.message_bytes, 192);
+});
+
+// fibonacci(n: i32) -> i32, which calls the imported `landaulet.state(n)` first.
+const FIBONACCI_WASM = concatBytes([
+  Uint8Array.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+  encodeSection(1, Uint8Array.from([2, 0x60, 1, 0x7f, 0, 0x60, 1, 0x7f, 1, 0x7f])),
+  encodeSection(
+    2,
+    concatBytes([Uint8Array.from([1]), encodeName("landaulet"), encodeName("state"), Uint8Array.from([0x00, 0])]),
+  ),
+  encodeSection(3, Uint8Array.from([1, 1])),
+  encodeSection(7, concatBytes([Uint8Array.from([1]), encodeName("fibonacci"), Uint8Array.from([0x00, 1])])),
+  encodeSection(
+    10,
+    Uint8Array.from([
+      1, 32, 0, // one body of 32 bytes without locals
+      0x20, 0x00, 0x10, 0x00, // state(n)
+      0x20, 0x00, 0x41, 0x02, 0x49, // n < 2
+      0x04, 0x7f, 0x20, 0x00, // if: n
+      0x05, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01, // else: fibonacci(n - 1)
+      0x20, 0x00, 0x41, 0x02, 0x6b, 0x10, 0x01, 0x6a, // + fibonacci(n - 2)
+      0x0b, 0x0b,
+    ]),
+  ),
+]);
+
+test("state() counts calls and states for each call by itself, also from within a module", () => {
+  const suite = new Suite().with(
+    new Bench({
+      name: "fibonacci",
+      cost: "1.618^n, states: n",
+      points: at("n", [5]),
+      build: ({ n }) => ({ n, mod: instantiateWithFuel(FIBONACCI_WASM, { landaulet: { state } }) }),
+      fresh: () => state("readied", 0),
+      work: (s) => {
+        assert.equal(s.mod.exports.fibonacci(s.n), 5);
+        // Fewer parts, or another type, are another state.
+        state(s.n, 0);
+        state(`${s.n}`);
+      },
+      fuel: (s, reset) => (reset ? s.mod.resetFuel() : s.mod.fuel()),
+    }),
+  );
+  const count = (part) => JSON.parse(suite.answer(["count", "fibonacci", "average", part, "2", "n=5"])).metrics;
+  assert.deepEqual(count("work"), { calls: 36, states: 18 });
+  assert.deepEqual(count("fresh"), { calls: 2, states: 2 });
 });

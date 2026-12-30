@@ -199,6 +199,7 @@ func (t *task[S]) run(which, part string, rounds uint32, sizes Sizes, marked boo
 		if t.bench.fresh != nil {
 			t.bench.fresh(&state)
 		}
+		forgetStates()
 		if part == "work" {
 			t.work(&state)
 		}

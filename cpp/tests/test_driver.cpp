@@ -72,9 +72,38 @@ void test_describe_run_and_batch() {
     assert(work_calls == 80);
 }
 
+std::uint64_t fibonacci(std::uint64_t n) {
+    landaulet::state(n);
+    return n < 2 ? n : fibonacci(n - 1) + fibonacci(n - 2);
+}
+
+void test_states_are_counted_for_each_call_by_itself() {
+    landaulet::Suite suite;
+    suite.with(landaulet::Bench<std::uint64_t>(
+                   landaulet::Declared("fibonacci", "1, states: n"),
+                   landaulet::Points::doubling("n", 5, 5),
+                   [](const landaulet::Sizes& s) { return s.count("n"); })
+                   .fresh([](std::uint64_t&) { landaulet::state(std::string("readied"), 0); })
+                   .run([](std::uint64_t& n) {
+                       auto found = fibonacci(n);
+                       landaulet::black_box(found);
+                       // Another type of key is another state.
+                       landaulet::state(static_cast<int>(n));
+                   }));
+    const auto count = [&suite](const std::string& part) {
+        std::ostringstream out;
+        std::istringstream in;
+        suite.answer({"count", "fibonacci", "average", part, "2", "n=5"}, out, in);
+        return out.str();
+    };
+    assert(count("work") == "{\"instructions\":2,\"metrics\":{\"calls\":34,\"states\":16}}\n");
+    assert(count("fresh") == "{\"instructions\":0,\"metrics\":{\"calls\":2,\"states\":2}}\n");
+}
+
 }  // namespace
 
 int main() {
+    test_states_are_counted_for_each_call_by_itself();
     test_points_doubling_and_product();
     test_describe_run_and_batch();
     std::cout << "cpp driver tests passed\n";

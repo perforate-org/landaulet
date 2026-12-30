@@ -11,6 +11,7 @@
 #include "landaulet/metrics.h"
 #include "landaulet/parse.h"
 #include "landaulet/protocol.h"
+#include "landaulet/states.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
@@ -149,6 +150,9 @@ static inline void landaulet_run_request(const landaulet_suite *suite,
         if (b->fresh != NULL) {
             b->fresh(state);
         }
+        if (landaulet_is_counting()) {
+            landaulet_forget_states();
+        }
         if (req->part == LANDAULET_PART_WORK) {
             b->work(state);
         }
@@ -197,6 +201,7 @@ static inline void landaulet_count_request(const landaulet_suite *suite,
     landaulet_metric_bag *previous = *slot;
     *slot = &bag;
     landaulet_run_request(suite, req, false);
+    landaulet_forget_states();
     *slot = previous;
     uint64_t default_instructions = req->part == LANDAULET_PART_WORK ? (uint64_t)req->rounds : 0;
     landaulet_write_counted_json(out, default_instructions, &bag);

@@ -14,9 +14,10 @@ const USAGE: &str = "usage:
   landaulet measure [OPTIONS] (--example NAME | --bin NAME) [--package PKG] [--profile PROFILE]
   landaulet fit [--format text|json] TABLE
   landaulet report [--against BASE.json] [--output FILE] REPORT.json
+  landaulet check-driver -- DRIVER [ARGUMENT ...]
 
-measure  counts the instructions of the driver's functions with Valgrind, and fails when one grows
-         faster than it declares
+measure       counts the instructions of the driver's functions with Valgrind, and fails when one grows
+              faster than it declares
   --record FILE    writes the costs to FILE
   --against FILE   fails too when a function costs over 5% more than FILE says
   --only NAME      measures this function, taking the cost of what it calls from the file
@@ -32,12 +33,13 @@ measure  counts the instructions of the driver's functions with Valgrind, and fa
   --bin NAME       builds and measures a Cargo binary (release profile by default)
   --package PKG    package containing the Cargo target
   --profile NAME   Cargo profile to build with instead of `release`
-fit      fits a formula to each function of a tab-separated table: the function, its sizes and
-         last its cost, under a line that names the columns
+fit           fits a formula to each function of a tab-separated table: the function, its sizes and
+              last its cost, under a line that names the columns
   --format FORMAT  writes the result as `text` (default) or `json`
-report   renders a self-contained HTML/SVG report from a JSON report produced by `measure --format json`
+report        renders a self-contained HTML/SVG report from a JSON report produced by `measure --format json`
   --against FILE   overlays and compares against a baseline JSON report
-  --output FILE    writes the HTML to FILE instead of stdout";
+  --output FILE    writes the HTML to FILE instead of stdout
+check-driver  runs the protocol conformance test suite against a driver without Valgrind";
 
 /// How to write the result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +65,7 @@ pub(crate) enum Command {
     Measure(Measure),
     Fit(PathBuf, Format),
     Report(Report),
+    CheckDriver(Driver),
 }
 
 /// What to render as HTML/SVG.
@@ -117,9 +120,18 @@ impl Command {
             Some("measure") => Ok(Self::Measure(Measure::from_args(args)?)),
             Some("fit") => fit_args(args),
             Some("report") => Ok(Self::Report(report_args(args)?)),
+            Some("check-driver") => Ok(Self::CheckDriver(check_driver_args(args)?)),
             _ => Err(USAGE.into()),
         }
     }
+}
+
+fn check_driver_args(mut args: impl Iterator<Item = String>) -> Result<Driver, Failure> {
+    if args.next().as_deref() != Some("--") {
+        return Err(USAGE.into());
+    }
+    let program = args.next().ok_or(USAGE)?;
+    Ok(Driver::new(program, args.collect()))
 }
 
 fn fit_args(mut args: impl Iterator<Item = String>) -> Result<Command, Failure> {

@@ -55,5 +55,6 @@ fn go(command: &Command) -> Result<Outcome, Failure> {
             }
             Ok(Outcome::Holds)
         }
+        Command::CheckDriver(driver) => Ok(measured::conformance::check(driver)),
     }
 }

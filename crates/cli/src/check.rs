@@ -28,7 +28,13 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     let advisor = Advisor::of_language(description.language())?;
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
     let metrics = requested_metrics(&measure.metrics, &functions);
-    let counting = driver.counting(&description, measure.before, measure.isolation, metrics)?;
+    let counting = driver.counting(
+        &description,
+        measure.before,
+        measure.isolation,
+        measure.backend,
+        metrics,
+    )?;
     let measured = measured::all(&counting, &functions)?;
     if let Err(error) = counting.keep() {
         eprintln!("what was counted is not kept for the next time: {error}");

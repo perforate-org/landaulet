@@ -230,6 +230,12 @@ class Bench:
             boundary(0)
 
 
+    def count(self, case: str, part: str, rounds: int, sizes: Sizes) -> int:
+        arguments = self._build_input(case, sizes)
+        gc.disable()
+        return count_instructions(lambda: self._loop(part, rounds, arguments))
+
+
 def _whole(size: float) -> float:
     return int(size) if float(size).is_integer() else size
 
@@ -269,7 +275,7 @@ class Suite:
             case _:
                 raise SystemExit(
                     "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> "
-                    "[<size>=<value> ...]`, `batch`, or `describe`"
+                    "[<size>=<value> ...]`, `count ...`, `batch`, or `describe`"
                 )
 
     def _run_batch(self, lines: Iterable[str]) -> None:
@@ -281,24 +287,33 @@ class Suite:
         for bench, case, part, rounds, given in plan:
             bench.run_marked(case, part, rounds, given)
 
+    def _describe(self) -> str:
+        functions = [bench.describe() for bench in self._benches.values()]
+        described: dict[str, Any] = {
+            "language": "python",
+            "functions": functions,
+            "sources": _sources(),
+        }
+        if hasattr(os, "getsid"):
+            described["batch_marker"] = "getsid"
+        if (name := counter_name()) is not None:
+            described["counter"] = name
+        return json.dumps(described)
+
     def answer(
         self, arguments: list[str], *, batch_input: Iterable[str] | None = None
     ) -> str:
         """Does what the arguments ask for, and returns what to print."""
         match arguments:
             case ["describe"]:
-                functions = [bench.describe() for bench in self._benches.values()]
-                described: dict[str, Any] = {
-                    "language": "python",
-                    "functions": functions,
-                    "sources": _sources(),
-                }
-                if hasattr(os, "getsid"):
-                    described["batch_marker"] = "getsid"
-                return json.dumps(described)
+                return self._describe()
             case ["batch"]:
                 self._run_batch(sys.stdin if batch_input is None else batch_input)
                 return ""
+            case ["count", *rest]:
+                bench, case, part, rounds, given = self._parse_run(["run", *rest])
+                counted = bench.count(case, part, rounds, given)
+                return json.dumps({"instructions": counted}) + "\n"
             case _:
                 bench, case, part, rounds, given = self._parse_run(arguments)
                 bench.run(case, part, rounds, given)
@@ -314,3 +329,4 @@ from landaulet.adapters import (  # noqa: E402
     from_pedantic,
     parametrize_points,
 )
+from landaulet.counter import count_instructions, counter_name  # noqa: E402

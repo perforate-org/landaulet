@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import unittest
 
 from landaulet import Bench, Declared, Inputs, Row, Suite, at, by, cost, doubling
@@ -117,6 +118,18 @@ class SuiteTest(unittest.TestCase):
         ]
         self.assertEqual(self.suite.answer(["batch"], batch_input=lines), "")
         self.assertEqual(self.calls, [([1, 1], 1), ([1, 1], 2), ([9, 9, 9], 1)])
+
+    def test_count_reports_deterministic_bytecode_steps(self) -> None:
+        described = json.loads(self.suite.answer(["describe"]))
+        if not hasattr(sys, "monitoring"):
+            self.assertNotIn("counter", described)
+            return
+        self.assertEqual(described["counter"], "sys.monitoring")
+        first = json.loads(self.suite.answer(["count", "total", "average", "work", "2", "n=4"]))
+        second = json.loads(self.suite.answer(["count", "total", "average", "work", "2", "n=4"]))
+        fresh = json.loads(self.suite.answer(["count", "total", "average", "fresh", "2", "n=4"]))
+        self.assertEqual(first, second)
+        self.assertGreater(first["instructions"], fresh["instructions"])
 
 
 if __name__ == "__main__":

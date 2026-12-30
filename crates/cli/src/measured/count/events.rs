@@ -49,6 +49,11 @@ impl Metrics {
         self.0.contains(&metric)
     }
 
+    /// All enabled metrics in canonical order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Metric> + '_ {
+        self.0.iter().copied()
+    }
+
     /// The enabled Callgrind metrics in canonical order.
     pub(crate) fn callgrind_iter(&self) -> impl Iterator<Item = Metric> + '_ {
         self.0.iter().copied().filter(|m| Self::is_callgrind(*m))
@@ -75,6 +80,26 @@ pub(super) struct Counts {
 }
 
 impl Counts {
+    pub(super) fn from_counted(counted: &landaulet_protocol::Counted) -> Self {
+        let mut metrics = BTreeMap::new();
+        for metric in [
+            Metric::L1Misses,
+            Metric::LlMisses,
+            Metric::Branches,
+            Metric::Mispredicts,
+            Metric::Space,
+            Metric::Allocs,
+        ] {
+            if let Some(value) = counted.metric(metric.as_str()) {
+                metrics.insert(metric, value);
+            }
+        }
+        Self {
+            instructions: counted.instructions(),
+            metrics,
+        }
+    }
+
     pub(super) fn instructions(&self) -> u64 {
         self.instructions
     }

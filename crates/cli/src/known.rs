@@ -72,7 +72,7 @@ impl Known {
     ) -> Result<Vec<MetricFinding>, Failure> {
         let find = |name: &str| self.declarations.get(name);
         let mut findings = Vec::new();
-        for (&metric, points) in &measured.metrics {
+        for (metric, points) in &measured.metrics {
             if points.is_empty() {
                 continue;
             }
@@ -80,7 +80,10 @@ impl Known {
             let parts = self.parts_of(cost, points, Case::Average, |part| {
                 declaration.expand_metric(metric, part, &find)
             })?;
-            findings.push(MetricFinding { metric, parts });
+            findings.push(MetricFinding {
+                metric: metric.clone(),
+                parts,
+            });
         }
         Ok(findings)
     }

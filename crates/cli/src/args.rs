@@ -264,9 +264,7 @@ impl Measure {
             "--format" => self.format = Format::read(&value).ok_or(USAGE)?,
             "--backend" => self.backend = Backend::read(&value).ok_or(USAGE)?,
             "--metric" => {
-                let metric = Metric::parse(&value)
-                    .filter(|metric| Metrics::is_supported(*metric))
-                    .ok_or(USAGE)?;
+                let metric = Metric::parse_custom(&value).ok_or(USAGE)?;
                 self.metrics.insert(metric);
             }
             _ => return Err(USAGE.into()),

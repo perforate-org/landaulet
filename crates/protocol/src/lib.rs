@@ -93,6 +93,13 @@ impl Counted {
     pub fn metric(&self, name: &str) -> Option<u64> {
         self.metrics.get(name).copied()
     }
+
+    /// All named deterministic metric counts reported by the driver.
+    pub fn metrics(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.metrics
+            .iter()
+            .map(|(name, value)| (name.as_str(), *value))
+    }
 }
 
 impl Description {

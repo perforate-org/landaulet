@@ -98,7 +98,7 @@ fn requested_metrics(
     let mut metrics = base.clone();
     for (_, declaration) in functions {
         for (metric, _) in declaration.metrics() {
-            metrics.insert(metric);
+            metrics.insert(metric.clone());
         }
     }
     metrics

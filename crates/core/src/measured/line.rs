@@ -4,7 +4,7 @@ use super::point::{Point, varying};
 use crate::sizes::Sizes;
 
 /// How many times as much as its neighbours a single size must cost to be a peak.
-const PEAK: f64 = 1.1;
+pub(crate) const PEAK: f64 = 1.1;
 
 /// Measurements of inputs that differ in one size, a whole number.
 pub(crate) struct Line<'a> {
@@ -115,14 +115,19 @@ impl<'a> Line<'a> {
 
     /// Whether an input costs more than those right before and right after it, or than the one
     /// before where it is the largest.
-    fn is_peak(&self, point: &Point) -> bool {
+    pub(crate) fn is_dear(&self, point: &Point) -> bool {
         let size = self.size(point.sizes());
         let beside = match (self.cost(size - 1.0), self.cost(size + 1.0)) {
             (Some(before), Some(after)) => before.max(after),
-            (Some(before), None) if self.largest() <= size => before,
+            (Some(before), None) if self.is_largest(point) => before,
             _ => return false,
         };
         point.cost() > beside * PEAK
+    }
+
+    /// Whether no larger input was measured.
+    pub(crate) fn is_largest(&self, point: &Point) -> bool {
+        self.largest() <= self.size(point.sizes())
     }
 
     /// Whether an input is in the larger half of the range, by doubling sizes.
@@ -130,16 +135,6 @@ impl<'a> Line<'a> {
         let least = self.points.first().map_or(0.0, |(size, _)| *size);
         self.size(point.sizes()) > (least * self.largest()).sqrt()
     }
-}
-
-/// Splits off the peaks: measurements at a single size that cost more than those right before and
-/// right after it, or before it where it is the last of a part of the range, as where a structure
-/// is full and moves. They say what one call can cost, not how the cost grows.
-#[must_use]
-pub fn peaks(points: &[Point]) -> (Vec<Point>, Vec<Point>) {
-    let line = Line::of(points);
-    let is_peak = |point: &Point| line.as_ref().is_some_and(|line| line.is_peak(point));
-    points.iter().cloned().partition(|point| !is_peak(point))
 }
 
 /// The measurements in the larger half of the range, by doubling sizes.

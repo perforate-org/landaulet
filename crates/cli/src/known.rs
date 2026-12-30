@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use landaulet_core::{
     Bound, Call, Case, Class, Cost, Declaration, Every, ExpandError, Explained, Fit, Formula,
-    MissingSize, Order, Piece, Point, Ranged, Sizes, TOLERANCE, explain, peaks, pieces_with, split,
+    Metric, MissingSize, Order, Piece, Point, Ranged, Sizes, TOLERANCE, explain, peaks,
+    pieces_with, split,
 };
 
 use crate::Failure;
@@ -86,6 +87,21 @@ impl Known {
             });
         }
         Ok(findings)
+    }
+
+    /// Fits metrics for which nothing is declared.
+    pub(crate) fn fit_metrics(
+        &self,
+        metrics: &BTreeMap<Metric, Vec<Point>>,
+    ) -> Result<Vec<MetricFinding>, Failure> {
+        let fit = |(metric, points): (&Metric, &Vec<Point>)| {
+            let part = self.judged(None, Case::Average, points)?;
+            Ok(MetricFinding {
+                metric: metric.clone(),
+                parts: vec![part],
+            })
+        };
+        metrics.iter().map(fit).collect()
     }
 
     /// What one in many calls costs more, and how often one does.

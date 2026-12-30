@@ -14,9 +14,17 @@ fn landaulet(args: &[&str]) -> Output {
 fn landaulet_on(example: &str, args: &[&str]) -> Output {
     let tool = Path::new(env!("CARGO_BIN_EXE_landaulet"));
     let driver = tool.parent().unwrap().join("examples").join(example);
-    let mut command = Command::new(tool);
+    measure(args, &[driver.as_path()])
+}
+
+fn measure(args: &[&str], driver: &[&Path]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_landaulet"));
     command.args(["measure", "--anew"]).args(args);
-    command.arg("--").arg(driver);
+    command.arg("--").args(driver);
+    command.env(
+        "PYTHONPATH",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../python"),
+    );
     // Not where the counts are that whoever runs the tests keeps.
     command.env("XDG_CACHE_HOME", file("cache"));
     command.output().unwrap()
@@ -610,4 +618,54 @@ fn valgrind_cannot_count_states() {
         "{}",
         said(&output)
     );
+}
+
+/// The recursions of `python/examples/unsaid.py`, which say nothing of what they do. Needs Python
+/// 3.12.
+fn unsaid(name: &str, args: &[&str]) -> String {
+    let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/examples/unsaid.py");
+    let args = [&["--backend", "driver", "--only", name], args].concat();
+    let output = measure(&args, &[Path::new("python3"), &driver]);
+    let said = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    said
+}
+
+#[test]
+fn what_a_function_solves_again_is_seen_though_it_does_not_say() {
+    let fibonacci = unsaid("fibonacci", &[]);
+    let told = "fibonacci: SOLVES THE SAME AGAIN: O(1.618^n) calls for O(n) states";
+    assert!(fibonacci.contains(told), "{fibonacci}");
+
+    let wrong = unsaid("cut_with_a_wrong_key", &[]);
+    let told = "_best: SOLVES THE SAME AGAIN: O(2^n) calls for O(n) states";
+    assert!(wrong.contains(told), "{wrong}");
+    assert!(wrong.contains("did not change the result: path"), "{wrong}");
+
+    let right = unsaid("cut", &[]);
+    assert!(!right.contains("overlap"), "{right}");
+}
+
+#[test]
+fn what_is_searched_in_vain_is_seen_though_it_does_not_say() {
+    let reach = unsaid("reach", &[]);
+    let told = "reach: SEARCHES MOSTLY IN VAIN: O(2^n) nodes for O(n) nodes that led to a result";
+    assert!(reach.contains(told), "{reach}");
+
+    let sarif = unsaid("reach", &["--format", "sarif"]);
+    assert!(sarif.contains("landaulet/pruning-headroom\""), "{sarif}");
+
+    let json = unsaid("reach", &["--format", "json"]);
+    let read: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let within = &read["functions"][0]["within"][0];
+    assert_eq!(within["function"], "reach");
+    assert_eq!(within["headroom"]["live"], "O(n)");
+    let report = file("unsaid.json");
+    std::fs::write(&report, json).unwrap();
+    let tool = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+        .arg("report")
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(said(&tool).contains("Pruning headroom"));
 }

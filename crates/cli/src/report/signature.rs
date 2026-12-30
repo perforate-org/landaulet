@@ -3,6 +3,7 @@
 use landaulet_core::number;
 
 use crate::finding::signature::{Growth, Kind, Signature};
+use crate::finding::within::Within;
 
 /// What is said of a [`Kind`] of signature, in all formats.
 pub(super) struct Words {
@@ -95,4 +96,19 @@ fn seen(signature: &Signature) -> String {
             format!("{}% led to none at {at}", number(spare))
         }
     }
+}
+
+/// What was found of a function called within the one measured.
+pub(super) fn within(within: &Within, signature: &Signature) -> Vec<String> {
+    let mut lines = words(signature.kind).lines(signature);
+    if let Some(first) = lines.first_mut() {
+        *first = format!("{}: {first}", within.function);
+    }
+    if signature.kind == Kind::Overlap && !within.without.is_empty() {
+        let without = within.without.join(", ");
+        lines.push(format!(
+            "told apart by what did not change the result: {without}"
+        ));
+    }
+    lines
 }

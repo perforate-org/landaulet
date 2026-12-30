@@ -20,6 +20,7 @@ use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::Signature;
+use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::measured::row::again::Pace;
 use crate::measured::row::{Dearest, Found};
@@ -31,6 +32,7 @@ pub(crate) struct Checked {
     pub(crate) findings: Vec<Finding>,
     pub(crate) metrics: Vec<MetricFinding>,
     pub(crate) signatures: Vec<Signature>,
+    pub(crate) within: Vec<Within>,
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
     pub(crate) advised: Advised,
@@ -117,6 +119,12 @@ pub(crate) fn checked(item: &Checked) -> String {
     for signature in &item.signatures {
         let words = signature::words(signature.kind);
         write(&mut out, words.label, &words.lines(signature));
+    }
+    for within in &item.within {
+        for signature in &within.signatures {
+            let words = signature::words(signature.kind);
+            write(&mut out, words.label, &signature::within(within, signature));
+        }
     }
     let sizes = declaration.sizes().iter().map(String::as_str);
     let extra = format!("Δ{}", cost_of(sizes));

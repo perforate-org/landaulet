@@ -18,8 +18,10 @@ use std::thread;
 
 use landaulet_core::{Case, Metric, Point, Sizes};
 use landaulet_protocol::{Counted, Description, Function, Part, Run};
+use serde::de::DeserializeOwned;
 
 use crate::Failure;
+use crate::measured::seen::Observed;
 use events::Counts;
 use past::Past;
 use trace::Trace;
@@ -83,6 +85,8 @@ pub(crate) struct Counting<'a> {
     batch_marker: Option<String>,
     /// Extra deterministic metrics (Callgrind cache/branch and DHAT heap) requested.
     metrics: Metrics,
+    /// What the driver observes calls with, if it can.
+    observer: Option<String>,
     /// The runs counted: sums of calls in a row all start from the same.
     counted: Mutex<BTreeMap<Vec<String>, Counts>>,
 }
@@ -97,6 +101,31 @@ impl Driver {
         let mut command = Command::new(&self.program);
         command.args(&self.arguments);
         command
+    }
+
+    /// What it prints when asked to do something else with the arguments of a run.
+    pub(crate) fn ask<T: DeserializeOwned>(
+        &self,
+        command: &str,
+        run: &[String],
+    ) -> Result<T, String> {
+        let args = run.get(1..).unwrap_or_default();
+        let output = self
+            .command()
+            .arg(command)
+            .args(args)
+            .env("PYTHONHASHSEED", "0")
+            .env("GODEBUG", "asyncpreemptoff=1")
+            .env("GOMAXPROCS", "1")
+            .env("GOGC", "off")
+            .output()
+            .map_err(|error| format!("`{}` does not start: {error}", self.program))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("`{command} {}` failed: {said}", args.join(" ")));
+        }
+        serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("`{command} {}`: {error}", args.join(" ")))
     }
 
     /// The functions it holds.
@@ -159,6 +188,7 @@ impl Driver {
             backend,
             batch_marker,
             metrics,
+            observer: description.observer().map(str::to_owned),
             counted: Mutex::default(),
         })
     }
@@ -307,25 +337,20 @@ impl Counting<'_> {
     }
 
     fn count_driver(&self, run: &[String]) -> Result<Counts, String> {
-        let args = run.get(1..).unwrap_or_default();
-        let output = self
-            .driver
-            .command()
-            .arg("count")
-            .args(args)
-            .env("PYTHONHASHSEED", "0")
-            .env("GODEBUG", "asyncpreemptoff=1")
-            .env("GOMAXPROCS", "1")
-            .env("GOGC", "off")
-            .output()
-            .map_err(|error| format!("`{}` does not start: {error}", self.driver.program))?;
-        if !output.status.success() {
-            let said = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("`count {}` failed: {said}", args.join(" ")));
-        }
-        let counted: Counted = serde_json::from_slice(&output.stdout)
-            .map_err(|error| format!("`count {}`: {error}", args.join(" ")))?;
+        let counted: Counted = self.driver.ask("count", run)?;
         Ok(Counts::from_counted(&counted))
+    }
+
+    /// What the calls within the function do on its usual inputs. Nothing if the driver cannot tell.
+    pub(crate) fn observe(&self, function: &Function) -> Result<Vec<(Sizes, Observed)>, String> {
+        if self.observer.is_none() {
+            return Ok(Vec::new());
+        }
+        let points: Vec<_> = function.points().collect();
+        at_once(&points, |sizes| {
+            let run = Run::new(function.name(), Case::Average, Part::Work, 1, sizes.clone());
+            Ok((sizes.clone(), self.driver.ask("observe", &run.to_args())?))
+        })
     }
 
     fn count_valgrind(&self, function: &str, run: &[String]) -> Result<Counts, String> {
@@ -593,6 +618,6 @@ impl Counting<'_> {
     clippy::cast_precision_loss,
     reason = "a count past 2^53 would take months to reach"
 )]
-fn float(count: u64) -> f64 {
+pub(crate) fn float(count: u64) -> f64 {
     count as f64
 }

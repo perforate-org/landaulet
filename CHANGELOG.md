@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Exponential and branching-factor models**: Added `b^n` and `n * b^n` to formulas, order comparison, curve fitting and the Lean proofs (#36).
 - **Overlapping subproblems**: Added `state` to the Rust, Python, C, C++, Go and WebAssembly drivers, the metrics `calls` and `states`, and a diagnosis in text, JSON, SARIF and HTML of functions that solve the same subproblems again, for `--backend driver` (#37).
 - **Pruning headroom**: Added nodes of a search and `useful` to the same drivers, the metrics `nodes` and `live`, and a diagnosis of how much of a search led to no result.
+- **Signatures without annotations**: Added the optional `driver observe` to the protocol, which tells the calls within a function, their inputs and results. `landaulet measure` finds overlapping subproblems, broken memo keys and pruning headroom from it with nothing written in the function. The Python driver observes with `sys.monitoring`.
 
 ### Fixed
 

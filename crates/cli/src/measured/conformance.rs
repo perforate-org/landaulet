@@ -5,9 +5,11 @@ use std::io::Write;
 use std::process::Stdio;
 
 use landaulet_core::{Case, Sizes};
-use landaulet_protocol::{Description, Function, Part, Run};
+use landaulet_protocol::{Counted, Description, Function, Part, Run};
+use serde::de::DeserializeOwned;
 
 use crate::measured::count::Driver;
+use crate::measured::seen::Observed;
 use crate::outcome::Outcome;
 
 /// One conformance check result.
@@ -75,6 +77,7 @@ pub(crate) fn check(driver: &Driver) -> Outcome {
         checks.push(check_run_extra_cases(driver, description));
         checks.push(check_batch(driver, description));
         checks.push(check_count(driver, description));
+        checks.push(check_observe(driver, description));
     }
     checks.push(check_rejects_unknown_command(driver));
     checks.push(check_rejects_unknown_function(driver));
@@ -239,29 +242,38 @@ fn check_count(driver: &Driver, description: &Description) -> Check {
     let Some(counter) = description.counter() else {
         return Check::skipped("count", "driver does not advertise counter");
     };
+    check_answer("count", driver, description, |counted: &Counted| {
+        format!("counter={counter}, instructions={}", counted.instructions())
+    })
+}
+
+fn check_observe(driver: &Driver, description: &Description) -> Check {
+    let Some(observer) = description.observer() else {
+        return Check::skipped("observe", "driver does not advertise observer");
+    };
+    check_answer("observe", driver, description, |observed: &Observed| {
+        let calls = observed.calls().map_or_else(
+            || "too many calls".to_owned(),
+            |calls| format!("{} call(s)", calls.len()),
+        );
+        format!("observer={observer}, {calls}")
+    })
+}
+
+/// Whether a command that takes the arguments of a run answers with a `T`.
+fn check_answer<T: DeserializeOwned>(
+    command: &'static str,
+    driver: &Driver,
+    description: &Description,
+    told: impl Fn(&T) -> String,
+) -> Check {
     let Some((function, point)) = first_function_and_point(description) else {
-        return Check::failed("count", "no function with input points found");
+        return Check::failed(command, "no function with input points found");
     };
     let run = Run::new(function.name(), Case::Average, Part::Work, 1, point);
-    let args = run.to_args();
-    let tail = args.get(1..).unwrap_or_default();
-    let output = match driver.command().arg("count").args(tail).output() {
-        Ok(output) => output,
-        Err(error) => return Check::failed("count", format!("failed to spawn count: {error}")),
-    };
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Check::failed(
-            "count",
-            format!("exit {} ({})", output.status, stderr.trim()),
-        );
-    }
-    match serde_json::from_slice::<landaulet_protocol::Counted>(&output.stdout) {
-        Ok(counted) => Check::ok(
-            "count",
-            format!("counter={counter}, instructions={}", counted.instructions()),
-        ),
-        Err(error) => Check::failed("count", format!("invalid Counted JSON: {error}")),
+    match driver.ask(command, &run.to_args()) {
+        Ok(answer) => Check::ok(command, told(&answer)),
+        Err(error) => Check::failed(command, error),
     }
 }
 

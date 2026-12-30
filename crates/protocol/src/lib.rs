@@ -12,6 +12,16 @@
 //!   sequence in one process, calling the `batch_marker` symbol immediately before and after each
 //!   run's rounds loop (excluding input construction and teardown) so Callgrind can dump and reset
 //!   counters around every run.
+//! - `driver observe <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]`
+//!   (optional, advertised via [`Description::observer`]) calls the function once and prints
+//!   as JSON what each call within it was given and gave. Nothing has to be written
+//!   in the functions for it. `functions` is a list of `{"name": ..., "inputs": [...]}`, the inputs
+//!   being the names of the parameters and of the variables outside that it uses. `calls`, null if
+//!   there were too many, is a list of `[function, within, inputs, result, changed, instructions]`
+//!   in the order in which they started: the function and the call that it was made in by their
+//!   places, a number for what each input held and for the result, the same for what holds the
+//!   same, 0 for no result and null for what cannot be read, whether an input held something else
+//!   at the end or null, and the instructions with those of the calls within.
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:
@@ -55,6 +65,9 @@ pub struct Description {
     /// if the driver supports `driver count <run-args...>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
+    /// What the driver observes calls with, if it supports `driver observe <run-args...>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observer: Option<String>,
 }
 
 /// Deterministic counts reported directly by a driver via `driver count <run-args...>`.
@@ -112,6 +125,7 @@ impl Description {
             sources: Vec::new(),
             batch_marker: None,
             counter: None,
+            observer: None,
         }
     }
 
@@ -139,6 +153,12 @@ impl Description {
     #[must_use]
     pub fn counter(&self) -> Option<&str> {
         self.counter.as_deref()
+    }
+
+    /// What the driver observes calls with, if it supports `driver observe`.
+    #[must_use]
+    pub fn observer(&self) -> Option<&str> {
+        self.observer.as_deref()
     }
 
     /// The files whose change may change what a function costs, if the driver is more than its

@@ -158,8 +158,9 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
             collect_part(name, metric.metric.as_str(), part, results);
         }
     }
-    for signature in &checked.signatures {
-        collect_signature(name, signature, results);
+    collect_signatures(name, name, &checked.signatures, results);
+    for within in &checked.within {
+        collect_signatures(name, &within.function, &within.signatures, results);
     }
     for limit in &checked.limits {
         collect_limit(name, limit, results);
@@ -227,12 +228,20 @@ fn collect_part(name: &str, case: &str, part: &Part, results: &mut Vec<SarifResu
     }
 }
 
-fn collect_signature(name: &str, signature: &Signature, results: &mut Vec<SarifResult>) {
-    if let Growth::Faster(all, needed) = &signature.growth {
-        let words = words(signature.kind);
-        let growth = words.growth(&all.to_string(), &needed.to_string());
-        let text = format!("{name}: {growth}: {}", words.advice);
-        push_result(results, words.rule, "note", name, text);
+/// `of` is the function that they were found of: `name`, or one called within it.
+fn collect_signatures(
+    name: &str,
+    of: &str,
+    signatures: &[Signature],
+    results: &mut Vec<SarifResult>,
+) {
+    for signature in signatures {
+        if let Growth::Faster(all, needed) = &signature.growth {
+            let words = words(signature.kind);
+            let growth = words.growth(&all.to_string(), &needed.to_string());
+            let text = format!("{of}: {growth}: {}", words.advice);
+            push_result(results, words.rule, "note", name, text);
+        }
     }
 }
 

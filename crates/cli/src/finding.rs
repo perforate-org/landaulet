@@ -3,6 +3,7 @@
 pub(crate) mod limits;
 pub(crate) mod recurring;
 pub(crate) mod signature;
+pub(crate) mod within;
 
 use landaulet_core::{
     Bound, Case, Class, Cost, Explained, Fit, Formula, Metric, Order, Piece, Point, Shape, Sizes,

@@ -185,22 +185,33 @@ fn add_exponential_fits(
         return Ok(());
     };
     let declared_exp = best_declared_exp(fits);
+    let min_cost = points
+        .iter()
+        .map(Point::cost)
+        .fold(f64::INFINITY, f64::min)
+        .max(0.0);
     let score = |term: &Monomial| {
         Fit::of([term.clone(), Monomial::one()], points).map_or(f64::INFINITY, |fit| fit.error())
     };
     for term in exp::candidates(points, name, TOLERANCE * 2.0, score) {
         let candidate = vec![term];
-        if !seen.insert(candidate.clone()) {
-            continue;
-        }
-        let Some(fit) = fit_candidate(&candidate, points)? else {
-            continue;
-        };
-        if !(declared_exp <= TOLERANCE && fit.error + NOISE >= declared_exp) {
+        if seen.insert(candidate.clone())
+            && let Some(fit) = fit_candidate(&candidate, points)?
+            && is_plausible_exponential(&fit, min_cost, declared_exp)
+        {
             fits.push(fit);
         }
     }
     Ok(())
+}
+
+fn is_plausible_exponential(fit: &Fit, min_cost: f64, declared_exp: f64) -> bool {
+    // A large negative constant lets `a * b^n - c` cancel its Taylor expansion and mimic a
+    // polynomial on a narrow range; real exponential costs have non-negative setup overhead.
+    if fit.cost.fixed() < -TOLERANCE * min_cost {
+        return false;
+    }
+    !(declared_exp <= TOLERANCE && fit.error + NOISE >= declared_exp)
 }
 
 fn best_declared_exp(fits: &[Fit]) -> f64 {

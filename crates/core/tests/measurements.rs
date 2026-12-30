@@ -792,3 +792,43 @@ fn explore_with_tracks_branching_factor_pruning_regressions() {
     assert_eq!(fit.cost().order(), cost("1.7^n").order());
     assert!(!fit.cost().order().is_within(&bound.order()));
 }
+
+#[test]
+fn cubic_growth_on_narrow_range_is_not_misclassified_as_exponential() {
+    // Measurements from `pieces` in `own.rs` over n in [9, 33]: must never be fit as `a * b^n - c`.
+    let own_pieces: Vec<Point> = [
+        (9.0, 10_938_084.0),
+        (16.0, 66_317_844.0),
+        (17.0, 78_743_296.0),
+        (32.0, 441_558_651.0),
+        (33.0, 475_868_880.0),
+    ]
+    .into_iter()
+    .map(|(n, c)| Point::new(Sizes::from_iter([("n", n)]), c))
+    .collect();
+    let shape = explore(&own_pieces).unwrap();
+    for fit in shape.allowed() {
+        assert!(
+            !fit.cost().terms().any(|(term, _)| term.is_exponential()),
+            "misclassified cubic data as exponential: {}",
+            fit.cost()
+        );
+    }
+
+    // Noisy cubic growth over the same narrow range must still be identified as O(n^3).
+    let noisy_cubic: Vec<Point> = [9.0, 12.0, 16.0, 17.0, 24.0, 32.0, 33.0]
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let jitter = if i % 2 == 0 { 1.01 } else { 0.99 };
+            Point::new(
+                Sizes::from_iter([("n", n)]),
+                14_000.0 * n * n * n * jitter + 500_000.0,
+            )
+        })
+        .collect();
+    let Shape::Known(fit) = explore(&noisy_cubic).unwrap() else {
+        panic!("expected Known cubic fit, got {:?}", explore(&noisy_cubic));
+    };
+    assert_eq!(fit.cost().order(), cost("n^3").order());
+}

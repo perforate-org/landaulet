@@ -96,29 +96,36 @@ theorem sqrt_term {by_ : ℝ} (nonneg : 0 ≤ by_) (half : Monomial ι) {sizes :
 
 /-- `Cost::log2` in Rust: a sum over the sizes, for a term without logarithms. -/
 theorem log2_term {by_ : ℝ} (positive : 0 < by_) (term : Monomial ι)
-    (plain : ∀ i, (ofLex (term i)).2 = 0) {sizes : ι → ℝ} (large : ∀ i, 2 ≤ sizes i) :
+    (plain : ∀ i, (term i).logs = 0) {sizes : ι → ℝ} (large : ∀ i, 2 ≤ sizes i) :
     Real.logb 2 (by_ * term.eval sizes) =
-      Real.logb 2 by_ + ∑ i, ((ofLex (term i)).1 : ℝ) / 2 * Real.logb 2 (sizes i) := by
+      Real.logb 2 by_ +
+        ∑ i, (((term i).exp : ℝ) / (expScale : ℝ) * sizes i +
+          ((term i).halves : ℝ) / 2 * Real.logb 2 (sizes i)) := by
   rw [Real.logb_mul positive.ne' (term.eval_pos large).ne', Monomial.eval,
     Real.logb_prod _ _ fun i _ => (Power.eval_pos (term i) (large i)).ne']
   congr 1
   refine sum_congr rfl fun i _ => ?_
-  rw [Power.eval, plain i, pow_zero, mul_one, Real.logb_pow, Real.logb, Real.logb,
-    Real.log_sqrt (by linarith [large i])]
+  have root_pos : 0 < √(sizes i) := Real.sqrt_pos.2 (by linarith [large i])
+  rw [Power.eval, plain i, pow_zero, mul_one,
+    Real.logb_mul (pow_pos (Power.step_pos _) _).ne' (pow_pos root_pos _).ne',
+    Real.logb_pow, Real.logb_pow, Power.step,
+    Real.logb_rpow zero_lt_two one_lt_two.ne',
+    Real.logb, Real.logb, Real.log_sqrt (by linarith [large i])]
   ring
 
 /-- `Cost::substitute` in Rust: what a power is made of when its size becomes a cost. -/
 theorem power_of_cost (power : Power) {size : ℝ} (nonneg : 0 ≤ size) :
     power.eval size =
-      size ^ ((ofLex power).1 / 2) * (if (ofLex power).1 % 2 = 1 then √size else 1) *
-        Real.logb 2 size ^ (ofLex power).2 := by
-  have halves := Nat.div_add_mod (ofLex power).1 2
-  have whole : √size ^ (ofLex power).1 =
-      size ^ ((ofLex power).1 / 2) * √size ^ ((ofLex power).1 % 2) := by
+      Power.step size ^ power.exp *
+        size ^ (power.halves / 2) * (if power.halves % 2 = 1 then √size else 1) *
+        Real.logb 2 size ^ power.logs := by
+  have halves := Nat.div_add_mod power.halves 2
+  have whole : √size ^ power.halves =
+      size ^ (power.halves / 2) * √size ^ (power.halves % 2) := by
     conv_lhs => rw [← halves, pow_add, pow_mul, Real.sq_sqrt nonneg]
   rw [Power.eval, whole]
-  rcases Nat.mod_two_eq_zero_or_one (ofLex power).1 with even | odd
-  · simp [even]
-  · simp [odd]
+  rcases Nat.mod_two_eq_zero_or_one power.halves with even | odd
+  · simp [even, mul_assoc]
+  · simp [odd, mul_assoc]
 
 end Landaulet

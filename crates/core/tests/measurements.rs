@@ -730,3 +730,105 @@ fn explore_with_does_not_force_a_wrong_declaration() {
     };
     assert_eq!(fit.cost().order(), cost("n^2").order());
 }
+
+fn sample_points(formula: &str, sizes: &[f64]) -> Vec<Point> {
+    let model = cost(formula);
+    sizes
+        .iter()
+        .map(|&n| {
+            let input = Sizes::from_iter([("n", n)]);
+            Point::new(input.clone(), model.eval(&input).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn explore_discovers_exponential_and_branching_factor() {
+    let binary = sample_points("5 * 2^n + 30", &[2.0, 4.0, 6.0, 8.0, 10.0, 12.0]);
+    let Shape::Known(fit) = explore(&binary).unwrap() else {
+        panic!("expected Known fit for 2^n");
+    };
+    assert_eq!(fit.cost().order(), cost("2^n").order());
+
+    let fib = sample_points(
+        "10 * 1.618^n + 100",
+        &[4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0],
+    );
+    let Shape::Known(fit) = explore(&fib).unwrap() else {
+        panic!("expected Known fit for 1.618^n");
+    };
+    assert_eq!(fit.cost().order(), cost("1.618^n").order());
+
+    let tsp = sample_points("3 * n * 2^n + 50", &[4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]);
+    let Shape::Known(fit) = explore(&tsp).unwrap() else {
+        panic!("expected Known fit for n * 2^n");
+    };
+    assert_eq!(fit.cost().order(), cost("n * 2^n").order());
+}
+
+#[test]
+fn explore_with_tracks_branching_factor_pruning_regressions() {
+    let bound = cost("1.5^n");
+    let extra: Vec<_> = bound.order().terms().cloned().collect();
+    let grid = &[4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0];
+
+    let pruned = sample_points("8 * 1.3^n + 20", grid);
+    let Shape::Known(fit) = explore_with(&pruned, &extra).unwrap() else {
+        panic!("expected Known fit for 1.3^n");
+    };
+    assert_eq!(fit.cost().order(), cost("1.3^n").order());
+    assert!(fit.cost().order().is_within(&bound.order()));
+
+    let exact = sample_points("8 * 1.5^n + 20", grid);
+    let Shape::Known(fit) = explore_with(&exact, &extra).unwrap() else {
+        panic!("expected Known fit for declared 1.5^n");
+    };
+    assert_eq!(fit.cost().order(), bound.order());
+
+    let regressed = sample_points("8 * 1.7^n + 20", grid);
+    let Shape::Known(fit) = explore_with(&regressed, &extra).unwrap() else {
+        panic!("expected Known fit for regressed 1.7^n");
+    };
+    assert_eq!(fit.cost().order(), cost("1.7^n").order());
+    assert!(!fit.cost().order().is_within(&bound.order()));
+}
+
+#[test]
+fn cubic_growth_on_narrow_range_is_not_misclassified_as_exponential() {
+    // Measurements from `pieces` in `own.rs` over n in [9, 33]: must never be fit as `a * b^n - c`.
+    let own_pieces: Vec<Point> = [
+        (9.0, 10_938_084.0),
+        (16.0, 66_317_844.0),
+        (17.0, 78_743_296.0),
+        (32.0, 441_558_651.0),
+        (33.0, 475_868_880.0),
+    ]
+    .into_iter()
+    .map(|(n, c)| Point::new(Sizes::from_iter([("n", n)]), c))
+    .collect();
+    let shape = explore(&own_pieces).unwrap();
+    for fit in shape.allowed() {
+        assert!(
+            !fit.cost().terms().any(|(term, _)| term.is_exponential()),
+            "misclassified cubic data as exponential: {}",
+            fit.cost()
+        );
+    }
+
+    // Noisy cubic growth over the same narrow range must still be identified as O(n^3).
+    let noisy_cubic: Vec<Point> = [9.0, 12.0, 16.0, 17.0, 24.0, 32.0, 33.0]
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let jitter = if i % 2 == 0 { 1.01 } else { 0.99 };
+            Point::new(
+                Sizes::from_iter([("n", n)]),
+                14_000.0 * n * n * n * jitter + 500_000.0,
+            )
+        })
+        .collect();
+    let Shape::Known(fit) = explore(&noisy_cubic).unwrap() else {
+        panic!("expected Known cubic fit, got {:?}", explore(&noisy_cubic));
+    };
+    assert_eq!(fit.cost().order(), cost("n^3").order());
+}

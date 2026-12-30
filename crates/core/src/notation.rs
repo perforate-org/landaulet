@@ -2,9 +2,9 @@
 
 use std::fmt;
 
-use crate::monomial::Monomial;
+use crate::monomial::{Monomial, format_base};
 
-/// The factors of a term: `n² log₂ m`.
+/// The factors of a term: `n² log₂ m`, `2^n`.
 pub(crate) struct Factors<'a> {
     term: &'a Monomial,
     log: &'static str,
@@ -23,6 +23,37 @@ impl<'a> Factors<'a> {
     }
 }
 
+impl Factors<'_> {
+    fn push_factor(
+        &self,
+        factor: crate::monomial::Factor<'_>,
+        sizes: &mut Vec<String>,
+        logs: &mut Vec<String>,
+    ) {
+        match factor.halves / 2 {
+            0 => {}
+            1 => sizes.push(factor.name.to_owned()),
+            whole => sizes.push(format!("{}{}", factor.name, raised(&whole.to_string()))),
+        }
+        if factor.halves % 2 == 1 {
+            sizes.push(format!("√{}", factor.name));
+        }
+        if factor.exp > 0 {
+            sizes.push(format!("{}^{}", format_base(factor.exp), factor.name));
+        }
+        match factor.logs {
+            0 => {}
+            1 => logs.push(format!("{} {}", self.log, factor.name)),
+            count => logs.push(format!(
+                "({} {}){}",
+                self.log,
+                factor.name,
+                raised(&count.to_string())
+            )),
+        }
+    }
+}
+
 impl fmt::Display for Factors<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.term.is_one() {
@@ -31,20 +62,8 @@ impl fmt::Display for Factors<'_> {
         // The logarithms last, as in `m n log n`.
         let mut sizes = Vec::new();
         let mut logs = Vec::new();
-        for (name, halves, log) in self.term.factors() {
-            match halves / 2 {
-                0 => {}
-                1 => sizes.push(name.to_owned()),
-                whole => sizes.push(format!("{name}{}", raised(&whole.to_string()))),
-            }
-            if halves % 2 == 1 {
-                sizes.push(format!("√{name}"));
-            }
-            match log {
-                0 => {}
-                1 => logs.push(format!("{} {name}", self.log)),
-                _ => logs.push(format!("({} {name}){}", self.log, raised(&log.to_string()))),
-            }
+        for factor in self.term.factors() {
+            self.push_factor(factor, &mut sizes, &mut logs);
         }
         out.write_str(&sizes.join(" · "))?;
         if !(sizes.is_empty() || logs.is_empty()) {

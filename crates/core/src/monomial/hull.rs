@@ -9,8 +9,29 @@ pub(super) struct Dimension {
     pub(super) terms: Vec<Power>,
 }
 
+/// Which lexicographic level a dimension is still allowed to exceed strictly.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Level {
+    /// Still checking whether `exp > 0` is achievable.
+    Exp,
+    /// Tight on `exp` (`exp = 0`), checking whether `halves > 0` is achievable.
+    Halves,
+    /// Tight on both `exp` and `halves`, requiring `logs >= 0`.
+    Logs,
+}
+
+impl Level {
+    fn next(self) -> Option<Self> {
+        match self {
+            Self::Exp => Some(Self::Halves),
+            Self::Halves => Some(Self::Logs),
+            Self::Logs => None,
+        }
+    }
+}
+
 /// Whether non-negative weights summing to 1 exist such that the weighted mean of `terms` grows
-/// at least as fast as `term` (lexicographically in `(halves, logs)`) in every dimension.
+/// at least as fast as `term` (lexicographically in `(exp, halves, logs)`) in every dimension.
 pub(super) fn reaches(dimensions: &[Dimension]) -> bool {
     let Some(first) = dimensions.first() else {
         return true;
@@ -19,16 +40,15 @@ pub(super) fn reaches(dimensions: &[Dimension]) -> bool {
     if count == 0 {
         return false;
     }
-    // Variables that must hold with equality in `halves` (and therefore need `logs >= 0`).
-    let mut tight = vec![false; dimensions.len()];
+    let mut levels = vec![Level::Exp; dimensions.len()];
     loop {
-        let Some(strict) = find_strict_halves(dimensions, count, &tight) else {
+        let Some(strict) = find_strict(dimensions, count, &levels) else {
             return false;
         };
         let mut changed = false;
-        for (is_tight, can_exceed) in tight.iter_mut().zip(&strict) {
-            if !*is_tight && !*can_exceed {
-                *is_tight = true;
+        for (level, can_exceed) in levels.iter_mut().zip(&strict) {
+            if !*can_exceed && let Some(tighter) = level.next() {
+                *level = tighter;
                 changed = true;
             }
         }
@@ -38,18 +58,18 @@ pub(super) fn reaches(dimensions: &[Dimension]) -> bool {
     }
 }
 
-/// Under `halves >= 0` for all dimensions and `logs >= 0` for `tight` dimensions, finds which
-/// non-tight dimensions can achieve `halves > 0`. Returns `None` if the constraints are infeasible.
-fn find_strict_halves(dimensions: &[Dimension], count: usize, tight: &[bool]) -> Option<Vec<bool>> {
+/// Finds which dimensions below `Level::Logs` can achieve strict excess at their active level.
+/// Returns `None` if the current constraints are infeasible.
+fn find_strict(dimensions: &[Dimension], count: usize, levels: &[Level]) -> Option<Vec<bool>> {
     let mut strict = vec![false; dimensions.len()];
     loop {
         let candidates: Vec<usize> = (0..dimensions.len())
             .filter(|&dim| {
-                !tight.get(dim).copied().unwrap_or(false)
+                levels.get(dim).copied().unwrap_or(Level::Logs) != Level::Logs
                     && !strict.get(dim).copied().unwrap_or(false)
             })
             .collect();
-        let solution = solve_step(dimensions, count, tight, &candidates)?;
+        let solution = solve_step(dimensions, count, levels, &candidates)?;
         let mut improved = false;
         for (offset, &dim) in candidates.iter().enumerate() {
             let value = solution
@@ -70,12 +90,12 @@ fn find_strict_halves(dimensions: &[Dimension], count: usize, tight: &[bool]) ->
 }
 
 /// Maximizes the sum of slack variables over `candidates` under convex weights `w` (`sum(w) = 1`,
-/// `w >= 0`), enforcing `halves >= slack` on `candidates`, `halves >= 0` on all dimensions, and
-/// `logs >= 0` on `tight` dimensions.
+/// `w >= 0`), enforcing `exp >= 0` on all dimensions, `halves >= 0` on `>= Halves`, `logs >= 0` on
+/// `Logs`, and strict slack on each candidate's active level.
 fn solve_step(
     dimensions: &[Dimension],
     count: usize,
-    tight: &[bool],
+    levels: &[Level],
     candidates: &[usize],
 ) -> Option<Vec<f64>> {
     let mut lp = LinearProgram::new(count.saturating_add(candidates.len()));
@@ -83,15 +103,12 @@ fn solve_step(
     lp.add_eq(&ones, 1.0);
 
     for (dim_idx, dim) in dimensions.iter().enumerate() {
-        let mut coeffs = diff_coeffs(&dim.terms, dim.term, |power| power.halves);
-        if let Some(offset) = candidates.iter().position(|&c| c == dim_idx) {
-            coeffs.push((count.saturating_add(offset), -1.0));
-        }
-        lp.add_ineq(&coeffs, -1.0, 0.0);
-        if tight.get(dim_idx).copied().unwrap_or(false) {
-            let log_coeffs = diff_coeffs(&dim.terms, dim.term, |power| power.logs);
-            lp.add_ineq(&log_coeffs, -1.0, 0.0);
-        }
+        let level = levels.get(dim_idx).copied().unwrap_or(Level::Logs);
+        let slack_col = candidates
+            .iter()
+            .position(|&c| c == dim_idx)
+            .map(|offset| count.saturating_add(offset));
+        add_dimension_constraints(&mut lp, dim, level, slack_col);
     }
     for offset in 0..candidates.len() {
         lp.add_ineq(&[(count.saturating_add(offset), 1.0)], 1.0, 1.0);
@@ -100,6 +117,31 @@ fn solve_step(
         .map(|offset| (count.saturating_add(offset), 1.0))
         .collect();
     lp.maximize(&objective)
+}
+
+fn add_dimension_constraints(
+    lp: &mut LinearProgram,
+    dim: &Dimension,
+    level: Level,
+    slack_col: Option<usize>,
+) {
+    let mut add = |active: Level, field: fn(Power) -> u32| {
+        let mut coeffs = diff_coeffs(&dim.terms, dim.term, field);
+        if level == active
+            && let Some(col) = slack_col
+        {
+            coeffs.push((col, -1.0));
+        }
+        lp.add_ineq(&coeffs, -1.0, 0.0);
+    };
+    add(Level::Exp, |power| power.exp);
+    if level >= Level::Halves {
+        add(Level::Halves, |power| power.halves);
+    }
+    if level >= Level::Logs {
+        let log_coeffs = diff_coeffs(&dim.terms, dim.term, |power| power.logs);
+        lp.add_ineq(&log_coeffs, -1.0, 0.0);
+    }
 }
 
 fn diff_coeffs(terms: &[Power], target: Power, field: fn(Power) -> u32) -> Vec<(usize, f64)> {

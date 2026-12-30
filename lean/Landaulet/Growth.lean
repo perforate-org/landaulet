@@ -21,8 +21,12 @@ namespace Landaulet
 
 open Finset Filter
 
-/-- `halves` and `logs`, with more halves always the faster growth: `Power` in Rust. -/
-abbrev Power := ℕ ×ₗ ℕ
+/-- Scale factor for exponential growth rates: `EXP_SCALE` in Rust. -/
+def expScale : ℕ := 1000000
+
+/-- `exp`, `halves`, and `logs`, with faster exponential rate, then more halves, always the faster
+growth: `Power` in Rust. -/
+abbrev Power := ℕ ×ₗ (ℕ ×ₗ ℕ)
 
 /-- A product of powers of the sizes `ι`: `Monomial` in Rust, where a size that is left out has no
 powers. -/
@@ -30,14 +34,32 @@ abbrev Monomial (ι : Type*) := ι → Power
 
 namespace Power
 
+/-- The scaled `log2(base)` exponential rate. -/
+def exp (p : Power) : ℕ := (ofLex p).1
+
+/-- How many square-root powers of the size. -/
+def halves (p : Power) : ℕ := (ofLex (ofLex p).2).1
+
+/-- How many logarithm factors of the size. -/
+def logs (p : Power) : ℕ := (ofLex (ofLex p).2).2
+
+/-- One unit of exponential growth at size `n`: `2^(n / expScale)`. -/
+noncomputable def step (n : ℝ) : ℝ := (2 : ℝ) ^ (n / (expScale : ℝ))
+
+theorem step_pos (n : ℝ) : 0 < step n :=
+  Real.rpow_pos_of_pos two_pos _
+
+theorem one_le_step {n : ℝ} (nonneg : 0 ≤ n) : 1 ≤ step n :=
+  Real.one_le_rpow one_le_two (div_nonneg nonneg (Nat.cast_nonneg _))
+
 /-- The value at one size: `Power::eval` in Rust, for sizes of at least 1. -/
 noncomputable def eval (p : Power) (n : ℝ) : ℝ :=
-  √n ^ (ofLex p).1 * Real.logb 2 n ^ (ofLex p).2
+  step n ^ p.exp * √n ^ p.halves * Real.logb 2 n ^ p.logs
 
-theorem eval_zero (n : ℝ) : eval 0 n = 1 := by simp [eval]
+theorem eval_zero (n : ℝ) : eval 0 n = 1 := by simp [eval, exp, halves, logs]
 
 theorem eval_add (p q : Power) (n : ℝ) : eval (p + q) n = eval p n * eval q n := by
-  simp only [eval, ofLex_add, Prod.fst_add, Prod.snd_add, pow_add]
+  simp only [eval, exp, halves, logs, ofLex_add, Prod.fst_add, Prod.snd_add, pow_add]
   ring
 
 theorem one_le_logb {n : ℝ} (large : 2 ≤ n) : 1 ≤ Real.logb 2 n := by
@@ -47,7 +69,7 @@ theorem one_le_logb {n : ℝ} (large : 2 ≤ n) : 1 ≤ Real.logb 2 n := by
 theorem eval_pos (p : Power) {n : ℝ} (large : 2 ≤ n) : 0 < eval p n := by
   have root : 0 < √n := Real.sqrt_pos.2 (by linarith)
   have log : 0 < Real.logb 2 n := lt_of_lt_of_le one_pos (one_le_logb large)
-  exact mul_pos (pow_pos root _) (pow_pos log _)
+  exact mul_pos (mul_pos (pow_pos (step_pos n) _) (pow_pos root _)) (pow_pos log _)
 
 /-- Any power of the logarithm is in the end at most any share of the square root. -/
 theorem log_below_root (logs : ℕ) {share : ℝ} (positive : 0 < share) :
@@ -68,35 +90,111 @@ theorem log_below_root (logs : ℕ) {share : ℝ} (positive : 0 < share) :
         mul_le_mul_of_nonneg_left ((le_abs_self _).trans below) scale.le
     _ = share * √n := by field_simp
 
+/-- Any polynomial-logarithmic product is in the end at most any share of `step n`. -/
+theorem poly_below_step (h l : ℕ) {share : ℝ} (positive : 0 < share) :
+    ∀ᶠ n : ℝ in atTop, √n ^ h * Real.logb 2 n ^ l ≤ share * step n := by
+  have rate_pos : 0 < Real.log 2 / (expScale : ℝ) :=
+    div_pos (Real.log_pos one_lt_two) (by norm_num [expScale])
+  have tend : Tendsto (fun n : ℝ => Real.log 2 / (expScale : ℝ) * n) atTop atTop :=
+    Tendsto.const_mul_atTop rate_pos tendsto_id
+  have small := (Real.isLittleO_pow_exp_atTop (n := h + 1)).comp_tendsto tend
+  have scale : 0 < (Real.log 2 / (expScale : ℝ)) ^ (h + 1) := pow_pos rate_pos _
+  filter_upwards [log_below_root l one_pos, small.def (mul_pos positive scale),
+    eventually_ge_atTop 1] with n log_le exp_le large
+  have nonneg : 0 ≤ n := by linarith
+  have root_le : √n ≤ n := by
+    calc √n ≤ √(n * n) := Real.sqrt_le_sqrt (by nlinarith)
+      _ = n := Real.sqrt_mul_self nonneg
+  have step_eq : step n = Real.exp (Real.log 2 / (expScale : ℝ) * n) := by
+    rw [step, Real.rpow_def_of_pos two_pos]
+    congr 1
+    ring
+  simp only [Function.comp, Real.norm_eq_abs, abs_of_pos (Real.exp_pos _)] at exp_le
+  have pow_bound : (Real.log 2 / (expScale : ℝ)) ^ (h + 1) * n ^ (h + 1) ≤
+      share * (Real.log 2 / (expScale : ℝ)) ^ (h + 1) * step n := by
+    rw [step_eq]
+    calc (Real.log 2 / (expScale : ℝ)) ^ (h + 1) * n ^ (h + 1)
+        = (Real.log 2 / (expScale : ℝ) * n) ^ (h + 1) := by rw [mul_pow]
+      _ ≤ |(Real.log 2 / (expScale : ℝ) * n) ^ (h + 1)| := le_abs_self _
+      _ ≤ share * (Real.log 2 / (expScale : ℝ)) ^ (h + 1) *
+            Real.exp (Real.log 2 / (expScale : ℝ) * n) := exp_le
+  have n_pow_le : n ^ (h + 1) ≤ share * step n := by
+    have : (Real.log 2 / (expScale : ℝ)) ^ (h + 1) * n ^ (h + 1) ≤
+        (Real.log 2 / (expScale : ℝ)) ^ (h + 1) * (share * step n) := by
+      linarith
+    exact le_of_mul_le_mul_left this scale
+  calc √n ^ h * Real.logb 2 n ^ l
+      ≤ √n ^ h * (1 * √n) := mul_le_mul_of_nonneg_left log_le (by positivity)
+    _ = √n ^ (h + 1) := by ring
+    _ ≤ n ^ (h + 1) := pow_le_pow_left₀ (Real.sqrt_nonneg n) root_le _
+    _ ≤ share * step n := n_pow_le
+
 /-- A power that is less grows so much slower that it is in the end below any share. -/
 theorem eval_lt {p q : Power} (less : p < q) {share : ℝ} (positive : 0 < share) :
     ∀ᶠ n : ℝ in atTop, eval p n ≤ share * eval q n := by
-  rcases Prod.Lex.lt_iff.1 less with halves | ⟨halves, logs⟩
-  · filter_upwards [log_below_root (ofLex p).2 positive, eventually_ge_atTop 2] with n below large
+  rcases Prod.Lex.lt_iff.1 less with h_exp | ⟨h_exp, rest⟩
+  · filter_upwards [poly_below_step p.halves p.logs positive, eventually_ge_atTop 2] with n below large
+    have nonneg : 0 ≤ n := by linarith
     have root : 1 ≤ √n := Real.one_le_sqrt.2 (by linarith)
     have log := one_le_logb large
-    have grown : √n ^ ((ofLex p).1 + 1) ≤ √n ^ (ofLex q).1 := pow_le_pow_right₀ root halves
-    have one : 1 ≤ Real.logb 2 n ^ (ofLex q).2 := one_le_pow₀ log
-    calc eval p n ≤ √n ^ (ofLex p).1 * (share * √n) :=
-          mul_le_mul_of_nonneg_left below (by positivity)
-      _ = share * (√n ^ ((ofLex p).1 + 1) * 1) := by ring
-      _ ≤ share * eval q n :=
-          mul_le_mul_of_nonneg_left (mul_le_mul grown one zero_le_one (by positivity)) positive.le
-  · have grows := (Real.tendsto_logb_atTop one_lt_two).eventually_ge_atTop (1 / share)
-    filter_upwards [grows, eventually_ge_atTop 2] with n much large
-    have log := one_le_logb large
-    have more : Real.logb 2 n ^ ((ofLex p).2 + 1) ≤ Real.logb 2 n ^ (ofLex q).2 :=
-      pow_le_pow_right₀ log logs
-    have most : 1 ≤ share * Real.logb 2 n := by
-      rwa [div_le_iff₀ positive, mul_comm] at much
-    have power : 0 ≤ Real.logb 2 n ^ (ofLex p).2 := by positivity
-    have same : √n ^ (ofLex p).1 = √n ^ (ofLex q).1 := by rw [halves]
-    calc eval p n = √n ^ (ofLex q).1 * (1 * Real.logb 2 n ^ (ofLex p).2) := by
-          rw [eval, same, one_mul]
-      _ ≤ √n ^ (ofLex q).1 * (share * Real.logb 2 n * Real.logb 2 n ^ (ofLex p).2) := by gcongr
-      _ = √n ^ (ofLex q).1 * (share * Real.logb 2 n ^ ((ofLex p).2 + 1)) := by ring
-      _ ≤ √n ^ (ofLex q).1 * (share * Real.logb 2 n ^ (ofLex q).2) := by gcongr
+    have grown : step n ^ (p.exp + 1) ≤ step n ^ q.exp :=
+      pow_le_pow_right₀ (one_le_step nonneg) h_exp
+    have one_r : 1 ≤ √n ^ q.halves := one_le_pow₀ root
+    have one_l : 1 ≤ Real.logb 2 n ^ q.logs := one_le_pow₀ log
+    have one_rl : 1 ≤ √n ^ q.halves * Real.logb 2 n ^ q.logs := by nlinarith
+    calc eval p n = step n ^ p.exp * (√n ^ p.halves * Real.logb 2 n ^ p.logs) := by
+          rw [eval]; ring
+      _ ≤ step n ^ p.exp * (share * step n) :=
+          mul_le_mul_of_nonneg_left below (pow_pos (step_pos n) _).le
+      _ = share * (step n ^ (p.exp + 1) * 1) := by ring
+      _ ≤ share * (step n ^ q.exp * (√n ^ q.halves * Real.logb 2 n ^ q.logs)) :=
+          mul_le_mul_of_nonneg_left
+            (mul_le_mul grown one_rl zero_le_one (pow_pos (step_pos n) _).le) positive.le
       _ = share * eval q n := by rw [eval]; ring
+  · rcases Prod.Lex.lt_iff.1 rest with h_halves | ⟨h_halves, h_logs⟩
+    · filter_upwards [log_below_root p.logs positive, eventually_ge_atTop 2] with n below large
+      have root : 1 ≤ √n := Real.one_le_sqrt.2 (by linarith)
+      have log := one_le_logb large
+      have grown : √n ^ (p.halves + 1) ≤ √n ^ q.halves := pow_le_pow_right₀ root h_halves
+      have one : 1 ≤ Real.logb 2 n ^ q.logs := one_le_pow₀ log
+      have exp_eq : p.exp = q.exp := h_exp
+      calc eval p n = step n ^ q.exp * (√n ^ p.halves * Real.logb 2 n ^ p.logs) := by
+            rw [eval, exp_eq]; ring
+        _ ≤ step n ^ q.exp * (√n ^ p.halves * (share * √n)) :=
+            mul_le_mul_of_nonneg_left
+              (mul_le_mul_of_nonneg_left below (by positivity)) (pow_pos (step_pos n) _).le
+        _ = share * (step n ^ q.exp * (√n ^ (p.halves + 1) * 1)) := by ring
+        _ ≤ share * (step n ^ q.exp * (√n ^ q.halves * Real.logb 2 n ^ q.logs)) :=
+            mul_le_mul_of_nonneg_left
+              (mul_le_mul_of_nonneg_left
+                (mul_le_mul grown one zero_le_one (by positivity))
+                (pow_pos (step_pos n) _).le)
+              positive.le
+        _ = share * eval q n := by rw [eval]; ring
+    · have grows := (Real.tendsto_logb_atTop one_lt_two).eventually_ge_atTop (1 / share)
+      filter_upwards [grows, eventually_ge_atTop 2] with n much large
+      have log := one_le_logb large
+      have more : Real.logb 2 n ^ (p.logs + 1) ≤ Real.logb 2 n ^ q.logs :=
+        pow_le_pow_right₀ log h_logs
+      have most : 1 ≤ share * Real.logb 2 n := by
+        rwa [div_le_iff₀ positive, mul_comm] at much
+      have exp_eq : p.exp = q.exp := h_exp
+      have halves_eq : p.halves = q.halves := h_halves
+      calc eval p n = step n ^ q.exp * √n ^ q.halves * (1 * Real.logb 2 n ^ p.logs) := by
+            rw [eval, exp_eq, halves_eq, one_mul]
+        _ ≤ step n ^ q.exp * √n ^ q.halves *
+              (share * Real.logb 2 n * Real.logb 2 n ^ p.logs) := by
+            have h1 : 0 ≤ step n ^ q.exp * √n ^ q.halves :=
+              mul_nonneg (pow_pos (step_pos n) _).le (by positivity)
+            exact mul_le_mul_of_nonneg_left
+              (mul_le_mul_of_nonneg_right most (by positivity)) h1
+        _ = step n ^ q.exp * √n ^ q.halves * (share * Real.logb 2 n ^ (p.logs + 1)) := by ring
+        _ ≤ step n ^ q.exp * √n ^ q.halves * (share * Real.logb 2 n ^ q.logs) := by
+            have h1 : 0 ≤ step n ^ q.exp * √n ^ q.halves :=
+              mul_nonneg (pow_pos (step_pos n) _).le (by positivity)
+            exact mul_le_mul_of_nonneg_left
+              (mul_le_mul_of_nonneg_left more positive.le) h1
+        _ = share * eval q n := by rw [eval]; ring
 
 theorem eval_le {p q : Power} (most : p ≤ q) : ∀ᶠ n : ℝ in atTop, eval p n ≤ eval q n := by
   rcases most.eq_or_lt with rfl | less

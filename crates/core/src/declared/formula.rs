@@ -121,12 +121,19 @@ impl Part {
         if !from.eat("^") {
             return Ok(base);
         }
+        let plain = base.plain()?;
+        if !from.is_at_digit()
+            && let Some(constant) = constant_of(&plain)
+        {
+            let exponent = Self::atom(from)?.plain()?;
+            return Ok(Cost::exp(constant, &exponent)?.into());
+        }
         let digits = from.take(|c| c.is_ascii_digit());
         // Past 16 no measurement tells one power from the next, and the terms of a sum's power
         // grow in number with it.
         let exponent = digits.parse().ok().filter(|exponent| *exponent <= 16);
         let exponent = exponent.ok_or_else(|| from.expected("a whole number up to 16"))?;
-        Ok(base.plain()?.powi(exponent).into())
+        Ok(plain.powi(exponent).into())
     }
 
     fn atom(from: &mut Reader<'_>) -> Result<Self, ParseError> {
@@ -403,6 +410,16 @@ impl Formula {
             let given = given.collect::<Result<Vec<_>, _>>()?;
             Ok(sum + call.times.eval(input)? * cost_of(call, &given)?)
         })
+    }
+}
+
+/// The constant value of `cost` if it has no growing terms, otherwise `None`.
+fn constant_of(cost: &Cost) -> Option<f64> {
+    let mut terms = cost.terms();
+    match (terms.next(), terms.next()) {
+        (None, _) => Some(0.0),
+        (Some((term, by)), None) if term.is_one() => Some(by),
+        _ => None,
     }
 }
 

@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import sys
 import tracemalloc
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from contextlib import contextmanager
+from typing import Any
 
 _active_metrics: dict[str, int] | None = None
+_states: set[Hashable] = set()
 _GHOST_DISABLED = (not __debug__) or os.environ.get("LANDAULET_GHOST") == "1"
 
 
@@ -38,6 +40,33 @@ def record(metric: str, value: int) -> None:
     """
     if is_counting() and _active_metrics is not None:
         _active_metrics[metric] = _active_metrics.get(metric, 0) + int(value)
+
+
+def state(*key: Hashable) -> None:
+    """Says that the function got to the state ``key`` of the problem it solves: what a call of a
+    recursion is given, as ``state(i, j)``.
+
+    ``landaulet measure --backend driver`` sets how often that happens (``calls``) against how many
+    different states there are (``states``), and says so where the same is solved again and again.
+    Say it first thing in the call, before a result kept is looked up. Leave out of the key what
+    does not change the result. Each call that is measured starts without any states.
+    """
+    if not is_counting():
+        return
+    record("calls", 1)
+    if key not in _states:
+        _states.add(key)
+        record("states", 1)
+
+
+def without_states(call: Callable[..., Any]) -> Callable[..., Any]:
+    """``call``, each time started without any states."""
+
+    def alone(*arguments: Any) -> None:
+        _states.clear()
+        call(*arguments)
+
+    return alone
 
 
 @contextmanager

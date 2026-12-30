@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use serde::Deserialize;
 
+use crate::report::OVERLAP_ADVICE;
 use crate::report::svg::{escape, plot};
 
 const STYLE: &str = r"
@@ -67,8 +68,15 @@ struct FunctionDoc {
     cases: Vec<CaseDoc>,
     #[serde(default)]
     limits: Vec<LimitDoc>,
+    overlap: Option<OverlapDoc>,
     #[serde(default)]
     advice: Vec<AdviceDoc>,
+}
+
+#[derive(Deserialize)]
+struct OverlapDoc {
+    calls: Option<String>,
+    states: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -210,6 +218,7 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         write_case(out, case, base_case);
     }
     write_limits(out, &function.limits);
+    write_overlap(out, function.overlap.as_ref());
     write_advice(out, &function.advice);
     out.push_str("</section>\n");
 }
@@ -321,6 +330,19 @@ fn write_limits(out: &mut String, limits: &[LimitDoc]) {
         );
     }
     out.push_str("  </tbody></table>\n");
+}
+
+fn write_overlap(out: &mut String, overlap: Option<&OverlapDoc>) {
+    let orders = overlap.and_then(|it| it.calls.as_ref().zip(it.states.as_ref()));
+    if let Some((calls, states)) = orders {
+        _ = writeln!(
+            out,
+            "  <h3>Overlapping subproblems</h3>\n  <p><code>{}</code> calls for <code>{}</code> \
+             states: {OVERLAP_ADVICE}</p>",
+            escape(calls),
+            escape(states),
+        );
+    }
 }
 
 fn write_advice(out: &mut String, advice: &[AdviceDoc]) {

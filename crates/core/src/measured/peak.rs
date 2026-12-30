@@ -1,7 +1,8 @@
 //! Telling a single dear size from growth.
 
-use super::fit::{Fit, explore};
+use super::fit::Fit;
 use super::line::{Line, PEAK};
+use super::piece::{Piece, pieces};
 use super::point::Point;
 
 /// Splits off the peaks: measurements at a single size that cost more than those right before and
@@ -26,11 +27,13 @@ pub fn peaks(points: &[Point]) -> (Vec<Point>, Vec<Point>) {
     (usual, peaks)
 }
 
-/// Whether a formula that the measurements follow costs about as much at one more.
+/// Whether a formula that the largest of the measurements follow costs about as much at one more.
 fn leads_to(points: &[Point], next: &Point) -> bool {
     let reaches = |fit: &Fit| {
         let cost = fit.cost().eval(next.sizes());
         cost.is_ok_and(|cost| next.cost() <= cost * PEAK)
     };
-    explore(points).is_ok_and(|shape| shape.allowed().iter().any(reaches))
+    let pieces = pieces(points).unwrap_or_default();
+    let largest = pieces.last().map(Piece::shape);
+    largest.is_some_and(|shape| shape.allowed().iter().any(reaches))
 }

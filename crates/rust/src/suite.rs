@@ -126,7 +126,7 @@ mod tests {
     use landaulet_core::Case;
     use landaulet_protocol::{Counted, Description, Part, Run};
 
-    use crate::{Bench, Declared, Points, Suite, record};
+    use crate::{Bench, Declared, Points, Suite, record, state};
 
     #[test]
     fn describes_batch_marker_and_runs_batch() {
@@ -200,5 +200,33 @@ mod tests {
         assert_eq!(counted.instructions(), 3);
         assert_eq!(counted.metric("queries"), Some(3));
         assert_eq!(counted.metric("message_bytes"), Some(192));
+    }
+
+    #[test]
+    fn counts_the_states_of_each_call_by_themselves() {
+        let suite = Suite::default().with(
+            Bench::new(
+                Declared::new("walk", "1"),
+                Points::at("n", [3.0]),
+                |sizes| sizes.count("n"),
+            )
+            .fresh(|_| state("readied"))
+            .run(|n| {
+                for step in 0..*n {
+                    state(step);
+                    state(step);
+                }
+                // Another type of key is another state.
+                state((0_u8, 'a'));
+            }),
+        );
+        let count = |part: &str| -> Counted {
+            let args = ["count", "walk", "average", part, "2", "n=3"].map(str::to_owned);
+            serde_json::from_str(&suite.answer(&args).unwrap_or_default()).unwrap_or_default()
+        };
+        let (work, fresh) = (count("work"), count("fresh"));
+        let of = |name| (work.metric(name), fresh.metric(name));
+        assert_eq!(of("calls"), (Some(16), Some(2)));
+        assert_eq!(of("states"), (Some(10), Some(2)));
     }
 }

@@ -2,14 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use landaulet_core::Declaration;
+use landaulet_core::{Declaration, Metric};
 use landaulet_protocol::{Description, Function};
 
 use crate::advice::advisor::Advisor;
 use crate::args::{File, Format, Measure};
 use crate::finding::Finding;
 use crate::finding::limits::Limit;
+use crate::finding::overlap::Overlap;
 use crate::known::Known;
+use crate::measured::count::Backend;
 use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
 use crate::report::Checked;
@@ -27,7 +29,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     }
     let advisor = Advisor::of_language(description.language())?;
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
-    let metrics = requested_metrics(&measure.metrics, &functions);
+    let metrics = requested_metrics(measure, &functions);
     let counting = driver.counting(
         &description,
         measure.before,
@@ -52,6 +54,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let metrics = known.find_metrics(declaration, &measured)?;
+        let overlap = Overlap::of(&metrics);
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
         let advised = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
@@ -65,6 +68,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             declaration: declaration.clone(),
             findings,
             metrics,
+            overlap,
             recurring,
             limits,
             advised,
@@ -90,12 +94,17 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     Ok(outcome)
 }
 
-/// Extra Callgrind metrics requested on the CLI or declared by any measured function.
+/// Extra metrics requested on the CLI or declared by any measured function, and the states that a
+/// driver may count unasked.
 fn requested_metrics(
-    base: &measured::count::Metrics,
+    measure: &Measure,
     functions: &[(&Function, Declaration)],
 ) -> measured::count::Metrics {
-    let mut metrics = base.clone();
+    let mut metrics = measure.metrics.clone();
+    if measure.backend == Backend::Driver {
+        metrics.insert(Metric::Calls);
+        metrics.insert(Metric::States);
+    }
     for (_, declaration) in functions {
         for (metric, _) in declaration.metrics() {
             metrics.insert(metric.clone());

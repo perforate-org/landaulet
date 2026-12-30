@@ -27,11 +27,11 @@ impl Metrics {
         self.0.insert(metric);
     }
 
-    /// Whether any custom (driver-only) metric is enabled.
-    pub(crate) fn has_custom(&self) -> bool {
+    /// The first enabled metric that only the driver itself can count.
+    pub(crate) fn driver_only(&self) -> Option<&Metric> {
         self.0
             .iter()
-            .any(|metric| matches!(metric, Metric::Custom(_)))
+            .find(|metric| matches!(metric, Metric::Calls | Metric::States | Metric::Custom(_)))
     }
 
     /// Whether any extra Callgrind simulation metric is enabled.

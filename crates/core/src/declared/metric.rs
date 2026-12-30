@@ -18,6 +18,11 @@ pub enum Metric {
     Space,
     /// Heap allocation count.
     Allocs,
+    /// How often the function got to a state of the problem it solves, as each call of a recursion
+    /// does.
+    Calls,
+    /// How many different states those were.
+    States,
     /// Any user-defined deterministic domain metric (e.g. `message_bytes`, `queries`, `pages_read`).
     Custom(String),
 }
@@ -33,6 +38,8 @@ impl Metric {
             "mispredicts" => Some(Self::Mispredicts),
             "space" => Some(Self::Space),
             "allocs" => Some(Self::Allocs),
+            "calls" => Some(Self::Calls),
+            "states" => Some(Self::States),
             _ => None,
         }
     }
@@ -61,6 +68,8 @@ impl Metric {
             Self::Mispredicts => "mispredicts",
             Self::Space => "space",
             Self::Allocs => "allocs",
+            Self::Calls => "calls",
+            Self::States => "states",
             Self::Custom(name) => name.as_str(),
         }
     }

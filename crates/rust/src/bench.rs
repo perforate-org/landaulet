@@ -7,6 +7,7 @@ use landaulet_core::Case;
 use landaulet_protocol::{Function, Part, Row};
 
 use crate::declared::Declared;
+use crate::metrics::forget_states;
 use crate::points::{Points, Sizes};
 
 type Build<I> = Box<dyn Fn(&Sizes) -> I>;
@@ -133,6 +134,7 @@ impl<I, R, F: Fn(&mut I) -> R> Task<I, F> {
     fn rounds(&self, input: &mut I, run: &landaulet_protocol::Run) {
         for _ in 0..run.rounds() {
             (self.bench.fresh)(input);
+            forget_states();
             match run.part() {
                 Part::Fresh => {
                     black_box(&mut *input);

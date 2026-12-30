@@ -342,7 +342,12 @@ fn growth_up_to_the_largest_size_is_no_peak() {
             .collect()
     };
     let small = [6, 8, 10, 12, 14, 16, 17];
-    for text in ["2 * n^2 + 1", "85 * 1.618^n + 173", "2^n + 1000"] {
+    for text in [
+        "2 * n^2 + 1",
+        "n^2 + 2 * n",
+        "85 * 1.618^n + 173",
+        "2^n + 1000",
+    ] {
         assert_eq!(peaks(&points(text, &small)).1, [], "{text}");
     }
     // Far above what the others lead up to, it is one still.

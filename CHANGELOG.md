@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Go driver & stdlib costs**: Added zero-dependency `go/` driver with `GOMAXPROCS(1)` / GC control, `Record()` / `TrackAlloc()`, `GODEBUG=asyncpreemptoff=1` for Callgrind compatibility, `go/examples/std/main.go`, `crates/cli/costs/go.json`, and `crates/cli/advice/go.json` (#31).
 - **WebAssembly basic-block fuel driver**: Added zero-dependency `wasm/` basic-block fuel instrumenter and driver (`counter: "wasm-fuel"`) with runnable `.wasm` examples and Node.js tests (#32).
 - **Zero-overhead ghost mode**: Added compile-time / zero-overhead ghost code erasure (`landaulet::ghost!` under `default-features = false` in Rust, `-DLANDAULET_GHOST` in C/C++, `-tags landaulet_ghost` in Go, and `ghost()` / `-O` / `LANDAULET_GHOST=1` in Python) (#33).
+- **Exponential and branching-factor models**: Added `b^n` and `n * b^n` to formulas, order comparison, curve fitting and the Lean proofs (#36).
+- **Overlapping subproblems**: Added `landaulet::state(key)` in Rust and `state(*key)` in Python, the metrics `calls` and `states`, and a diagnosis in text, JSON, SARIF and HTML of functions that solve the same subproblems again, for `--backend driver`.
+
+### Fixed
+
+- **Growth taken for a peak**: The largest size measured is no longer reported as "dearer at single sizes" where the growth up to it explains its cost, as among small sizes or with exponential growth.
 
 ### Changed
 

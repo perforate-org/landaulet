@@ -270,6 +270,10 @@ fibonacci
 - The state is what the result depends on. What is left in it beside that hides what is the same.
 - Give it sizes in even steps, as 6, 8 ... 18, where it may grow exponentially: few doubled sizes do not
   settle that.
+- Where each state asks for ever more others, as the best way to cut a rod does, this is said even if
+  all results are kept. Say `landaulet::record("solved", 1)` after a kept result is looked up, and set
+  `--metric solved` against `states`: they are the same if nothing is solved again.
+- [How often it is right](crates/cli/tests/signatures.md), next to a threshold on a single input.
 - This fails no check. Declare `calls: n^2` to have one fail when a key goes wrong.
 
 ### Searching in vain

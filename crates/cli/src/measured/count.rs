@@ -71,10 +71,17 @@ impl Driver {
         Self { program, arguments }
     }
 
+    /// A process command ready to invoke the driver with extra subcommand arguments.
+    pub(crate) fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.arguments);
+        command
+    }
+
     /// The functions it holds.
     pub(crate) fn describe(&self) -> Result<Description, Failure> {
-        let output = Command::new(&self.program)
-            .args(&self.arguments)
+        let output = self
+            .command()
             .arg("describe")
             .output()
             .map_err(|error| format!("`{}` does not start: {error}", self.program))?;

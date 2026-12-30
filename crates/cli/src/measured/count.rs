@@ -17,7 +17,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use landaulet_core::{Case, Metric, Point, Sizes};
-use landaulet_protocol::{Description, Function, Part, Run};
+use landaulet_protocol::{Counted, Description, Function, Part, Run};
 
 use crate::Failure;
 use events::Counts;
@@ -33,6 +33,26 @@ pub(crate) use past::Before;
 const COPYING: &str = "glibc.cpu.x86_rep_movsb_threshold=0x7fffffffffff:\
     glibc.cpu.x86_rep_stosb_threshold=0x7fffffffffff:\
     glibc.cpu.x86_non_temporal_threshold=0x0fffffffffffffff";
+
+/// How driver runs are counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Backend {
+    /// Counts native machine instructions (and cache/branch/DHAT metrics) with Valgrind.
+    #[default]
+    Valgrind,
+    /// Uses the driver's own deterministic `count` subcommand (e.g. Python bytecode or Wasm fuel).
+    Driver,
+}
+
+impl Backend {
+    pub(crate) fn read(text: &str) -> Option<Self> {
+        match text {
+            "valgrind" => Some(Self::Valgrind),
+            "driver" => Some(Self::Driver),
+            _ => None,
+        }
+    }
+}
 
 /// How driver runs are isolated under Valgrind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,6 +78,7 @@ pub(crate) struct Driver {
 pub(crate) struct Counting<'a> {
     driver: &'a Driver,
     past: Past,
+    backend: Backend,
     /// Optional Callgrind `--dump-before` symbol advertised by the driver for `batch` mode.
     batch_marker: Option<String>,
     /// Extra deterministic metrics (Callgrind cache/branch and DHAT heap) requested.
@@ -99,22 +120,30 @@ impl Driver {
         description: &Description,
         before: Before,
         isolation: Isolation,
+        backend: Backend,
         metrics: Metrics,
     ) -> Result<Counting<'_>, Failure> {
+        if backend == Backend::Driver && description.counter().is_none() {
+            return Err(format!(
+                "`{}` does not advertise a self-counting `counter` backend",
+                self.program
+            )
+            .into());
+        }
         let words = [&self.program].into_iter().chain(&self.arguments);
         let words: Vec<_> = words.cloned().collect();
         let sources: Vec<PathBuf> = description.sources().map(PathBuf::from).collect();
-        let use_batch = match isolation {
-            Isolation::Auto => !sources.is_empty(),
-            Isolation::Batch => true,
-            Isolation::PerRun => false,
+        let use_batch = match (backend, isolation) {
+            (Backend::Driver, _) | (_, Isolation::PerRun) => false,
+            (Backend::Valgrind, Isolation::Auto) => !sources.is_empty(),
+            (Backend::Valgrind, Isolation::Batch) => true,
         };
         let batch_marker = use_batch
             .then(|| description.batch_marker().map(str::to_owned))
             .flatten();
-        // When extra Callgrind cache/branch metrics are requested, measure anew so the extra
-        // counters are collected rather than served from the instruction-only cache.
-        let past_before = if metrics.has_callgrind() {
+        // When extra Callgrind cache/branch metrics or a self-counting driver backend is used,
+        // measure anew rather than serving from the Valgrind instruction-only cache.
+        let past_before = if backend == Backend::Driver || metrics.has_callgrind() {
             Before::Forgotten
         } else {
             before
@@ -122,6 +151,7 @@ impl Driver {
         Ok(Counting {
             driver: self,
             past: Past::open(&words, sources, past_before)?,
+            backend,
             batch_marker,
             metrics,
             counted: Mutex::default(),
@@ -166,36 +196,40 @@ impl Counting<'_> {
 
     /// Keeps what was counted for the next time.
     pub(crate) fn keep(&self) -> std::io::Result<()> {
-        if self.metrics.has_callgrind() {
+        if self.backend == Backend::Driver || self.metrics.has_callgrind() {
             return Ok(());
         }
         self.past.close()
     }
 
-    /// Collects per-call points for every enabled Callgrind and DHAT metric at `average` sizes.
+    /// Collects per-call points for every enabled Callgrind, DHAT, or driver-reported metric.
     pub(crate) fn metric_points(
         &self,
         function: &Function,
         average: &[Point],
     ) -> Result<BTreeMap<Metric, Vec<Point>>, String> {
-        let mut by_metric = self.callgrind_metric_points(function, average);
-        if self.metrics.has_dhat() && !average.is_empty() {
+        let mut by_metric = self.collected_metric_points(function, average);
+        if self.backend == Backend::Valgrind && self.metrics.has_dhat() && !average.is_empty() {
             self.collect_dhat_points(function, average, &mut by_metric)?;
         }
         Ok(by_metric)
     }
 
-    fn callgrind_metric_points(
+    fn collected_metric_points(
         &self,
         function: &Function,
         average: &[Point],
     ) -> BTreeMap<Metric, Vec<Point>> {
-        if !self.metrics.has_callgrind() {
+        let enabled: Vec<Metric> = match self.backend {
+            Backend::Valgrind => self.metrics.callgrind_iter().collect(),
+            Backend::Driver => self.metrics.iter().collect(),
+        };
+        if enabled.is_empty() {
             return BTreeMap::new();
         }
         let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
         let mut by_metric = BTreeMap::new();
-        for metric in self.metrics.callgrind_iter() {
+        for metric in enabled {
             let mut points = Vec::new();
             for point in average {
                 let job = Job::Call(function, Case::Average, point.sizes().clone());
@@ -261,6 +295,32 @@ impl Counting<'_> {
     }
 
     fn count_anew(&self, function: &str, run: &[String]) -> Result<Counts, String> {
+        match self.backend {
+            Backend::Valgrind => self.count_valgrind(function, run),
+            Backend::Driver => self.count_driver(run),
+        }
+    }
+
+    fn count_driver(&self, run: &[String]) -> Result<Counts, String> {
+        let args = run.get(1..).unwrap_or_default();
+        let output = self
+            .driver
+            .command()
+            .arg("count")
+            .args(args)
+            .env("PYTHONHASHSEED", "0")
+            .output()
+            .map_err(|error| format!("`{}` does not start: {error}", self.driver.program))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("`count {}` failed: {said}", args.join(" ")));
+        }
+        let counted: Counted = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("`count {}`: {error}", args.join(" ")))?;
+        Ok(Counts::from_counted(&counted))
+    }
+
+    fn count_valgrind(&self, function: &str, run: &[String]) -> Result<Counts, String> {
         let written = self.past.wants_trace().then(Written::new);
         let to = written
             .as_ref()

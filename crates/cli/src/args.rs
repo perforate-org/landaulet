@@ -7,7 +7,7 @@ use landaulet_core::Metric;
 use crate::Failure;
 use crate::advice::guesser::Guesser;
 use crate::measured::cargo::{CargoTarget, TargetKind};
-use crate::measured::count::{Before, Driver, Isolation, Metrics};
+use crate::measured::count::{Backend, Before, Driver, Isolation, Metrics};
 
 const USAGE: &str = "usage:
   landaulet measure [OPTIONS] -- DRIVER [ARGUMENT ...]
@@ -24,6 +24,7 @@ measure       counts the instructions of the driver's functions with Valgrind, a
   --guess COMMAND  runs COMMAND to learn which known problem a function solves whose name does not
                    tell. It is given the function's code: see the README
   --format FORMAT  writes the result as `text` (default), `json` or `sarif`
+  --backend NAME   counting backend: `valgrind` (default) or `driver` (driver's own `count` command)
   --metric NAME    also measures a metric (`l1_misses`, `ll_misses`, `branches`, `mispredicts`,
                    `space`, `allocs`); repeatable
   --anew           counts again what did not change since it was counted
@@ -98,6 +99,7 @@ pub(crate) struct Measure {
     pub(crate) guesser: Option<Guesser>,
     pub(crate) before: Before,
     pub(crate) isolation: Isolation,
+    pub(crate) backend: Backend,
     pub(crate) metrics: Metrics,
     pub(crate) format: Format,
 }
@@ -219,6 +221,7 @@ impl Measure {
             guesser: None,
             before: Before::Used,
             isolation: Isolation::Auto,
+            backend: Backend::Valgrind,
             metrics: Metrics::default(),
             format: Format::Text,
         };
@@ -259,6 +262,7 @@ impl Measure {
             "--only" => self.only = Some(value),
             "--guess" => self.guesser = Some(Guesser::new(&value).ok_or(USAGE)?),
             "--format" => self.format = Format::read(&value).ok_or(USAGE)?,
+            "--backend" => self.backend = Backend::read(&value).ok_or(USAGE)?,
             "--metric" => {
                 let metric = Metric::parse(&value)
                     .filter(|metric| Metrics::is_supported(*metric))

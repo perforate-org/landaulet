@@ -74,6 +74,7 @@ pub(crate) fn check(driver: &Driver) -> Outcome {
         checks.push(check_run_average(driver, description));
         checks.push(check_run_extra_cases(driver, description));
         checks.push(check_batch(driver, description));
+        checks.push(check_count(driver, description));
     }
     checks.push(check_rejects_unknown_command(driver));
     checks.push(check_rejects_unknown_function(driver));
@@ -231,6 +232,36 @@ fn check_batch(driver: &Driver, description: &Description) -> Check {
     match run_batch_process(driver, &lines.join("\n")) {
         Ok(()) => Check::ok("batch", format!("marker={marker}")),
         Err(error) => Check::failed("batch", error),
+    }
+}
+
+fn check_count(driver: &Driver, description: &Description) -> Check {
+    let Some(counter) = description.counter() else {
+        return Check::skipped("count", "driver does not advertise counter");
+    };
+    let Some((function, point)) = first_function_and_point(description) else {
+        return Check::failed("count", "no function with input points found");
+    };
+    let run = Run::new(function.name(), Case::Average, Part::Work, 1, point);
+    let args = run.to_args();
+    let tail = args.get(1..).unwrap_or_default();
+    let output = match driver.command().arg("count").args(tail).output() {
+        Ok(output) => output,
+        Err(error) => return Check::failed("count", format!("failed to spawn count: {error}")),
+    };
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Check::failed(
+            "count",
+            format!("exit {} ({})", output.status, stderr.trim()),
+        );
+    }
+    match serde_json::from_slice::<landaulet_protocol::Counted>(&output.stdout) {
+        Ok(counted) => Check::ok(
+            "count",
+            format!("counter={counter}, instructions={}", counted.instructions()),
+        ),
+        Err(error) => Check::failed("count", format!("invalid Counted JSON: {error}")),
     }
 }
 

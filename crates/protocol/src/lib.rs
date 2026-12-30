@@ -51,6 +51,48 @@ pub struct Description {
     /// The symbol whose entry separates runs in a `batch` invocation, if the driver supports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     batch_marker: Option<String>,
+    /// Name of the driver's own deterministic `count` backend (e.g. `sys.monitoring`, `wasm-fuel`),
+    /// if the driver supports `driver count <run-args...>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counter: Option<String>,
+}
+
+/// Deterministic counts reported directly by a driver via `driver count <run-args...>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counted {
+    instructions: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    metrics: BTreeMap<String, u64>,
+}
+
+impl Counted {
+    /// A count of deterministic instructions (or bytecode steps / fuel units).
+    #[must_use]
+    pub fn new(instructions: u64) -> Self {
+        Self {
+            instructions,
+            metrics: BTreeMap::new(),
+        }
+    }
+
+    /// Attaches a named deterministic metric count (e.g. `"space"`, `"allocs"`).
+    #[must_use]
+    pub fn with_metric(mut self, name: impl Into<String>, value: u64) -> Self {
+        self.metrics.insert(name.into(), value);
+        self
+    }
+
+    /// The primary instruction (or step / fuel) count.
+    #[must_use]
+    pub fn instructions(&self) -> u64 {
+        self.instructions
+    }
+
+    /// A named deterministic metric count, if reported.
+    #[must_use]
+    pub fn metric(&self, name: &str) -> Option<u64> {
+        self.metrics.get(name).copied()
+    }
 }
 
 impl Description {
@@ -62,6 +104,7 @@ impl Description {
             functions,
             sources: Vec::new(),
             batch_marker: None,
+            counter: None,
         }
     }
 
@@ -76,6 +119,19 @@ impl Description {
     #[must_use]
     pub fn batch_marker(&self) -> Option<&str> {
         self.batch_marker.as_deref()
+    }
+
+    /// Advertises that this driver supports `driver count <run-args...>` using `name`.
+    #[must_use]
+    pub fn with_counter(mut self, name: impl Into<String>) -> Self {
+        self.counter = Some(name.into());
+        self
+    }
+
+    /// The driver's self-counting backend name, if it supports `driver count`.
+    #[must_use]
+    pub fn counter(&self) -> Option<&str> {
+        self.counter.as_deref()
     }
 
     /// The files whose change may change what a function costs, if the driver is more than its

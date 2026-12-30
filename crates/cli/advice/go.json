@@ -1,0 +1,33 @@
+[
+  {
+    "many": "m * slices.Contains(n)",
+    "instead": "n * map.set(n) + m * map.get(n)",
+    "how": "put the elements in a map once and look each up there",
+    "if": "all the calls search the same elements",
+    "bound": "expected"
+  },
+  {
+    "many": "m * slices.Contains(n)",
+    "instead": "slices.Sort(n) + m * slices.BinarySearch(n)",
+    "how": "sort the elements once and use slices.BinarySearch",
+    "if": "all the calls search the same elements, which have an order"
+  },
+  {
+    "many": "m * slices.Sort(n)",
+    "instead": "slices.Sort(n)",
+    "how": "sort once",
+    "if": "the elements are the same each time"
+  },
+  {
+    "many": "m * slices.Sort(n)",
+    "instead": "n * heap.Push(n) + m * heap.Push(n) + m * heap.Pop(n)",
+    "how": "keep the elements in a container/heap",
+    "if": "only the least or greatest is wanted each time"
+  },
+  {
+    "many": "m * slices.Clone(n)",
+    "instead": "slices.Clone(n)",
+    "how": "clone once, or share the slice",
+    "if": "nothing mutates the copies"
+  }
+]

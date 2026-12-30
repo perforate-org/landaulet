@@ -272,6 +272,42 @@ fibonacci
   settle that.
 - This fails no check. Declare `calls: n^2` to have one fail when a key goes wrong.
 
+### Searching in vain
+
+A search can say where a node begins and ends, first thing in each call, and where it found something:
+
+```rust
+fn search(board: &mut Board) {
+    let _node = landaulet::node(); // ends with the call
+    if board.is_solved() {
+        landaulet::useful();
+    }
+    // ...
+}
+```
+
+| | A node | A result |
+| --- | --- | --- |
+| Python | `with node():` | `useful()` |
+| C++ | `landaulet::Node node;` | `landaulet::useful();` |
+| C | `landaulet_node_enter();` ... `landaulet_node_leave();` | `landaulet_useful();` |
+| Go | `defer landaulet.Node()()` | `landaulet.Useful()` |
+| WebAssembly | imports `enterNode` and `leaveNode` | imports `useful` |
+
+`landaulet measure --backend driver` then counts the nodes (`nodes`) and those that led to a result
+(`live`), themselves or by a node within. Pruning can save the others and no more:
+
+```text
+everything
+  headroom  SEARCHES MOSTLY IN VAIN: O(2^n) nodes for O(n) nodes that led to a result, 99.9% led to none at n = 14
+            pruning can save at most the others: look for a tighter bound, an earlier check, or an order of choices that fails sooner
+```
+
+- What a result is, is yours to say: a solution, or one better than the best so far. A search for a
+  single solution can also do with fewer by stopping there.
+- It counts nodes, not what each costs.
+- This fails no check. Declare `nodes: 1.6^n` to have one fail when a bound stops working.
+
 ## Checking for changes
 
 ```sh

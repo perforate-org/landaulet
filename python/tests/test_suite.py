@@ -173,6 +173,29 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(count("work"), {"calls": 32, "states": 14})
         self.assertEqual(count("fresh"), {"calls": 2, "states": 2})
 
+    def test_nodes_on_the_way_to_a_result_are_live(self) -> None:
+        if not hasattr(sys, "monitoring"):
+            return
+        from landaulet import node, useful
+
+        @cost("2^n, nodes: 2^n", name="search")
+        def search(depth: int, wanted: int, at: int = 0) -> None:
+            with node():
+                if depth > 0:
+                    search(depth - 1, wanted, 2 * at)
+                    search(depth - 1, wanted, 2 * at + 1)
+                elif at == wanted:
+                    useful()
+
+        def nodes(wanted: int) -> dict[str, int]:
+            suite = Suite()
+            suite.add(Bench(search, Inputs(at("n", [3]), lambda n: (n, wanted)), rounds=2))
+            run = ["count", "search", "average", "work", "2", "n=3"]
+            return json.loads(suite.answer(run))["metrics"]
+
+        self.assertEqual(nodes(5), {"nodes": 30, "live": 8})
+        self.assertEqual(nodes(8), {"nodes": 30, "live": 0})
+
     def test_ghost_runs_only_during_count(self) -> None:
         if not hasattr(sys, "monitoring"):
             return

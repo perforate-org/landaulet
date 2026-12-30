@@ -42,8 +42,10 @@ __all__ = [
     "doubling",
     "from_parametrize",
     "from_pedantic",
+    "node",
     "parametrize_points",
     "state",
+    "useful",
 ]
 
 Sizes = dict[str, float]
@@ -238,7 +240,7 @@ class Bench:
     def count(self, case: str, part: str, rounds: int, sizes: Sizes) -> dict[str, Any]:
         arguments = self._build_input(case, sizes)
         gc.disable()
-        target = without_states(self._target(part, arguments))
+        target = each_alone(self._target(part, arguments))
         instructions, metrics = count_run(lambda: self._loop(target, rounds, arguments))
         payload: dict[str, Any] = {"instructions": instructions}
         if metrics:
@@ -341,10 +343,12 @@ from landaulet.adapters import (  # noqa: E402
 from landaulet.counter import (  # noqa: E402
     count_run,
     counter_name,
+    each_alone,
     ghost,
     is_counting,
+    node,
     record,
     state,
     track_memory,
-    without_states,
+    useful,
 )

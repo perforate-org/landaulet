@@ -63,10 +63,11 @@ func State[K comparable](key K) {
 	}
 }
 
-// forgetStates starts the next call without any states.
-func forgetStates() {
+// startCall starts the next call without any states or open nodes.
+func startCall() {
 	metricsMu.Lock()
 	states = nil
+	openNodes = nil
 	metricsMu.Unlock()
 }
 
@@ -99,6 +100,7 @@ func collectMetrics(action func()) map[string]uint64 {
 		metricsMu.Lock()
 		activeMetrics = previous
 		states = nil
+		openNodes = nil
 		metricsMu.Unlock()
 	}()
 	action()

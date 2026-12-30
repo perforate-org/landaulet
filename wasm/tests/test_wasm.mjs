@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildSuite } from "../examples/algo.mjs";
-import { Bench, Suite, at, instantiateWithFuel, record, state } from "../landaulet.mjs";
+import { Bench, Suite, at, enterNode, instantiateWithFuel, leaveNode, record, state, useful } from "../landaulet.mjs";
 import { concatBytes, encodeName, encodeSection } from "../leb128.mjs";
 
 test("describe advertises wasm language and wasm-fuel counter", () => {
@@ -93,4 +93,33 @@ test("state() counts calls and states for each call by itself, also from within 
   const count = (part) => JSON.parse(suite.answer(["count", "fibonacci", "average", part, "2", "n=5"])).metrics;
   assert.deepEqual(count("work"), { calls: 36, states: 18 });
   assert.deepEqual(count("fresh"), { calls: 2, states: 2 });
+});
+
+test("nodes on the way to a result are live", () => {
+  // Goes through a binary tree of which only the sixth leaf is a result.
+  const search = (depth, at) => {
+    enterNode();
+    if (depth > 0) {
+      search(depth - 1, 2 * at);
+      search(depth - 1, 2 * at + 1);
+    } else if (at === 5) {
+      useful();
+    }
+    leaveNode();
+  };
+  const suite = new Suite().with(
+    new Bench({
+      name: "search",
+      cost: "1, nodes: 2^n",
+      points: at("n", [3]),
+      build: ({ n }) => n,
+      work: (n) => {
+        search(n, 0);
+        // Without its end: the next call must not take it for its own.
+        enterNode();
+      },
+    }),
+  );
+  const counted = JSON.parse(suite.answer(["count", "search", "average", "work", "2", "n=3"]));
+  assert.deepEqual(counted.metrics, { nodes: 32, live: 8 });
 });

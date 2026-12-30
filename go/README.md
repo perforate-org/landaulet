@@ -27,6 +27,20 @@ func paths(i, j int) uint64 {
 }
 ```
 
+## Finding what is searched in vain
+
+A search can say where a node begins and ends, and where it found something. `landaulet measure --backend driver` then tells how much of it led to nothing ([README](../README.md#searching-in-vain)):
+
+```go
+func search(b *board) {
+	defer landaulet.Node()()
+	if b.isSolved() {
+		landaulet.Useful()
+	}
+	// ...
+}
+```
+
 ## Running driver tests
 
 ```sh

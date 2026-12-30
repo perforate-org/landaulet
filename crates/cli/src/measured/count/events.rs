@@ -29,9 +29,12 @@ impl Metrics {
 
     /// The first enabled metric that only the driver itself can count.
     pub(crate) fn driver_only(&self) -> Option<&Metric> {
-        self.0
-            .iter()
-            .find(|metric| matches!(metric, Metric::Calls | Metric::States | Metric::Custom(_)))
+        self.0.iter().find(|metric| {
+            matches!(
+                metric,
+                Metric::Calls | Metric::States | Metric::Nodes | Metric::Live | Metric::Custom(_)
+            )
+        })
     }
 
     /// Whether any extra Callgrind simulation metric is enabled.

@@ -9,6 +9,14 @@
 
 #define LANDAULET_MAX_METRICS 16
 
+static inline void *landaulet_allocated(void *ptr) {
+    if (ptr == NULL) {
+        fprintf(stderr, "landaulet: out of memory\n");
+        exit(1);
+    }
+    return ptr;
+}
+
 typedef struct {
     const char *names[LANDAULET_MAX_METRICS];
     uint64_t values[LANDAULET_MAX_METRICS];

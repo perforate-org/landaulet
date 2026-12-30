@@ -20,6 +20,17 @@ import { instantiateWithFuel, state } from "./landaulet.mjs";
 const mod = instantiateWithFuel(bytes, { landaulet: { state } });
 ```
 
+## Finding what is searched in vain
+
+A search can say where a node begins and ends, and where it found something. `landaulet measure --backend driver` then tells how much of it led to nothing ([README](../README.md#searching-in-vain)):
+
+```js
+import { enterNode, instantiateWithFuel, leaveNode, useful } from "./landaulet.mjs";
+
+// The module calls `leaveNode` on every way out.
+const mod = instantiateWithFuel(bytes, { landaulet: { enterNode, leaveNode, useful } });
+```
+
 ## Running driver tests
 
 ```sh

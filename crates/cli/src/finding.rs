@@ -1,8 +1,8 @@
 //! How what a function costs stands to what it declares.
 
 pub(crate) mod limits;
-pub(crate) mod overlap;
 pub(crate) mod recurring;
+pub(crate) mod signature;
 
 use landaulet_core::{
     Bound, Case, Class, Cost, Explained, Fit, Formula, Metric, Order, Piece, Point, Shape, Sizes,

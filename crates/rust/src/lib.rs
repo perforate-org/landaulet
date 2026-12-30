@@ -86,6 +86,8 @@ mod metrics;
 #[cfg(feature = "std")]
 mod points;
 #[cfg(feature = "std")]
+mod search;
+#[cfg(feature = "std")]
 mod suite;
 
 #[cfg(feature = "std")]
@@ -100,6 +102,8 @@ pub use landaulet_macros::of;
 pub use metrics::{is_counting, record, state};
 #[cfg(feature = "std")]
 pub use points::{Points, Sizes};
+#[cfg(feature = "std")]
+pub use search::{Node, node, useful};
 #[cfg(feature = "std")]
 pub use suite::Suite;
 
@@ -120,6 +124,25 @@ pub fn record(_metric: &str, _value: u64) {}
 #[cfg(not(feature = "std"))]
 #[inline]
 pub fn state<K: Eq + core::hash::Hash + 'static>(_key: K) {}
+
+/// A node of a search (nothing under `no_std`).
+#[cfg(not(feature = "std"))]
+#[derive(Debug)]
+#[must_use]
+#[non_exhaustive]
+pub struct Node;
+
+/// Says that a search got to a node (compiled away to a no-op under `no_std`).
+#[cfg(not(feature = "std"))]
+#[inline]
+pub const fn node() -> Node {
+    Node
+}
+
+/// Says that a search found a result (compiled away to a no-op under `no_std`).
+#[cfg(not(feature = "std"))]
+#[inline]
+pub const fn useful() {}
 
 /// Runs measurement-only ("ghost") code solely during `driver count` (`--backend driver`).
 ///

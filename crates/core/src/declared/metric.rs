@@ -23,6 +23,8 @@ pub enum Metric {
     Calls,
     /// How many different states those were.
     States,
+    /// How often a state was solved: the calls without those that only looked up its result.
+    Solved,
     /// How many nodes of a search the function visited.
     Nodes,
     /// How many of those led to a result, or are on the way to one that did.
@@ -44,6 +46,7 @@ impl Metric {
             "allocs" => Some(Self::Allocs),
             "calls" => Some(Self::Calls),
             "states" => Some(Self::States),
+            "solved" => Some(Self::Solved),
             "nodes" => Some(Self::Nodes),
             "live" => Some(Self::Live),
             _ => None,
@@ -76,6 +79,7 @@ impl Metric {
             Self::Allocs => "allocs",
             Self::Calls => "calls",
             Self::States => "states",
+            Self::Solved => "solved",
             Self::Nodes => "nodes",
             Self::Live => "live",
             Self::Custom(name) => name.as_str(),

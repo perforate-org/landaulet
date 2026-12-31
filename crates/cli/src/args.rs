@@ -27,7 +27,7 @@ measure       counts the instructions of the driver's functions with Valgrind, a
   --backend NAME   counting backend: `valgrind` (default) or `driver` (driver's own `count` command)
   --metric NAME    also measures a metric (`l1_misses`, `ll_misses`, `branches`, `mispredicts`,
                    `space`, `allocs`, and with `--backend driver` also `calls`, `states`,
-                   `nodes`, `live` and the driver's own); repeatable
+                   `solved`, `nodes`, `live` and the driver's own); repeatable
   --anew           counts again what did not change since it was counted
   --batch          measures several sizes per Valgrind process when the driver supports `batch`
   --no-batch       spawns a fresh Valgrind process for every run

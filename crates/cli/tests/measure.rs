@@ -517,7 +517,7 @@ fn solving_the_same_again_is_told_and_fails_nothing() {
     let output = subproblems(&["--only", "fibonacci"]);
     let said = said(&output);
     assert_eq!(output.status.code(), Some(0), "{said}");
-    let told = "SOLVES THE SAME AGAIN: O(1.618^n) calls for O(n) states";
+    let told = "SOLVES THE SAME AGAIN: O(1.618^n) solutions for O(n) states";
     assert!(said.contains(told), "{said}");
 }
 

@@ -4,7 +4,6 @@
 
 #![expect(clippy::unwrap_used, reason = "a test stops at the first surprise")]
 
-use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -20,8 +19,9 @@ const PRUNABLE: [&str; 4] = ["everything", "not_too_much", "too_much", "stray"];
 struct Comparison {
     driver: &'static str,
     signature: &'static str,
-    /// What counts all, and what those needed.
-    metrics: [&'static str; 2],
+    /// What counts all, in each way that the threshold is tried on, and what those needed.
+    all: &'static [&'static str],
+    needed: &'static str,
     /// Whether there is something to save, known without either of the two that are judged.
     truth: fn(&Value) -> ToSave,
 }
@@ -29,14 +29,16 @@ struct Comparison {
 const OVERLAP: Comparison = Comparison {
     driver: "subproblems",
     signature: "overlap",
-    metrics: ["calls", "states"],
-    truth: |function| ToSave::if_over(last(function, "solved"), last(function, "states")),
+    all: &["calls", "solved"],
+    needed: "states",
+    truth: |function| ToSave::if_over(times(function, "worked", "states"), 1.0),
 };
 
 const HEADROOM: Comparison = Comparison {
     driver: "searches",
     signature: "headroom",
-    metrics: ["nodes", "live"],
+    all: &["nodes"],
+    needed: "live",
     truth: |function| match field(function, "name").as_str() {
         Some(name) if PRUNABLE.contains(&name) => ToSave::Yes,
         _ => ToSave::No,
@@ -68,24 +70,22 @@ fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
     value.get(name).unwrap()
 }
 
-/// What a metric comes to at each input, from the smallest on.
-fn costs(function: &Value, metric: &str) -> Vec<f64> {
-    let metrics = field(function, "metrics").as_array().unwrap();
-    let found = metrics
-        .iter()
-        .find(|it| field(it, "metric") == metric)
-        .unwrap();
-    let points = found
-        .pointer("/parts/0/points")
-        .unwrap()
-        .as_array()
-        .unwrap();
-    let cost = |point: &Value| field(point, "cost").as_f64().unwrap();
-    points.iter().map(cost).collect()
-}
-
-fn last(function: &Value, metric: &str) -> f64 {
-    costs(function, metric).last().copied().unwrap()
+/// How many of the one metric there are for each of the other, at the largest input where both are
+/// told: a point off the formula is not among those of its part.
+fn times(function: &Value, metric: &str, other: &str) -> f64 {
+    let [metric, other] = [metric, other].map(|name| {
+        let mut metrics = field(function, "metrics").as_array().unwrap().iter();
+        let found = metrics.find(|it| field(it, "metric") == name).unwrap();
+        let points = found.pointer("/parts/0/points").unwrap();
+        points.as_array().unwrap()
+    });
+    let both = metric.iter().rev().find_map(|point| {
+        let sizes = field(point, "sizes");
+        let same = other.iter().find(|it| field(it, "sizes") == sizes)?;
+        Some([point, same].map(|it| field(it, "cost").as_f64().unwrap()))
+    });
+    let [metric, other] = both.unwrap();
+    metric / other
 }
 
 /// Whether what is `said` is the truth. None if nothing was settled.
@@ -104,47 +104,47 @@ impl Comparison {
         let driver = tool.parent().unwrap().join("examples").join(self.driver);
         let mut command = Command::new(tool);
         command.args(["measure", "--anew", "--backend", "driver"]);
-        command.args(["--metric", "solved", "--format", "json", "--"]);
+        command.args(["--metric", "worked", "--format", "json", "--"]);
         let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("signatures-cache");
         let output = command.arg(driver).env("XDG_CACHE_HOME", cache);
         let told: Value = serde_json::from_slice(&output.output().unwrap().stdout).unwrap();
         serde_json::from_value(field(&told, "functions").clone()).unwrap()
     }
 
+    /// The share of the largest input that could be saved, and whether it tells the truth.
+    fn share(&self, function: &Value, all: &str, truth: ToSave) -> String {
+        let share = 1.0 - times(function, self.needed, all);
+        let judged = judged(Some(ToSave::if_over(share, THRESHOLD)), truth);
+        format!(" {:.1}% | {judged} |", share * 100.0)
+    }
+
     fn row(&self, function: &Value) -> String {
-        let [all, needed] = self.metrics.map(|metric| costs(function, metric));
-        let counts = all.iter().zip(&needed);
-        let shares: Vec<_> = counts.map(|(all, needed)| 1.0 - needed / all).collect();
-        let (first, last) = (shares.first().unwrap(), shares.last().unwrap());
         let truth = (self.truth)(function);
-        let verdict = field(field(function, self.signature), "verdict")
-            .as_str()
-            .unwrap();
+        let shares = self.all.iter().map(|all| self.share(function, all, truth));
+        let verdict = field(field(function, self.signature), "verdict");
+        let verdict = verdict.as_str().unwrap();
         let said = match verdict {
             "overlapping" | "in_vain" => Some(ToSave::Yes),
             "bounded" => Some(ToSave::No),
             _ => None,
         };
         format!(
-            "| `{}` | {} | {:.1}% | {:.1}% | {} | {verdict} | {} |\n",
+            "| `{}` | {} |{} {verdict} | {} |\n",
             field(function, "name").as_str().unwrap(),
             truth.as_str(),
-            first * 100.0,
-            last * 100.0,
-            judged(Some(ToSave::if_over(*last, THRESHOLD)), truth),
+            shares.collect::<String>(),
             judged(said, truth),
         )
     }
 
     fn table(&self) -> String {
-        let mut table = "| Program | To save | Share, smallest input | Share, largest input \
-                         | Threshold | Verdict | Signature |\n\
-                         | --- | --- | --- | --- | --- | --- | --- |\n"
-            .to_owned();
-        for function in self.functions() {
-            write!(table, "{}", self.row(&function)).unwrap();
-        }
-        table
+        let shares = self.all.iter();
+        let shares = shares.map(|all| format!(" Share by `{all}` | Threshold |"));
+        let shares: String = shares.collect();
+        let rule = " --- |".repeat(4 + 2 * self.all.len());
+        let rows = self.functions();
+        let rows: String = rows.iter().map(|function| self.row(function)).collect();
+        format!("| Program | To save |{shares} Verdict | Signature |\n|{rule}\n{rows}")
     }
 }
 

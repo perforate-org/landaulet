@@ -96,8 +96,38 @@ void test_states_are_counted_for_each_call_by_itself() {
         suite.answer({"count", "fibonacci", "average", part, "2", "n=5"}, out, in);
         return out.str();
     };
-    assert(count("work") == "{\"instructions\":2,\"metrics\":{\"calls\":34,\"states\":16}}\n");
-    assert(count("fresh") == "{\"instructions\":0,\"metrics\":{\"calls\":2,\"states\":2}}\n");
+    assert(count("work") == "{\"instructions\":2,\"metrics\":{\"calls\":34,\"solved\":34,\"states\":16}}\n");
+    assert(count("fresh") == "{\"instructions\":0,\"metrics\":{\"calls\":2,\"solved\":2,\"states\":2}}\n");
+}
+
+std::uint64_t rods(std::uint64_t length, std::vector<std::uint64_t>& kept) {
+    landaulet::state(length);
+    if (kept[length] == 0) {
+        std::uint64_t found = 1;
+        for (std::uint64_t rest = 0; rest < length; ++rest) {
+            found += rods(rest, kept);
+        }
+        kept[length] = found;
+    }
+    return kept[length];
+}
+
+void test_a_result_looked_up_is_not_solved_again() {
+    landaulet::Suite suite;
+    suite.with(landaulet::Bench<std::uint64_t>(
+                   landaulet::Declared("rods", "1"),
+                   landaulet::Points::doubling("n", 6, 6),
+                   [](const landaulet::Sizes& s) { return s.count("n"); })
+                   .run([](std::uint64_t& n) {
+                       std::vector<std::uint64_t> kept(n + 1);
+                       auto found = rods(n, kept);
+                       landaulet::black_box(found);
+                   }));
+    std::ostringstream out;
+    std::istringstream in;
+    suite.answer({"count", "rods", "average", "work", "2", "n=6"}, out, in);
+    // Length 0 asks for none, and is solved each of the 6 times; the 6 others once.
+    assert(out.str().find("{\"calls\":44,\"solved\":24,\"states\":14}") != std::string::npos);
 }
 
 /// Goes through a binary tree of which only the sixth leaf is a result.
@@ -129,6 +159,7 @@ void test_nodes_on_the_way_to_a_result_are_live() {
 int main() {
     test_nodes_on_the_way_to_a_result_are_live();
     test_states_are_counted_for_each_call_by_itself();
+    test_a_result_looked_up_is_not_solved_again();
     test_points_doubling_and_product();
     test_describe_run_and_batch();
     std::cout << "cpp driver tests passed\n";

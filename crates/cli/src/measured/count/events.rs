@@ -32,7 +32,12 @@ impl Metrics {
         self.0.iter().find(|metric| {
             matches!(
                 metric,
-                Metric::Calls | Metric::States | Metric::Nodes | Metric::Live | Metric::Custom(_)
+                Metric::Calls
+                    | Metric::States
+                    | Metric::Solved
+                    | Metric::Nodes
+                    | Metric::Live
+                    | Metric::Custom(_)
             )
         })
     }

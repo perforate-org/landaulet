@@ -7,8 +7,8 @@ use landaulet_core::Case;
 use landaulet_protocol::{Function, Part, Row};
 
 use crate::declared::Declared;
-use crate::metrics::forget_states;
 use crate::points::{Points, Sizes};
+use crate::states::forget_states;
 
 type Build<I> = Box<dyn Fn(&Sizes) -> I>;
 

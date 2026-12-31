@@ -54,8 +54,8 @@ impl Table {
         if let Some(known) = self.kept.get(&(at, extra)) {
             return *known;
         }
-        // Against `states`, this tells whether any was solved again.
-        record("solved", 1);
+        // What `solved` has to find out by itself, but for states that ask for no other.
+        record("worked", 1);
         self.depth += 1;
         let found = solve(at, self);
         self.depth -= 1;

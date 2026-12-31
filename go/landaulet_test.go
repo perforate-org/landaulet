@@ -111,11 +111,44 @@ func TestStatesAreCountedForEachCallByItself(t *testing.T) {
 		// Another type of key is another state.
 		State([2]int{*n, 0})
 	}))
-	for part, want := range map[string][2]uint64{"work": {34, 16}, "fresh": {2, 2}} {
+	for part, want := range map[string][3]uint64{"work": {34, 16, 34}, "fresh": {2, 2, 2}} {
 		metrics := countedMetrics(t, suite, "fibonacci", "average", part, "2", "n=5")
-		if got := [2]uint64{metrics["calls"], metrics["states"]}; got != want {
-			t.Fatalf("%s: calls and states are %v, not %v", part, got, want)
+		if got := stateCounts(metrics); got != want {
+			t.Fatalf("%s: calls, states and solved are %v, not %v", part, got, want)
 		}
+	}
+}
+
+func stateCounts(metrics map[string]uint64) [3]uint64 {
+	return [3]uint64{metrics["calls"], metrics["states"], metrics["solved"]}
+}
+
+func rods(length int, kept map[int]int) int {
+	State(length)
+	if found, known := kept[length]; known {
+		return found
+	}
+	found := 1
+	for rest := range length {
+		found += rods(rest, kept)
+	}
+	kept[length] = found
+	return found
+}
+
+func TestAResultLookedUpIsNotSolvedAgain(t *testing.T) {
+	suite := &Suite{}
+	suite.With(NewBench(
+		Declared{Name: "rods", Cost: "1"},
+		Doubling("n", 6, 6),
+		func(s Sizes) int { return s.Count("n") },
+	).Run(func(n *int) {
+		BlackBox(rods(*n, map[int]int{}))
+	}))
+	// Length 0 asks for none, and is solved each of the 6 times; the 6 others once.
+	want := [3]uint64{44, 14, 24}
+	if got := stateCounts(countedMetrics(t, suite, "rods", "average", "work", "2", "n=6")); got != want {
+		t.Fatalf("calls, states and solved are %v, not %v", got, want)
 	}
 }
 

@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Costs that go up and down at random**: Where a cost depends on random values, `landaulet measure` no longer takes a formula that a few sizes follow by chance for a broken promise. All measurements together tell, and show many broken promises that were left unsettled before.
 - **`peaks`**: Its declaration in `examples/own.rs` said `n * log(n)` for the worst case too, where it looks for formulas and costs as much as `pieces`. It now says so, and is measured there.
 - **Batch measurement of Rust drivers**: the first run in each process was counted with what the driver readies only once, up to some 400 instructions.
 - **Growth taken for a peak**: The largest size measured is no longer reported as "dearer at single sizes" where the growth up to it explains its cost, as among small sizes or with exponential growth.

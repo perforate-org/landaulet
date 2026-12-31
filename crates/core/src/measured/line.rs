@@ -31,6 +31,35 @@ impl<'a> Line<'a> {
         })
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The measurements, the smallest input first.
+    pub(crate) fn sorted(&self, points: &[Point]) -> Vec<Point> {
+        let mut points = points.to_vec();
+        points.sort_by(|a, b| self.size(a.sizes()).total_cmp(&self.size(b.sizes())));
+        points
+    }
+
+    /// How far each measurement is from the line between those beside it, by doubling sizes and
+    /// costs, as a share of the cost.
+    pub(crate) fn misses(&self) -> impl Iterator<Item = f64> {
+        let at = |(size, cost): (f64, f64)| (size.max(1.0).ln(), cost.max(1.0).ln());
+        self.points.windows(3).filter_map(move |around| {
+            let [before, here, after] = *around else {
+                return None;
+            };
+            let ((low, before), (size, cost), (high, after)) = (at(before), at(here), at(after));
+            let share = if high > low {
+                (size - low) / (high - low)
+            } else {
+                0.5
+            };
+            Some((cost - before - (after - before) * share).abs())
+        })
+    }
+
     pub(crate) fn size(&self, sizes: &Sizes) -> f64 {
         sizes.get(&self.name).unwrap_or_default()
     }
@@ -131,7 +160,7 @@ impl<'a> Line<'a> {
     }
 
     /// Whether an input is in the larger half of the range, by doubling sizes.
-    fn is_large(&self, point: &Point) -> bool {
+    pub(crate) fn is_large(&self, point: &Point) -> bool {
         let least = self.points.first().map_or(0.0, |(size, _)| *size);
         self.size(point.sizes()) > (least * self.largest()).sqrt()
     }

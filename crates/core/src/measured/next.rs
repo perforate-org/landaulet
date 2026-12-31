@@ -4,11 +4,13 @@ use super::line::Line;
 use super::peak::peaks;
 use super::piece::{Piece, pieces, settled};
 use super::point::Point;
+use super::scatter;
 use crate::sizes::{MissingSize, Sizes};
 
 /// Where to measure next to learn where the growth changes and how the cost grows between: sizes
 /// halfway between two of those measured, and first those right beside a size that costs more than
-/// the ones around it. None once each part has a formula and the parts meet. The [`peaks`] do not
+/// the ones around it. None once each part has a formula and the parts meet, unless a few
+/// measurements follow one only loosely. The [`peaks`] do not
 /// count for the formulas.
 ///
 /// Only an input with one size that differs, always a whole number, can be measured between.
@@ -27,7 +29,10 @@ pub fn between(points: &[Point]) -> Result<Vec<Sizes>, MissingSize> {
         return Ok(bumps);
     }
     let pieces = pieces(&usual)?;
-    if settled(&pieces) {
+    // A few that go up and down follow some formula about as closely.
+    let few = usual.len() < scatter::FEWEST;
+    let is_loose = few && settled(&pieces) && pieces.iter().any(Piece::is_loose);
+    if settled(&pieces) && !is_loose {
         return Ok(Vec::new());
     }
     let mut wanted = Vec::new();
@@ -41,7 +46,7 @@ pub fn between(points: &[Point]) -> Result<Vec<Sizes>, MissingSize> {
         };
         let middle = middle.floor();
         let known = pieces.iter().any(|piece| piece.follows(&line, low, high));
-        if !known && low < middle && middle < high {
+        if (is_loose || !known) && low < middle && middle < high {
             wanted.push(line.at(middle));
         }
     }

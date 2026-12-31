@@ -53,6 +53,21 @@ fn a_function_that_grows_faster_than_declared_fails() {
 }
 
 #[test]
+fn a_cost_that_depends_on_random_values_exceeds_only_what_it_outgrows() {
+    let output = landaulet_on("fluctuating", &["--batch"]);
+    let said = said(&output);
+    let faster = said.split("GROWS FASTER");
+    let names = |part: &str| {
+        let mut lines = part.lines().filter(|line| !line.starts_with(' '));
+        lines.next_back().unwrap_or_default().to_owned()
+    };
+    let broken: Vec<_> = faster.map(names).collect();
+    assert_eq!(broken.len(), 2, "{said}");
+    assert_eq!(broken[0], "liar_insertion", "{said}");
+    assert_eq!(output.status.code(), Some(1), "{said}");
+}
+
+#[test]
 fn a_caller_is_set_against_what_it_calls() {
     let said = &*OF_ALL;
     let place = |name: &str| said.lines().position(|line| line == name).unwrap();

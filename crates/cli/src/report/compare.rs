@@ -237,6 +237,10 @@ fn words(change: &Change) -> (String, Option<String>) {
             ),
             None,
         ),
+        What::Exceeds { declared, measured } if measured.is_empty() => (
+            format!("GROWS FASTER than {}, as it declares{of}", either(declared)),
+            None,
+        ),
         What::Exceeds { declared, measured } => (
             format!(
                 "GROWS FASTER than {}, as it declares{of}: {}",

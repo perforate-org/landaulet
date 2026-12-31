@@ -4,7 +4,7 @@
 
 use landaulet_core::{
     Bound, Cost, Fit, Formula, Order, Point, Shape, Sizes, apart, beside, between, explain,
-    explore, explore_with, peaks, pieces, pieces_with, split,
+    explore, explore_with, outgrows, peaks, pieces, pieces_with, split,
 };
 use proptest::prelude::*;
 
@@ -227,6 +227,82 @@ fn noise_is_no_growth() {
     let shape = explore(&points.collect::<Vec<_>>()).unwrap();
     let constant = |fit: &Fit| fit.cost().order() == Order::from_iter([]);
     assert!(shape.allowed().iter().any(constant), "{shape:?}");
+}
+
+/// Costs that go up and down from one size to the next by a share of at most `by`.
+fn scattered(text: &str, by: f64, seed: u32) -> Vec<Point> {
+    let cost = cost(text);
+    let point = |at: u32| {
+        let sizes = Sizes::from_iter([("n", (16.0 * (f64::from(at) / 8.0).exp2()).floor())]);
+        let random = (f64::from(at * 57 + seed * 7919) * 12.9898).sin() * 43758.5453;
+        let share = 1.0 + by * (2.0 * random.rem_euclid(1.0) - 1.0);
+        let cost = cost.eval(&sizes).unwrap() * share;
+        Point::new(sizes, cost)
+    };
+    (0..56).map(point).collect()
+}
+
+#[test]
+fn costs_that_go_up_and_down_outgrow_only_what_is_slower() {
+    let outgrown = |text: &str, order: &str, by| {
+        let order = cost(order).order();
+        let is_outgrown =
+            |seed: &u32| outgrows(&scattered(text, by, *seed), &order).unwrap() == Some(true);
+        (0..8).filter(is_outgrown).count()
+    };
+    for by in [0.1, 0.3, 0.6] {
+        for (text, order) in [
+            ("300", "1"),
+            ("20 * log2(n) + 300", "log2(n)"),
+            ("20 * n + 300", "n"),
+            ("20 * n * log2(n) - 40 * n", "n * log2(n)"),
+            ("20 * n^2 + 300", "n^2"),
+            ("20 * n + 300", "n^2"),
+        ] {
+            let count = outgrown(text, order, by);
+            assert_eq!(count, 0, "{text} within {order}, ±{by}");
+        }
+        for (text, order) in [
+            ("20 * n + 300", "log2(n)"),
+            ("20 * n^2 + 300", "n"),
+            ("20 * n^2 + 300", "n * log2(n)"),
+            ("2 * n^3 + 300", "n^2"),
+        ] {
+            let count = outgrown(text, order, by);
+            assert!(count >= 7, "{text} beyond {order}, ±{by}: {count} of 8");
+        }
+    }
+}
+
+#[test]
+fn a_few_do_not_tell_what_they_outgrow() {
+    let points = along("n^2", 3, 10);
+    assert_eq!(outgrows(&points, &cost("n").order()).unwrap(), None);
+}
+
+#[test]
+fn no_part_of_costs_that_go_up_and_down_has_a_formula() {
+    for seed in 0..5 {
+        let points = scattered("20 * n + 300", 0.3, seed);
+        let parts = pieces(&points).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert!(matches!(parts[0].shape(), Shape::Unfit(Some(_))));
+    }
+}
+
+#[test]
+fn no_size_is_special_where_all_go_up_and_down() {
+    let line = scattered("20 * n + 300", 0.3, 0).into_iter();
+    let each = |(n, point): (f64, Point)| Point::new(Sizes::from_iter([("n", n)]), point.cost());
+    let points: Vec<_> = (1..).map(f64::from).zip(line).map(each).collect();
+    assert_eq!(peaks(&points).1, []);
+}
+
+#[test]
+fn a_few_that_a_formula_follows_loosely_are_not_enough() {
+    let costs = [100.0, 104.0, 97.0, 102.0, 103.0, 98.0];
+    assert!(!between(&doubling(&costs)).unwrap().is_empty());
+    assert_eq!(between(&doubling(&[100.0; 6])).unwrap(), []);
 }
 
 #[test]

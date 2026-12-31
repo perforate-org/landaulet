@@ -48,7 +48,11 @@ impl Told {
                 whose,
             } => {
                 let orders: Vec<_> = comes_to.iter().map(Order::to_string).collect();
-                let orders = orders.join(" or ");
+                let orders = if orders.is_empty() {
+                    format!("more than {declared}")
+                } else {
+                    orders.join(" or ")
+                };
                 let found = format!(
                     "ON MORE THAN {callee} DECLARES: {} would come to {orders}{}, not {declared}, if each cost what it may",
                     calls_of(*calls),

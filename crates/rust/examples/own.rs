@@ -15,16 +15,27 @@ use std::process::ExitCode;
 
 use landaulet::{Bench, Declared, Points, Sizes, Suite};
 use landaulet_core::{
-    Bound, Formula, Order, Point, beside, between, explore, peaks, pieces, split,
+    Bound, Formula, Order, Point, beside, between, explore, outgrows, peaks, pieces, split,
 };
 
-/// Measurements that no formula follows, in no order: the most work there is.
+/// Measurements that no formula follows, in no order: the most work there is. They rise and fall
+/// slowly: those that go up and down from one size to the next are not cut into parts.
 fn unfit(sizes: &Sizes) -> Vec<Point> {
+    wave(sizes, |size| 0.08 * (size / 2.0).sin())
+}
+
+/// Measurements that go up and down from one size to the next.
+fn scattered(sizes: &Sizes) -> Vec<Point> {
+    wave(sizes, |size| 0.045 * (size * size).sin())
+}
+
+/// The cost of each size and the next, `more` being by how large a share it is above 1000. If none
+/// is a tenth dearer than the one before, no function asks for more measurements before it looks for
+/// formulas.
+fn wave(sizes: &Sizes, more: impl Fn(f64) -> f64) -> Vec<Point> {
     let count = u32::try_from(sizes.count("n")).unwrap();
-    // Each size and the next, and none a tenth dearer: where a size beside another is missing or
-    // stands out, some functions ask for more measurements before they look for formulas.
     let point = |size: f64| {
-        let cost = 1000.0 * 0.045f64.mul_add((size * size).sin(), 1.0);
+        let cost = 1000.0 * (1.0 + more(size));
         Point::new([("n", size)].into_iter().collect(), cost)
     };
     let mut points: Vec<_> = (1..=count).map(f64::from).map(point).collect();
@@ -62,6 +73,14 @@ fn on(name: &'static str, cost: &'static str, most: u32) -> Bench<Vec<Point>> {
 fn main() -> ExitCode {
     let line: Order = "n".parse::<Formula>().unwrap().own_order();
     let some = Points::doubling("t", 2, 32);
+    let same = line.clone();
+    let outgrows = Bench::new(
+        Declared::new("outgrows", "n^2"),
+        Points::doubling("n", 16, 256),
+        scattered,
+    )
+    .rounds(1)
+    .run(move |points| outgrows(points, &same).unwrap());
     let parse = Bench::new(
         Declared::new("Formula::from_str", "t * log(t)"),
         some.clone(),
@@ -85,6 +104,7 @@ fn main() -> ExitCode {
             on("Bound::find", "n * log(n)", 256)
                 .run(move |points| Bound::find(points, &line).unwrap()),
         )
+        .with(outgrows)
         .with(parse.rounds(4).run(|text| text.parse::<Formula>().unwrap()))
         .with(order.rounds(4).run(|formula| formula.own_order()))
         .main()

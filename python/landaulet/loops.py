@@ -71,14 +71,20 @@ def _starts(
     say. None for one that only has a condition."""
     again = {it.argval for it in instructions if it.opname.startswith("JUMP_BACKWARD")}
     stack = Stack()
+    is_called = False
     for instruction in instructions:
         if instruction.opname == "GET_ITER":
             # One written in brackets says again that it goes through it, when it is not known.
             through = stack.last() or through
+            is_called = False
+        elif instruction.opname == "CALL":
+            is_called = True
+        elif instruction.offset in again and instruction.opname != _START:
+            yield instruction.offset, None
         elif instruction.offset in again:
-            is_through = instruction.opname == _START
-            yield instruction.offset, through if is_through else None
-            through = _UNTOLD if is_through else through
+            # Since Python 3.14, `any` and `all` are loops through what the brackets in them give.
+            yield from () if is_called else ((instruction.offset, through),)
+            through = _UNTOLD
         stack.step(instruction)
 
 

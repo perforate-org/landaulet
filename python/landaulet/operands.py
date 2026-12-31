@@ -84,7 +84,14 @@ def _store_and_load(top: list[Operand], instruction: dis.Instruction) -> None:
 
 def _load_constant(top: list[Operand], instruction: dis.Instruction) -> None:
     value = instruction.argval
-    top.append(Operand(repr(value), lambda _: value))
+    # Since Python 3.14 a part of a list whose ends are known is one too.
+    is_part = isinstance(value, slice) and value.step is None
+    written = _ends(repr(value.start), repr(value.stop)) if is_part else repr(value)
+    top.append(Operand(written, lambda _: value))
+
+
+def _ends(start: str, end: str) -> str:
+    return ":".join("" if it == "None" else it for it in (start, end))
 
 
 def _load_global(top: list[Operand], instruction: dis.Instruction) -> None:
@@ -123,6 +130,8 @@ def _load_element(top: list[Operand], _: dis.Instruction) -> None:
     def element(values: Any, at: Any) -> Any:
         if type(values) in LISTS and type(at) is int and -len(values) <= at < len(values):
             return values[at]
+        if type(values) in (list, tuple) and type(at) is slice:
+            return values[at]
         raise Unknown
 
     _combine(top, element, "{}[{}]")
@@ -155,8 +164,7 @@ def _load_slice(top: list[Operand], _: dis.Instruction) -> None:
             return values[slice(*ends)]
         raise Unknown
 
-    written = ("" if it.text == "None" else it.text for it in (start, end))
-    top[-3:] = [Operand(f"{of.text}[{':'.join(written)}]", get)]
+    top[-3:] = [Operand(f"{of.text}[{_ends(start.text, end.text)}]", get)]
 
 
 def _load_called(top: list[Operand], instruction: dis.Instruction) -> None:

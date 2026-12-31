@@ -21,7 +21,11 @@
 //!   in the order in which they started: the function and the call that it was made in by their
 //!   places, a number for what each input held and for the result, the same for what holds the
 //!   same, 0 for no result and null for what cannot be read, whether an input held something else
-//!   at the end or null, and the instructions with those of the calls within.
+//!   at the end or null, and the instructions with those of the calls within. `held` (optional) says
+//!   by the number of a value how many elements it holds, if not one, or null where that cannot be
+//!   told. A function may have `fixed` beside its inputs: how many elements each of them holds in
+//!   every call, or null. Where the language itself goes through a list, that may be told as a call
+//!   too, after all the others.
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:

@@ -1,5 +1,5 @@
 // Recursions that say nothing of what they do: landaulet finds out what they solve again and what
-// they search in vain.
+// they search in vain, and a list that is searched from end to end each time.
 //
 //	cd go && go build -o /tmp/unsaid ./examples/unsaid
 //	landaulet measure -- /tmp/unsaid
@@ -59,6 +59,18 @@ func reach(steps []int, left int) bool {
 	return reach(steps[1:], left-steps[0]) || reach(steps[1:], left)
 }
 
+// among is whether the number is one of them, found by looking at one after the other.
+//
+//go:noinline
+func among(all []int, wanted int) bool {
+	for _, number := range all {
+		if number == wanted {
+			return true
+		}
+	}
+	return false
+}
+
 func on(name, cost string, from, to, step int, work func(int)) landaulet.Entry {
 	var points landaulet.Points
 	for n := from; n <= to; n += step {
@@ -89,6 +101,15 @@ func main() {
 			// Only the last step fits.
 			steps[n] = 1
 			landaulet.BlackBox(reach(steps, 1))
+		})).
+		With(on("search_each", "n^2", 32, 256, 32, func(n int) {
+			all := make([]int, n)
+			for i := range all {
+				all[i] = 2 * i
+			}
+			for _, number := range all {
+				landaulet.BlackBox(among(all, number+1))
+			}
 		}))
 	suite.Main()
 }

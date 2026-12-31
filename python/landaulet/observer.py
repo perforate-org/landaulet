@@ -10,33 +10,23 @@ import sys
 import sysconfig
 import threading
 import types
-from array import array
-from collections import deque
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 from .counter import free_tool
+from .scans import Scan, scans_of
+from .values import FIXED, Enough, Missing, Values
 
 # A function that calls more often than this is left with what was seen so far.
 _MOST_CALLS = 100_000
-# How much of one value is looked at. What a larger one holds is not told.
-_MOST_WITHIN = 300
-# How much is looked at in all.
-_MOST_LOOKED_AT = 5_000_000
-# How many plain values in a list, a set or a dictionary are as quick to look at as another value.
-_AT_ONCE = 64
+# How many elements to look at in all where Python itself goes through a list.
+_MOST_SCANNED = 5_000_000
 # After as many values in a row that hold too much, an input is not looked at any more: a table
 # only grows.
 _TOO_LARGE = 50
 
-_PLAIN = frozenset({int, float, complex, str, bytes, bool, type(None), type(Ellipsis)})
-# What a program does not change, as a rule, and what is no part of the state it is in.
-_FIXED = (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.MethodType, type)
 # CO_GENERATOR, CO_COROUTINE and CO_ASYNC_GENERATOR: a call of one does nothing yet.
 _LATER = 0x20 | 0x80 | 0x200
-# Py_TPFLAGS_HEAPTYPE, which every class written in Python has.
-_IS_HEAP_TYPE = 1 << 9
-_POINTER = tuple.__itemsize__
 _LIBRARIES = tuple(
     os.path.join(os.path.realpath(path), "")
     for path in {
@@ -48,107 +38,6 @@ _LIBRARIES = tuple(
         os.path.dirname(__file__),
     }
 )
-
-# The number that stands for a result of None.
-_NOTHING = 0
-
-
-class _Missing:
-    """Stands for a variable that is not set."""
-
-
-class _Enough(BaseException):
-    """There are too many calls to look at all of them."""
-
-
-class _Unreadable(Exception):
-    """A value does not show what it holds."""
-
-
-class _Values:
-    """A number for each value, the same for those that hold the same."""
-
-    def __init__(self) -> None:
-        self._numbers: dict[Any, int] = {(type(None), None): _NOTHING}
-        # Objects told apart by where they lie, which nothing else may take over.
-        self._kept: list[Any] = []
-        self._left = _MOST_LOOKED_AT
-        self._within = 0
-
-    def number(self, value: Any) -> int | None:
-        """None if the value does not show what it holds, or holds too much."""
-        self._within = _MOST_WITHIN
-        try:
-            held = self._held(value, {})
-        except (_Unreadable, RecursionError):
-            return None
-        return self._numbers.setdefault(held, len(self._numbers))
-
-    def _held(self, value: Any, around: dict[int, int]) -> Any:
-        """What a value holds, in a form that can be compared and hashed."""
-        self._look_at(1)
-        kind = type(value)
-        if kind in _PLAIN:
-            # With its type: 1 and True are equal.
-            return (kind, value)
-        if isinstance(value, _FIXED):
-            self._kept.append(value)
-            return ("at", id(value))
-        if id(value) in around:
-            return ("around", around[id(value)])
-        around[id(value)] = len(around)
-        held = self._parts(value, around)
-        del around[id(value)]
-        return (kind, held)
-
-    def _look_at(self, much: int) -> None:
-        self._within -= much
-        self._left -= much
-        if self._left < 0:
-            raise _Enough
-        if self._within < 0:
-            raise _Unreadable
-
-    def _parts(self, value: Any, around: dict[int, int]) -> Any:
-        def each(values: Collection[Any]) -> tuple[Any, ...]:
-            kinds = tuple(map(type, values))
-            if _PLAIN.issuperset(kinds):
-                self._look_at(len(kinds) // _AT_ONCE)
-                return tuple(zip(kinds, values))
-            return tuple(self._held(it, around) for it in values)
-
-        if isinstance(value, (list, tuple, deque, array)):
-            held: Any = each(value)
-        elif isinstance(value, (set, frozenset)):
-            held = frozenset(each(value))
-        elif isinstance(value, dict):
-            held = frozenset(zip(each(value.keys()), each(value.values())))
-        elif isinstance(value, (bytearray, memoryview, range)):
-            held = bytes(value) if not isinstance(value, range) else repr(value)
-        else:
-            return tuple(self._attributes(value, around))
-        attributes = getattr(value, "__dict__", None)
-        return (held, self._held(attributes, around)) if attributes else held
-
-    def _attributes(self, value: Any, around: dict[int, int]) -> Iterator[Any]:
-        kind = type(value)
-        slots = [
-            slot
-            for part in kind.__mro__
-            for slot, it in vars(part).items()
-            if isinstance(it, types.MemberDescriptorType)
-        ]
-        held = {slot: getattr(value, slot) for slot in slots if hasattr(value, slot)}
-        # An object of a class written in Python has room for its slots, its attributes and what
-        # refers to it weakly. In any more there is what only C can read, as in any other class.
-        room = object.__basicsize__ + (len(slots) + 2) * _POINTER
-        if not kind.__flags__ & _IS_HEAP_TYPE or kind.__basicsize__ > room:
-            raise _Unreadable
-        if not hasattr(value, "__dict__") and not slots:
-            raise _Unreadable
-        held.update(getattr(value, "__dict__", {}))
-        for name in sorted(held):
-            yield (name, self._held(held[name], around))
 
 
 class _Seen:
@@ -167,7 +56,7 @@ class _Seen:
     def inputs(self) -> list[str]:
         return [*self.given, *self.free, *self.shared]
 
-    def numbers(self, values: _Values, inputs: Iterable[Any]) -> list[int | None]:
+    def numbers(self, values: Values, inputs: Iterable[Any]) -> list[int | None]:
         numbers = []
         for at, value in enumerate(inputs):
             is_looked_at = self._too_large[at] < _TOO_LARGE
@@ -180,7 +69,7 @@ class _Seen:
 def _changing(names: Iterable[str], values: Mapping[str, Any]) -> tuple[str, ...]:
     """The variables that are no function, class or module, and not built in."""
     known = (name for name in names if name in values)
-    return tuple(name for name in known if not isinstance(values[name], _FIXED))
+    return tuple(name for name in known if not isinstance(values[name], FIXED))
 
 
 def _globals_of(code: types.CodeType) -> set[str]:
@@ -192,6 +81,16 @@ def _globals_of(code: types.CodeType) -> set[str]:
     # What the functions written within it read is read by its call.
     inner = (it for it in code.co_consts if isinstance(it, types.CodeType))
     return named.union(*map(_globals_of, inner))
+
+
+def _is_foreign(code: types.CodeType) -> bool:
+    """Whether it is no function of the program's own."""
+    path = os.path.realpath(code.co_filename)
+    return path.startswith(_LIBRARIES) or code.co_filename[:1] == "<"
+
+
+def _name_of(code: types.CodeType) -> str:
+    return getattr(code, "co_qualname", code.co_name).replace(".<locals>", "")
 
 
 class _Call:
@@ -208,13 +107,18 @@ class _Call:
 
 class _Observer:
     def __init__(self) -> None:
-        self._values = _Values()
+        self._values = Values()
         self._functions: dict[types.CodeType, _Seen | None] = {}
         self._names: dict[str, int] = {}
         self._open: list[_Call] = []
         self._rows: list[list[Any]] = []
         self._steps = 0
         self._sees_all = True
+        self._scans: dict[types.CodeType, dict[int, Scan]] = {}
+        # The places where a list is gone through, by their names and inputs, and each time that was.
+        self._scanning: dict[tuple[str, ...], int] = {}
+        self._scan_rows: list[list[Any]] = []
+        self._left_to_scan = _MOST_SCANNED
         self._thread = threading.get_ident()
 
     def _function(self, code: types.CodeType) -> _Seen | None:
@@ -224,10 +128,9 @@ class _Observer:
         return self._functions[code]
 
     def _new_function(self, code: types.CodeType, frame: types.FrameType) -> _Seen | None:
-        path = os.path.realpath(code.co_filename)
-        if code.co_flags & _LATER or path.startswith(_LIBRARIES) or code.co_filename[:1] == "<":
+        if code.co_flags & _LATER or _is_foreign(code):
             return None
-        name = getattr(code, "co_qualname", code.co_name).replace(".<locals>", "")
+        name = _name_of(code)
         if name in self._names:
             name = f"{name}:{code.co_firstlineno}"
         self._names[name] = len(self._names)
@@ -237,17 +140,39 @@ class _Observer:
         """The variables outside the function, as they are now."""
         local = call.frame.f_locals if call.function.free else {}
         for name in call.function.free:
-            yield local.get(name, _Missing)
+            yield local.get(name, Missing)
         shared = call.frame.f_globals
         for name in call.function.shared:
-            yield shared.get(name, _Missing)
+            yield shared.get(name, Missing)
 
     def _numbers(self, call: _Call) -> list[int | None]:
         # The objects given: a parameter that the function sets anew is its own.
         return call.function.numbers(self._values, (*call.given, *self._outside(call)))
 
-    def on_step(self, _code: types.CodeType, _offset: int) -> None:
+    def on_step(self, code: types.CodeType, offset: int) -> None:
         self._steps += 1
+        scan = self._scans_of(code).get(offset)
+        if scan is not None and threading.get_ident() == self._thread:
+            self._scan(code, scan, sys._getframe(1))
+
+    def _scans_of(self, code: types.CodeType) -> dict[int, Scan]:
+        if code not in self._scans:
+            self._scans[code] = {} if _is_foreign(code) else scans_of(code)
+        return self._scans[code]
+
+    def _scan(self, code: types.CodeType, scan: Scan, frame: types.FrameType) -> None:
+        """Takes down that Python itself goes through a list, as if a function were called."""
+        passed = scan.passes(frame) if self._left_to_scan > 0 else None
+        if passed is None:
+            return
+        data, wanted, count = passed
+        self._left_to_scan -= len(data)
+        self._steps += count
+        name = f"{_name_of(code)}, {scan.how} {scan.inputs[0]}"
+        number = self._scanning.setdefault((name, *scan.inputs), len(self._scanning))
+        given = [self._values.number(data), self._values.number(wanted) if scan.wanted else None]
+        within = self._open[-1].row if self._open else None
+        self._scan_rows.append([number, within, given, None, None, count])
 
     def on_start(self, code: types.CodeType, _offset: int) -> None:
         function = self._function(code)
@@ -256,11 +181,11 @@ class _Observer:
         if len(self._rows) >= _MOST_CALLS:
             # Kept too: what is observed may catch it.
             self._sees_all = False
-            raise _Enough
+            raise Enough
         call = _Call()
         call.function, call.code, call.frame = function, code, sys._getframe(1)
         local = call.frame.f_locals
-        call.given = [local.get(name, _Missing) for name in function.given]
+        call.given = [local.get(name, Missing) for name in function.given]
         call.before = self._numbers(call)
         within = self._open[-1].row if self._open else None
         call.row, call.from_step = len(self._rows), self._steps
@@ -287,9 +212,16 @@ class _Observer:
 
     def seen(self) -> dict[str, Any]:
         functions = [it for it in self._functions.values() if it is not None]
+        told: list[dict[str, Any]] = [{"name": it.name, "inputs": it.inputs()} for it in functions]
+        rows = self._rows
+        if self._left_to_scan > 0:
+            for name, *inputs in self._scanning:
+                told.append({"name": name, "inputs": inputs, "fixed": [None, 1]})
+            rows = rows + [[len(functions) + row[0], *row[1:]] for row in self._scan_rows]
         return {
-            "functions": [{"name": it.name, "inputs": it.inputs()} for it in functions],
-            "calls": self._rows if self._sees_all else None,
+            "functions": told,
+            "calls": rows if self._sees_all else None,
+            "held": self._values.held,
         }
 
 
@@ -322,7 +254,7 @@ def observe(ready: Callable[[], None], action: Callable[[], None]) -> Mapping[st
         try:
             monitoring.set_events(tool, sum(callbacks))
             action()
-        except _Enough:
+        except Enough:
             pass
         finally:
             monitoring.set_events(tool, 0)

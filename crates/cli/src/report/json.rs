@@ -56,6 +56,8 @@ struct FunctionJson {
     overlap: Option<SignatureJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     headroom: Option<SignatureJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rescan: Option<SignatureJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     within: Vec<WithinJson>,
     limits: Vec<LimitJson>,
@@ -88,6 +90,9 @@ struct SignatureJson {
 #[derive(Serialize)]
 struct WithinJson {
     function: String,
+    /// The input that many calls go through though it is the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scanned: Option<String>,
     /// The inputs that did not matter to its result, though they told states apart.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     without: Vec<String>,
@@ -95,6 +100,8 @@ struct WithinJson {
     overlap: Option<SignatureJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     headroom: Option<SignatureJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rescan: Option<SignatureJson>,
 }
 
 #[derive(Serialize)]
@@ -265,6 +272,7 @@ fn function_json(checked: &Checked) -> FunctionJson {
         metrics,
         overlap: signature_json(&checked.signatures, Kind::Overlap),
         headroom: signature_json(&checked.signatures, Kind::Headroom),
+        rescan: signature_json(&checked.signatures, Kind::Rescan),
         within: checked.within.iter().map(within_json).collect(),
         limits,
         recurring,
@@ -287,6 +295,8 @@ fn within_json(within: &Within) -> WithinJson {
         without: within.without.clone(),
         overlap: signature_json(&within.signatures, Kind::Overlap),
         headroom: signature_json(&within.signatures, Kind::Headroom),
+        scanned: within.scanned.clone(),
+        rescan: signature_json(&within.signatures, Kind::Rescan),
     }
 }
 

@@ -2,6 +2,7 @@
 
 mod calls;
 mod inputs;
+mod scans;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -25,34 +26,50 @@ pub(crate) struct Behaviour {
     pub(crate) name: String,
     /// The inputs that did not matter to its result, though they told states apart.
     pub(crate) without: Vec<String>,
+    /// The input that is the same in many calls, all of which go through it.
+    pub(crate) scanned: Option<String>,
     pub(crate) metrics: BTreeMap<Metric, Vec<Point>>,
 }
 
 /// What was seen of the functions called on the inputs.
 pub(crate) fn behaviours(observed: &[(Sizes, Observed)]) -> Vec<Behaviour> {
+    let of_function = |(name, on): (&str, Vec<_>)| Behaviour::of(name, &on);
+    by_function(observed).filter_map(of_function).collect()
+}
+
+/// Whether some function may go through the same data in each of many calls: then what its calls
+/// cost on each of the inputs tells whether it does.
+pub(crate) fn may_scan(observed: &[(Sizes, Observed)]) -> bool {
+    by_function(observed).any(|(_, on)| scans::candidate(&on).is_some())
+}
+
+/// The calls of each function on the inputs, the dearest last.
+fn by_function(
+    observed: &[(Sizes, Observed)],
+) -> impl Iterator<Item = (&str, Vec<(Sizes, Calls<'_>)>)> {
     let names: BTreeSet<_> = observed
         .iter()
         .flat_map(|(_, observed)| observed.functions())
         .map(ObservedFunction::name)
         .collect();
-    let of_function = |name: &str| {
+    names.into_iter().map(move |name| {
         let mut on = Vec::new();
         for (sizes, observed) in observed {
             on.extend(Calls::of(observed, name).map(|calls| (sizes.clone(), calls)));
         }
         on.sort_by(|(_, a), (_, b)| a.instructions().total_cmp(&b.instructions()));
-        on
-    };
-    names
-        .into_iter()
-        .filter_map(|name| Behaviour::of(name, &of_function(name)))
-        .collect()
+        (name, on)
+    })
 }
 
 impl Behaviour {
     /// Given the calls on each input, the dearest last. None if nothing can be told.
     fn of(name: &str, on: &[(Sizes, Calls<'_>)]) -> Option<Self> {
         let mut metrics = searched(on);
+        let scanned = scans::scanned(on).map(|(input, counts)| {
+            metrics.extend(counts);
+            input
+        });
         let mut without = Vec::new();
         if let Some(needed) = inputs::needed(on)
             && on
@@ -75,6 +92,7 @@ impl Behaviour {
         (!metrics.is_empty()).then(|| Self {
             name: name.to_owned(),
             without,
+            scanned,
             metrics,
         })
     }

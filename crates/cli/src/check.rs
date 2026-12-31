@@ -63,8 +63,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let mut within = Vec::new();
         for behaviour in behaviours(&counting.observe(function, &measured.average)?) {
             let metrics = known.fit_metrics(&behaviour.metrics)?;
-            let (name, without) = (behaviour.name, behaviour.without);
-            within.extend(Within::of(name, without, &metrics, &signatures));
+            within.extend(Within::of(behaviour, &metrics, &signatures));
         }
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);

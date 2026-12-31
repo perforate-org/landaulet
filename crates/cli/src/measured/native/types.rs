@@ -1,5 +1,8 @@
 //! How values lie in memory.
 
+/// How far to follow what points to something that points on.
+pub(super) const DEEPEST: usize = 24;
+
 /// A type by its place among [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct TypeId(usize);
@@ -136,6 +139,35 @@ impl Types {
 
     pub(super) fn size(&self, id: TypeId) -> u64 {
         self.get(id).map_or(0, |it| it.size)
+    }
+
+    /// How many numbers each value of the type holds. None if that differs or cannot be told.
+    pub(super) fn elements(&self, id: TypeId) -> Option<u64> {
+        self.elements_within(id, DEEPEST)
+    }
+
+    fn elements_within(&self, id: TypeId, deep: usize) -> Option<u64> {
+        let deep = deep.checked_sub(1)?;
+        match &self.get(id)?.shape {
+            Shape::Plain(_) => Some(1),
+            Shape::Reference(to) => self.elements_within(*to, deep),
+            Shape::Array { of, count } => self.elements_within(*of, deep)?.checked_mul(*count),
+            Shape::Struct(fields) => {
+                let mut fields = fields.iter();
+                fields.try_fold(0_u64, |all, (_, of)| {
+                    all.checked_add(self.elements_within(*of, deep)?)
+                })
+            }
+            Shape::Address
+            | Shape::Pointer(_)
+            | Shape::Sequence { .. }
+            | Shape::Span { .. }
+            | Shape::Ring { .. }
+            | Shape::Table { .. }
+            | Shape::Tree(_)
+            | Shape::Variants { .. }
+            | Shape::Unreadable => None,
+        }
     }
 
     /// The numbers that a value is made of, unless there are many or they overlap.

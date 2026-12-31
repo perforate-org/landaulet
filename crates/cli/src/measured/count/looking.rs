@@ -10,6 +10,7 @@ use landaulet_protocol::{Function, Part, Run};
 use super::trace::Trace;
 use super::{Counting, Wanted, at_once};
 use crate::measured::native::{Program, Watched};
+use crate::measured::observed::may_scan;
 use crate::measured::seen::Observed;
 use shares::Shares;
 
@@ -47,22 +48,34 @@ impl Counting<'_> {
         };
         // How often each is called there is known, so nothing is looked at for nothing.
         let at_largest = Look::at(program, &shares, &shares.seldom(&all.watched.symbols()));
-        let seen = at_once(&points, |sizes| {
-            let look = if *sizes == *largest {
+        let look_at = |sizes: &Sizes| {
+            if sizes == largest {
                 at_largest.as_ref()
             } else {
                 Some(&all)
-            };
+            }
+        };
+        let seen_on = |sizes: &Sizes, each: Option<BTreeMap<String, f64>>| {
+            let look = look_at(sizes)?;
+            let each = each.as_ref().unwrap_or(&look.each);
+            let observed = look.watched.observe(&run(Part::Work, sizes), each)?;
             let cost = average.iter().find(|point| point.sizes() == sizes);
-            let observed = look.and_then(|look| {
-                let run = run(Part::Work, sizes);
-                look.watched.observe(&run, &look.each)
+            Some((sizes.clone(), observed.with_cost(cost.map(Point::cost))))
+        };
+        let seen = at_once(&points, |sizes| Ok(seen_on(sizes, None)))?;
+        let seen: Vec<_> = seen.into_iter().flatten().collect();
+        if !may_scan(&seen) {
+            return Ok(seen);
+        }
+        // So far a call costs on all of them what it does on the largest.
+        let seen = at_once(&points, |sizes| {
+            let (_, trace) = self.run_valgrind(&run(Part::Work, sizes), Wanted::Trace)?;
+            let each = trace.zip(look_at(sizes)).map(|(trace, look)| {
+                Shares::new(trace, Trace::default()).each(&look.watched.symbols())
             });
-            let observed = observed.map(|it| it.with_cost(cost.map(Point::cost)));
-            Ok((sizes.clone(), observed))
+            Ok(seen_on(sizes, each))
         })?;
-        let seen = seen.into_iter();
-        Ok(seen.filter_map(|(sizes, it)| Some((sizes, it?))).collect())
+        Ok(seen.into_iter().flatten().collect())
     }
 }
 

@@ -21,7 +21,7 @@ use process::{Event, Process};
 use registers::{R14, RDI, Registers};
 use result::returned;
 use types::TypeId;
-use value::{Contents, Seen};
+use value::{Contents, Held, Seen};
 
 /// The most calls to look at in a run, of all functions and of a single one.
 pub(crate) const MOST_CALLS: usize = 100_000;
@@ -74,6 +74,8 @@ struct Watch<'a> {
     process: Process,
     by_start: BTreeMap<u64, usize>,
     numbers: HashMap<Vec<u8>, u32>,
+    /// How many elements what has a number holds, if not one. None if that cannot be told.
+    held: BTreeMap<u32, Option<u32>>,
     open: Vec<Open>,
     rows: Vec<Row>,
     /// How often each function was called.
@@ -146,6 +148,7 @@ impl Watched<'_> {
             process: Process::start(&self.program.path, &arguments, self.program.lowest)?,
             by_start: BTreeMap::new(),
             numbers: HashMap::new(),
+            held: BTreeMap::new(),
             open: Vec::new(),
             rows: Vec::new(),
             calls: vec![0; self.told.functions.len()],
@@ -270,13 +273,22 @@ impl Watch<'_> {
 
     /// The number that stands for what a value holds.
     fn number(&mut self, of: TypeId, bytes: &[u8]) -> Option<(u32, Seen)> {
-        let (mut held, seen) = Contents::of(&self.told.types, &self.process, of, bytes)?;
-        if held.len() > 64 {
-            held = Sha256::digest(&held).to_vec();
+        let Held {
+            mut bytes,
+            seen,
+            elements,
+        } = Contents::of(&self.told.types, &self.process, of, bytes)?;
+        if bytes.len() > 64 {
+            bytes = Sha256::digest(&bytes).to_vec();
         }
         // 0 is for nothing.
         let next = u32::try_from(self.numbers.len()).ok()?.checked_add(1)?;
-        Some((*self.numbers.entry(held).or_insert(next), seen))
+        let number = *self.numbers.entry(bytes).or_insert(next);
+        let elements = u32::try_from(elements).ok().filter(|_| seen == Seen::All);
+        if elements != Some(1) {
+            self.held.insert(number, elements);
+        }
+        Some((number, seen))
     }
 
     fn stack(&self, language: Language, registers: &Registers) -> Option<Stack> {
@@ -341,7 +353,12 @@ impl Watch<'_> {
             places.push(is_whole.then_some(functions.len()));
             if is_whole {
                 let inputs = function.parameters.iter().map(|it| it.name.clone());
-                functions.push(ObservedFunction::new(&function.name, inputs.collect()));
+                let fixed = function.parameters.iter().map(|it| {
+                    let elements = self.told.types.elements(it.of)?;
+                    u32::try_from(elements).ok()
+                });
+                let seen = ObservedFunction::new(&function.name, inputs.collect());
+                functions.push(seen.holding(fixed.collect()));
             }
         }
         let mut calls: Vec<ObservedCall> = Vec::new();
@@ -367,6 +384,6 @@ impl Watch<'_> {
                 within.add_instructions(cost);
             }
         }
-        Observed::new(functions, calls)
+        Observed::new(functions, calls).holding(self.held)
     }
 }

@@ -1,5 +1,7 @@
 //! The calls within a measured function, as seen from outside.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 /// What `driver observe` prints: the calls within one call of a function, itself among them.
@@ -10,6 +12,9 @@ pub(crate) struct Observed {
     functions: Vec<ObservedFunction>,
     /// None if there were too many to look at.
     calls: Option<Vec<ObservedCall>>,
+    /// How many elements each value holds, by its number, if not one. None where that cannot be told.
+    #[serde(default)]
+    held: BTreeMap<u32, Option<u32>>,
     /// What the function called costs, if not all that it runs is that of the calls.
     #[serde(skip)]
     cost: Option<f64>,
@@ -22,6 +27,9 @@ pub(crate) struct ObservedFunction {
     /// What its result may depend on: the names of its parameters, and of the variables outside
     /// it that it uses.
     inputs: Vec<String>,
+    /// How many elements each input holds whatever the call, where its type says so.
+    #[serde(default)]
+    fixed: Vec<Option<u32>>,
 }
 
 /// One call: `[function, within, inputs, result, changed, instructions]`, in the order in which
@@ -41,8 +49,13 @@ impl Observed {
         Self {
             functions,
             calls: Some(calls),
+            held: BTreeMap::new(),
             cost: None,
         }
+    }
+
+    pub(crate) fn holding(self, held: BTreeMap<u32, Option<u32>>) -> Self {
+        Self { held, ..self }
     }
 
     pub(crate) fn with_cost(self, cost: Option<f64>) -> Self {
@@ -64,6 +77,15 @@ impl Observed {
         &self.functions
     }
 
+    /// How many elements the value with the number holds. None if that cannot be told.
+    pub(crate) fn held(&self, value: u32) -> Option<f64> {
+        self.held
+            .get(&value)
+            .copied()
+            .unwrap_or(Some(1))
+            .map(f64::from)
+    }
+
     /// The calls, in the order in which they started. None if there were too many to see all.
     pub(crate) fn calls(&self) -> Option<&[ObservedCall]> {
         self.calls.as_deref()
@@ -75,7 +97,17 @@ impl ObservedFunction {
         Self {
             name: name.to_owned(),
             inputs,
+            fixed: Vec::new(),
         }
+    }
+
+    pub(crate) fn holding(self, fixed: Vec<Option<u32>>) -> Self {
+        Self { fixed, ..self }
+    }
+
+    /// How many elements an input holds in every call. None if that differs, or is not known.
+    pub(crate) fn fixed(&self, input: usize) -> Option<f64> {
+        self.fixed.get(input).copied().flatten().map(f64::from)
     }
 
     /// The function's name.

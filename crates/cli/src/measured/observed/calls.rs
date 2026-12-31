@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::measured::seen::{Observed, ObservedCall};
+use crate::measured::seen::{Observed, ObservedCall, ObservedFunction};
 
 /// One call of the function.
 pub(super) struct Call<'a> {
@@ -13,7 +13,8 @@ pub(super) struct Call<'a> {
 
 /// The calls of one function, in the order in which they started.
 pub(super) struct Calls<'a> {
-    inputs: &'a [String],
+    observed: &'a Observed,
+    function: &'a ObservedFunction,
     all: Vec<Call<'a>>,
     /// Those of the whole run.
     instructions: f64,
@@ -52,7 +53,8 @@ impl<'a> Calls<'a> {
             }
         }
         (!calls.is_empty()).then_some(Self {
-            inputs: observed.functions().get(number)?.inputs(),
+            observed,
+            function: observed.functions().get(number)?,
             all: calls,
             instructions: observed.cost(),
         })
@@ -60,15 +62,15 @@ impl<'a> Calls<'a> {
 
     /// The places of all the inputs.
     pub(super) fn inputs(&self) -> BTreeSet<usize> {
-        (0..self.inputs.len()).collect()
+        (0..self.function.inputs().len()).collect()
     }
 
     pub(super) fn name(&self, input: usize) -> Option<String> {
-        self.inputs.get(input).cloned()
+        self.function.inputs().get(input).cloned()
     }
 
     pub(super) fn are_of_same_inputs_as(&self, other: &Self) -> bool {
-        self.inputs == other.inputs
+        self.function.inputs() == other.function.inputs()
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &Call<'a>> {
@@ -81,6 +83,15 @@ impl<'a> Calls<'a> {
 
     pub(super) fn instructions(&self) -> f64 {
         self.instructions
+    }
+
+    /// How many elements an input holds, given the number of what that is. None if that cannot be
+    /// told.
+    pub(super) fn held(&self, input: usize, value: Option<u32>) -> Option<f64> {
+        value.map_or_else(
+            || self.function.fixed(input),
+            |value| self.observed.held(value),
+        )
     }
 
     pub(super) fn is_recursive(&self) -> bool {

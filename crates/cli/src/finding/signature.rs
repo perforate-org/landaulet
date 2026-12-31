@@ -17,6 +17,9 @@ pub(crate) enum Kind {
     Overlap,
     /// The nodes of a search, against those that led to a result: only the others can be pruned.
     Headroom,
+    /// The elements that calls went through in data that was the same for several, against those that
+    /// it holds: what is known of the data after the first call can be kept.
+    Rescan,
 }
 
 /// The one count set against the other.
@@ -53,13 +56,14 @@ struct Counts<'a> {
 }
 
 impl Kind {
-    pub(crate) const ALL: [Self; 2] = [Self::Overlap, Self::Headroom];
+    pub(crate) const ALL: [Self; 3] = [Self::Overlap, Self::Headroom, Self::Rescan];
 
     /// What counts all of them, and what those needed.
     pub(crate) fn metrics(self) -> [Metric; 2] {
         match self {
             Self::Overlap => [Metric::Solved, Metric::States],
             Self::Headroom => [Metric::Nodes, Metric::Live],
+            Self::Rescan => [Metric::Scanned, Metric::Elements],
         }
     }
 }

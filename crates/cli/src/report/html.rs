@@ -72,6 +72,7 @@ struct FunctionDoc {
     limits: Vec<LimitDoc>,
     overlap: Option<SignatureDoc>,
     headroom: Option<SignatureDoc>,
+    rescan: Option<SignatureDoc>,
     #[serde(default)]
     within: Vec<WithinDoc>,
     #[serde(default)]
@@ -83,6 +84,7 @@ struct WithinDoc {
     function: String,
     overlap: Option<SignatureDoc>,
     headroom: Option<SignatureDoc>,
+    rescan: Option<SignatureDoc>,
 }
 
 #[derive(Deserialize)]
@@ -233,10 +235,12 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
     write_limits(out, &function.limits);
     write_signature(out, Kind::Overlap, None, function.overlap.as_ref());
     write_signature(out, Kind::Headroom, None, function.headroom.as_ref());
+    write_signature(out, Kind::Rescan, None, function.rescan.as_ref());
     for within in &function.within {
         let name = Some(within.function.as_str());
         write_signature(out, Kind::Overlap, name, within.overlap.as_ref());
         write_signature(out, Kind::Headroom, name, within.headroom.as_ref());
+        write_signature(out, Kind::Rescan, name, within.rescan.as_ref());
     }
     write_advice(out, &function.advice);
     out.push_str("</section>\n");

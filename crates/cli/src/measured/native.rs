@@ -25,6 +25,11 @@ use result::returned;
 use types::TypeId;
 use value::{Contents, Held, Seen};
 
+/// A number that is far too large for a size counts as endless.
+fn size(number: u64) -> f64 {
+    u32::try_from(number).map_or(f64::INFINITY, f64::from)
+}
+
 /// The most calls to look at in a run, of all functions and of a single one.
 pub(crate) const MOST_CALLS: usize = 100_000;
 pub(crate) const MOST_OF_ONE: usize = 20_000;
@@ -73,6 +78,10 @@ struct Stack {
 struct Watch<'a> {
     told: &'a Told,
     costs: Vec<f64>,
+    symbols: &'a BTreeMap<u64, String>,
+    /// The numbers that single values are, and how many parts the others have.
+    single: BTreeMap<u32, f64>,
+    long: BTreeMap<u32, f64>,
     process: Process,
     by_start: BTreeMap<u64, usize>,
     numbers: HashMap<Vec<u8>, u32>,
@@ -137,6 +146,16 @@ impl Program {
 }
 
 impl Watched<'_> {
+    /// The names of the functions as the program's text has them, by symbol.
+    pub(crate) fn names(&self) -> BTreeMap<String, String> {
+        let functions = self.told.functions.iter();
+        let named = functions.filter_map(|function| {
+            let symbol = self.symbols.get(&function.start)?;
+            Some((symbol.clone(), function.name.clone()))
+        });
+        named.collect()
+    }
+
     pub(crate) fn symbols(&self) -> BTreeSet<String> {
         let starts = self.told.functions.iter().map(|function| function.start);
         starts
@@ -159,6 +178,9 @@ impl Watched<'_> {
         let mut watch = Watch {
             told: &self.told,
             costs: costs.collect(),
+            symbols: &self.symbols,
+            single: BTreeMap::new(),
+            long: BTreeMap::new(),
             process: Process::start(&self.program.path, &arguments, self.program.lowest)?,
             by_start: BTreeMap::new(),
             numbers: HashMap::new(),
@@ -310,6 +332,12 @@ impl Watch<'_> {
         let elements = u32::try_from(elements).ok().filter(|_| seen == Seen::All);
         if elements != Some(1) {
             self.held.insert(number, elements);
+        } else if let Some(single) = value::number(&bytes, 0, long) {
+            self.single.insert(number, size(single));
+        }
+        // The first is of the whole, and the others of its parts.
+        if let Some(long) = value::number(&counts, 0, 8) {
+            self.long.insert(number, size(long));
         }
         if let Some(elements) = elements {
             self.follow(slot, number, bytes, elements);
@@ -389,6 +417,7 @@ impl Watch<'_> {
     fn observed(self) -> Observed {
         let mut functions = Vec::new();
         let mut places = Vec::new();
+        let mut crowded = Vec::new();
         for (function, calls) in self.told.functions.iter().zip(&self.calls) {
             let is_whole = *calls <= MOST_OF_ONE;
             places.push(is_whole.then_some(functions.len()));
@@ -399,7 +428,13 @@ impl Watch<'_> {
                     u32::try_from(elements).ok()
                 });
                 let seen = ObservedFunction::new(&function.name, inputs.collect());
-                functions.push(seen.holding(fixed.collect()));
+                let symbol = self.symbols.get(&function.start).cloned();
+                functions.push(
+                    seen.holding(fixed.collect())
+                        .with_symbol(symbol.unwrap_or_default()),
+                );
+            } else {
+                crowded.extend(self.symbols.get(&function.start).cloned());
             }
         }
         let mut calls: Vec<ObservedCall> = Vec::new();
@@ -425,6 +460,9 @@ impl Watch<'_> {
                 within.add_instructions(cost);
             }
         }
-        Observed::new(functions, calls).holding(self.held, self.fresh)
+        Observed::new(functions, calls)
+            .holding(self.held, self.fresh)
+            .sized(self.single, self.long)
+            .with_crowded(crowded)
     }
 }

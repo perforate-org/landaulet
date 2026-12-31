@@ -9,6 +9,7 @@ use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::{Finding, Part, Verdict};
 use crate::report::Checked;
+use crate::report::leaning;
 use crate::report::signature::{advice, words};
 use crate::report::switch::Told;
 
@@ -23,6 +24,7 @@ const RULE_RECURRING: &str = "landaulet/recurring-exceeded";
 const RULE_FASTER: &str = "landaulet/faster-way";
 const RULE_SWITCH: &str = "landaulet/switch-out-of-place";
 const RULE_ADVERSARY: &str = "landaulet/worst-case-input";
+const RULE_LEANS: &str = "landaulet/leans-on-unpromised";
 const RULE_STALE_KEEP: &str = "landaulet/stale-keep";
 
 #[derive(Serialize)]
@@ -133,6 +135,10 @@ fn rules() -> Vec<SarifRule> {
             RULE_ADVERSARY,
             "An input makes the function grow faster than declared",
         ),
+        rule(
+            RULE_LEANS,
+            "Holds only as long as a function called costs less than it declares",
+        ),
         rule(RULE_STALE_KEEP, "Declared keep(...) is no longer needed"),
     ];
     rules.extend(signatures);
@@ -187,6 +193,7 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
             push_result(results, RULE_SWITCH, "warning", name, text);
         }
     }
+    collect_leanings(name, checked, results);
     for stale in &checked.advised.stale {
         push_result(
             results,
@@ -207,6 +214,14 @@ fn collect_search(name: &str, checked: &Checked, results: &mut Vec<SarifResult>)
     {
         let text = format!("{name}: {}", told.lines().join(": "));
         push_result(results, RULE_ADVERSARY, level, name, text);
+    }
+}
+
+fn collect_leanings(name: &str, checked: &Checked, results: &mut Vec<SarifResult>) {
+    for leaning in &checked.leanings {
+        let [found, advice] = leaning::Told::of(leaning).lines();
+        let text = format!("{name} leans {found}: {advice}");
+        push_result(results, RULE_LEANS, "warning", name, text);
     }
 }
 

@@ -4,6 +4,7 @@
 mod adversary;
 mod html;
 mod json;
+mod leaning;
 mod sarif;
 mod signature;
 mod svg;
@@ -17,6 +18,7 @@ use landaulet_core::{
 };
 
 use crate::advice::advisor::Advised;
+use crate::advice::leaning::Leaning;
 use crate::advice::problems::Solved;
 use crate::advice::way::{Advice, Bound};
 use crate::finding::adversary::Adversary;
@@ -39,6 +41,7 @@ pub(crate) struct Checked {
     pub(crate) within: Vec<Within>,
     /// What a search for dearer inputs came to, if there was one.
     pub(crate) adversary: Option<Adversary>,
+    pub(crate) leanings: Vec<Leaning>,
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
     pub(crate) advised: Advised,
@@ -146,6 +149,9 @@ pub(crate) fn checked(item: &Checked) -> String {
     }
     let searched = item.searched().map(|told| told.lines());
     write(&mut out, "search", &searched.unwrap_or_default());
+    for leaning in &item.leanings {
+        write(&mut out, "leans", &leaning::Told::of(leaning).lines());
+    }
     let sizes = declaration.sizes().iter().map(String::as_str);
     let extra = format!("Δ{}", cost_of(sizes));
     let recurring = item.recurring.as_ref().map(|it| recurring(it, &extra));

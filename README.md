@@ -374,6 +374,34 @@ To try: [`rescans.py`](python/examples/rescans.py), [`scans.py`](python/examples
 [`scans.rs`](crates/cli/examples/scans.rs). [`rescans.md`](crates/cli/tests/rescans.md) has how often it
 is right on small programs of which that is known.
 
+### Leaning on what nobody promised
+
+A function can cost what it declares only because one that it calls costs less than *that* declares. The
+check passes, until someone changes the function called within what it promises. `landaulet measure`
+finds that, with nothing written for it:
+
+```text
+length_in_loop
+  leans     ON MORE THAN length DECLARES: up to 256 calls would come to O(n²), not O(n), if each cost what it may
+            length is measured to grow slower than it declares: declare that there, or O(n²) here
+seldom
+  leans     ON NOT CALLING pairs: no input measured makes it, but its code can, and one call with all of the input may cost O(n²), not O(n)
+            measure an input that does so, or see that there is none: it is called by way of leaning::pairs
+```
+
+- Each call seen of a declared function is charged what that function declares, at the sizes that the
+  call is given. How a size shows in what a function is given is learned from its own inputs.
+- A call that is in the machine code, but that no input measured makes, is told of if one with all of the
+  input would be too much. There may be no such input: that is yours to judge.
+- It is told of declared functions only, by the name that they have in the program, and of compiled programs on
+  x86-64 Linux, [built with debug information and optimized](#without-saying-anything).
+- One that the compiler put into its callers is not seen. It also keeps only one of two functions that do
+  the same, and then takes the calls of either for those of that one.
+- It fails no check, but is a warning in SARIF.
+
+To try: [`leaning.rs`](crates/cli/examples/leaning.rs). [`leaning.md`](crates/cli/tests/leaning.md) has how
+often it is right on small programs of which that is known.
+
 ### Switching at the wrong size
 
 Many a function goes one way for small inputs and another for large ones, as where it looks at each of a

@@ -103,6 +103,19 @@ impl Past {
         }
     }
 
+    /// The functions that the code of one leads to, by symbol. None if the code cannot be read.
+    pub(super) fn leads_to(&self, symbol: &str) -> Vec<String> {
+        let found = self.image.as_ref().map(|it| it.leads_to(symbol));
+        let found = found.into_iter().flatten();
+        found.map(str::to_owned).collect()
+    }
+
+    /// The symbols of the program's functions for which that holds.
+    pub(super) fn symbols(&self, is: impl Fn(&str) -> bool) -> BTreeSet<String> {
+        let all = self.image.iter().flat_map(Image::symbols);
+        all.filter(|it| is(it)).map(str::to_owned).collect()
+    }
+
     pub(super) fn cost(&self, function: &str, runs: &str) -> Option<f64> {
         self.known().memory.cost(function, runs)
     }

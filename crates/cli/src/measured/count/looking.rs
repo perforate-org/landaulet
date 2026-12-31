@@ -1,5 +1,6 @@
 //! Looking at what the calls within a function are given and give.
 
+pub(crate) mod callees;
 mod shares;
 
 use std::collections::{BTreeMap, BTreeSet};

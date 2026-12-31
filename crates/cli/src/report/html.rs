@@ -7,10 +7,10 @@ use landaulet_core::Metric;
 use serde::Deserialize;
 
 use crate::finding::signature::Kind;
-use crate::report::adversary;
 use crate::report::signature::words;
 use crate::report::svg::{escape, plot};
 use crate::report::switch::Told;
+use crate::report::{adversary, leaning};
 
 const STYLE: &str = r"
 :root {
@@ -82,6 +82,8 @@ struct FunctionDoc {
     advice: Vec<AdviceDoc>,
     #[serde(default)]
     switches: Vec<Told>,
+    #[serde(default)]
+    leans: Vec<leaning::Told>,
 }
 
 #[derive(Deserialize)]
@@ -256,7 +258,12 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         out.push_str("  </ul>\n");
     }
     write_advice(out, &function.advice);
-    write_switches(out, &function.switches);
+    let leans = function.leans.iter();
+    let leans = leans.map(|it| (it.found.as_str(), Some(it.advice.as_str())));
+    write_told(out, "What it leans on", leans);
+    let switches = function.switches.iter();
+    let switches = switches.map(|it| (it.found.as_str(), it.advice.as_deref()));
+    write_told(out, "Where it goes another way", switches);
     out.push_str("</section>\n");
 }
 
@@ -422,15 +429,19 @@ fn write_advice(out: &mut String, advice: &[AdviceDoc]) {
     out.push_str("  </ul>\n");
 }
 
-fn write_switches(out: &mut String, switches: &[Told]) {
-    if switches.is_empty() {
+/// What was found, each with what to do about it.
+fn write_told<'a>(
+    out: &mut String,
+    title: &str,
+    told: impl ExactSizeIterator<Item = (&'a str, Option<&'a str>)>,
+) {
+    if told.len() == 0 {
         return;
     }
-    out.push_str("  <h3>Where it goes another way</h3>\n  <ul>\n");
-    for told in switches {
-        let advice = told.advice.as_deref();
+    _ = writeln!(out, "  <h3>{title}</h3>\n  <ul>");
+    for (found, advice) in told {
         let advice = advice.map_or_else(String::new, |it| format!(": {}", escape(it)));
-        _ = writeln!(out, "    <li>{}{advice}</li>", escape(&told.found));
+        _ = writeln!(out, "    <li>{}{advice}</li>", escape(found));
     }
     out.push_str("  </ul>\n");
 }

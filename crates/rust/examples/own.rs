@@ -32,6 +32,17 @@ fn unfit(sizes: &Sizes) -> Vec<Point> {
     points
 }
 
+/// The same, but the largest is much dearer than the one before: `peaks` then looks for the formula
+/// that the others follow, to tell whether it leads up to that.
+fn unfit_with_a_peak(sizes: &Sizes) -> Vec<Point> {
+    let mut points = unfit(sizes);
+    let size = |point: &Point| point.sizes().get("n").unwrap();
+    points.sort_by(|a, b| size(a).total_cmp(&size(b)));
+    let last = points.pop().unwrap();
+    points.push(Point::new(last.sizes().clone(), 3.0 * last.cost()));
+    points
+}
+
 /// A sum of terms, none of which the others outgrow: each has a size of its own.
 fn terms(sizes: &Sizes) -> String {
     let term = |at| format!("2 * s{at}");
@@ -60,7 +71,11 @@ fn main() -> ExitCode {
         terms(sizes).parse::<Formula>().unwrap()
     });
     Suite::default()
-        .with(on("peaks", "n * log(n)", 256).run(|points| peaks(points)))
+        .with(
+            on("peaks", "n * log(n), worst: pieces(n)", 256)
+                .worst(Points::doubling("n", 8, 32), unfit_with_a_peak)
+                .run(|points| peaks(points)),
+        )
         .with(on("explore", "n", 256).run(|points| explore(points).unwrap()))
         .with(on("pieces", "n^3", 32).run(|points| pieces(points).unwrap()))
         .with(on("between", "pieces(n)", 32).run(|points| between(points).unwrap()))

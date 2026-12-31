@@ -79,6 +79,14 @@ impl<'a> Contents<'a> {
                     .read(number(bytes, 0, 8)?, self.types.size(*to))?;
                 self.add(*to, &held)?;
             }
+            Shape::Pointer(to) => {
+                let at = number(bytes, 0, 8)?;
+                self.held.push(u8::from(at != 0));
+                if at != 0 {
+                    let held = self.process.read(at, self.types.size(*to))?;
+                    self.add(*to, &held)?;
+                }
+            }
             Shape::Sequence {
                 pointer,
                 length,

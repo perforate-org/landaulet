@@ -739,6 +739,25 @@ mod compiled {
     }
 
     #[test]
+    fn what_go_solves_again_is_seen() {
+        let program = file("unsaid-go");
+        let built = Command::new("go")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../go"))
+            .args(["build", "-o"])
+            .arg(&program)
+            .arg("./examples/unsaid")
+            .status();
+        assert!(built.unwrap().success());
+        let wrong = said(&measure(&["--only", "cut_with_a_wrong_key"], &[&program]));
+        let told = "WrongKey: SOLVES THE SAME AGAIN: O(2^n) solutions for O(n) states";
+        assert!(wrong.contains(told), "{wrong}");
+        assert!(wrong.contains("did not change the result: cuts"), "{wrong}");
+        let right = said(&measure(&["--only", "cut"], &[&program]));
+        assert!(right.contains("as declared"), "{right}");
+        assert!(!right.contains("overlap"), "{right}");
+    }
+
+    #[test]
     fn what_cpp_solves_again_is_seen() {
         let program = built("c++", "cpp", "-std=c++17");
         let wrong = said(&measure(&["--only", "cut_with_a_wrong_key"], &[&program]));

@@ -9,6 +9,12 @@ landaulet check-driver -- node wasm/examples/algo.mjs
 landaulet measure --backend driver -- node wasm/examples/algo.mjs
 ```
 
+## Without saying anything
+
+`landaulet measure --backend driver` tells of both below by itself, for the modules that `instantiateWithFuel` instantiates in `build` ([README](../README.md#without-saying-anything)). [`examples/unsaid.mjs`](examples/unsaid.mjs) has some to try. What the module says itself goes first.
+
+Functions and parameters go by the names of the module's `name` section. A module with a start function, or with types beyond numbers, vectors and plain references, is measured but not looked into.
+
 ## Finding what is solved again
 
 A recursion can say which state of its problem it is in, first thing in each call. `landaulet measure --backend driver` then tells whether it solves the same subproblems again ([README](../README.md#solving-the-same-again)):

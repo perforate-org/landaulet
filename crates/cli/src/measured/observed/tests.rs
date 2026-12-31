@@ -131,3 +131,19 @@ fn a_function_that_says_only_yes_or_no_is_searched_and_keeps_its_inputs() {
     assert!(nodes > 300.0, "{nodes}");
     assert_eq!(live, 9.0);
 }
+
+#[test]
+fn a_result_that_says_nothing_of_what_was_done_tells_no_states() {
+    // Sorts in place what is at the address 7, and returns that.
+    let sorts = |result: u32, changed: Value| {
+        on([8, 10, 12], |n| {
+            let calls = (0..n).map(|_| json!([0, null, [7, n], result, changed, 1000]));
+            let calls: Vec<_> = calls.collect();
+            let functions = [json!({ "name": "f", "inputs": ["at", "count"] })];
+            serde_json::from_value(json!({ "functions": functions, "calls": calls })).unwrap()
+        })
+    };
+    assert!(sorts(7, Value::Null).is_empty());
+    assert!(sorts(1, Value::Null).is_empty());
+    assert_eq!(sorts(1, json!(false)).len(), 1);
+}

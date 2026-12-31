@@ -17,6 +17,7 @@ landaulet-core = { path = "crates/core" }
 landaulet-macros = { path = "crates/macros" }
 landaulet-protocol = { path = "crates/protocol" }
 
+flate2 = "1.1"
 gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
 iced-x86 = { version = "1", default-features = false, features = ["std", "decoder", "instr_info"] }
 nix = { version = "0.32", default-features = false, features = ["ptrace", "process", "signal"] }

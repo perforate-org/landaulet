@@ -18,8 +18,11 @@ use super::registers::Registers;
 pub(super) const MOST: usize = 1 << 16;
 /// The instruction that stops a program.
 const STOP: u8 = 0xcc;
-/// The event of another program having taken the place of the one before.
+/// The events of another program having taken the place of the one before, of a new thread, and
+/// of a thread that stands still for no signal.
 const EXEC: i32 = 4;
+const THREAD: i32 = 3;
+const STAND: i32 = 128;
 
 /// Where a program came to a stop.
 pub(super) enum Event {
@@ -29,8 +32,14 @@ pub(super) enum Event {
 }
 
 /// A program that is run to look at. It is gone when dropped.
+///
+/// All of it has to be done from one thread.
 pub(super) struct Process {
     pid: Pid,
+    /// The thread that came to a stop.
+    thread: Pid,
+    /// What to tell it when it goes on.
+    signal: Option<Signal>,
     memory: File,
     /// How much further than it says each address is.
     moved: u64,
@@ -64,6 +73,8 @@ impl Process {
         }
         let mut process = Self {
             pid,
+            thread: pid,
+            signal: None,
             memory: memory_of(pid)?,
             moved: 0,
             stops: BTreeMap::new(),
@@ -82,7 +93,7 @@ impl Process {
 
     /// Waits for another program to take the place of the one before, and says whether it is this.
     fn is_at_start_of(&self, program: &Path) -> Option<bool> {
-        let WaitStatus::PtraceEvent(_, _, EXEC) = self.wait()? else {
+        let WaitStatus::PtraceEvent(_, _, EXEC) = wait(self.pid)? else {
             return None;
         };
         Some(self.program()? == program)
@@ -118,7 +129,7 @@ impl Process {
     }
 
     pub(super) fn registers(&self) -> Option<Registers> {
-        Registers::read(self.pid).ok()
+        Registers::read(self.thread).ok()
     }
 
     /// Has the program stop at the address, one that it says itself.
@@ -148,25 +159,46 @@ impl Process {
         address.wrapping_sub(self.moved)
     }
 
+    /// The thread that came to a stop, by a number.
+    pub(super) fn thread(&self) -> u64 {
+        u64::from(self.thread.as_raw().unsigned_abs())
+    }
+
     /// Lets the program run up to the next stop. None if there is no following it, as when it
-    /// starts another thread.
+    /// starts another program.
     pub(super) fn go_on(&mut self) -> Option<Event> {
-        let mut signal = None;
         loop {
-            ptrace::cont(self.pid, signal).ok()?;
-            let status = self.wait()?;
-            if matches!(status, WaitStatus::Exited(..)) {
-                return Some(Event::Ended);
-            }
-            let WaitStatus::Stopped(_, stopped_by) = status else {
-                return None;
-            };
-            if stopped_by == Signal::SIGTRAP {
+            ptrace::cont(self.thread, self.signal.take()).ok()?;
+            let status = self.next()?;
+            if let WaitStatus::Stopped(_, stopped_by) = status {
+                if stopped_by != Signal::SIGTRAP {
+                    self.signal = Some(stopped_by);
+                    continue;
+                }
                 let address = self.registers()?.next().checked_sub(1)?;
                 self.back_to(address)?;
                 return Some(Event::At(address));
             }
-            signal = Some(stopped_by);
+            if matches!(status, WaitStatus::Exited(..)) {
+                return Some(Event::Ended);
+            }
+            if !matches!(status, WaitStatus::PtraceEvent(_, _, THREAD | STAND)) {
+                return None;
+            }
+        }
+    }
+
+    /// What the next thread stops for, or the whole program when it ends.
+    fn next(&mut self) -> Option<WaitStatus> {
+        loop {
+            let status = wait_for_any()?;
+            let thread = status.pid()?;
+            // Another thread that ends takes nothing with it.
+            let is_gone = matches!(status, WaitStatus::Exited(..)) && thread != self.pid;
+            if !is_gone {
+                self.thread = thread;
+                return Some(status);
+            }
         }
     }
 
@@ -176,22 +208,25 @@ impl Process {
             return Some(());
         };
         self.memory.write_all_at(&[*held], address).ok()?;
-        ptrace::step(self.pid, None).ok()?;
-        let WaitStatus::Stopped(_, Signal::SIGTRAP) = self.wait()? else {
-            return None;
-        };
+        loop {
+            ptrace::step(self.thread, None).ok()?;
+            let WaitStatus::Stopped(_, stopped_by) = wait(self.thread)? else {
+                return None;
+            };
+            if stopped_by == Signal::SIGTRAP {
+                break;
+            }
+            // It came before the instruction ran.
+            self.signal = Some(stopped_by);
+        }
         self.memory.write_all_at(&[STOP], address).ok()
     }
 
     fn back_to(&self, address: u64) -> Option<()> {
         self.stops.get(&address)?;
-        let mut registers = ptrace::getregs(self.pid).ok()?;
+        let mut registers = ptrace::getregs(self.thread).ok()?;
         registers.rip = address;
-        ptrace::setregs(self.pid, registers).ok()
-    }
-
-    fn wait(&self) -> Option<WaitStatus> {
-        waitpid(self.pid, Some(WaitPidFlag::__WALL)).ok()
+        ptrace::setregs(self.thread, registers).ok()
     }
 }
 
@@ -199,12 +234,23 @@ impl Drop for Process {
     fn drop(&mut self) {
         // It may have ended by itself.
         _ = kill(self.pid, Signal::SIGKILL);
-        while let Some(status) = self.wait() {
-            if matches!(status, WaitStatus::Exited(..) | WaitStatus::Signaled(..)) {
+        // The program is gone only once all its threads are.
+        while let Some(status) = wait_for_any() {
+            let is_end = matches!(status, WaitStatus::Exited(..) | WaitStatus::Signaled(..));
+            if is_end && status.pid() == Some(self.pid) {
                 break;
             }
         }
     }
+}
+
+fn wait(pid: Pid) -> Option<WaitStatus> {
+    waitpid(pid, Some(WaitPidFlag::__WALL)).ok()
+}
+
+/// Waits for any thread of the programs that this thread of ours watches.
+fn wait_for_any() -> Option<WaitStatus> {
+    waitpid(None, Some(WaitPidFlag::__WALL | WaitPidFlag::__WNOTHREAD)).ok()
 }
 
 fn memory_of(pid: Pid) -> Option<File> {

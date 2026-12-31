@@ -53,6 +53,25 @@ impl Shares {
         found.map(|(place, _)| place.symbol.clone()).collect()
     }
 
+    /// The one among the symbols in which most runs.
+    pub(super) fn dearest(&self, symbols: &BTreeSet<String>) -> Option<(String, u64)> {
+        let work = self.work.iter();
+        let work = work.filter(|(place, _)| symbols.contains(&place.symbol));
+        let found = work.map(|(place, spent)| (place.symbol.clone(), spent.count));
+        found.max_by_key(|(_, count)| *count)
+    }
+
+    /// The function that one calls once in each call and spends all but a hundredth in.
+    pub(super) fn only_call(&self, symbol: &str) -> Option<(String, u64)> {
+        let (_, spent) = self.work.iter().find(|(place, _)| place.symbol == symbol)?;
+        let mut called = spent.calls.iter().filter_map(|(place, times)| {
+            let count = self.work.get(place)?.count;
+            let is_all = *times == spent.times && count >= spent.count / 100 * 99;
+            is_all.then(|| (place.symbol.clone(), count))
+        });
+        called.next_back()
+    }
+
     /// Those of the symbols that can all be looked at in the run, the seldom called first.
     pub(super) fn seldom(&self, symbols: &BTreeSet<String>) -> BTreeSet<String> {
         let wanted = self.work.iter();

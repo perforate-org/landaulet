@@ -7,6 +7,7 @@ mod args;
 mod check;
 mod finding;
 mod known;
+mod leaning;
 mod measured;
 mod outcome;
 mod record;
@@ -55,6 +56,7 @@ fn go(command: &Command) -> Result<Outcome, Failure> {
             }
             Ok(Outcome::Holds)
         }
+        Command::Leaning(driver) => leaning::check(driver),
         Command::CheckDriver(driver) => Ok(measured::conformance::check(driver)),
     }
 }

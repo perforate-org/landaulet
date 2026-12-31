@@ -73,6 +73,8 @@ struct Stack {
 struct Watch<'a> {
     told: &'a Told,
     costs: Vec<f64>,
+    symbols: &'a BTreeMap<u64, String>,
+    single: BTreeMap<u32, f64>,
     process: Process,
     by_start: BTreeMap<u64, usize>,
     numbers: HashMap<Vec<u8>, u32>,
@@ -159,6 +161,8 @@ impl Watched<'_> {
         let mut watch = Watch {
             told: &self.told,
             costs: costs.collect(),
+            symbols: &self.symbols,
+            single: BTreeMap::new(),
             process: Process::start(&self.program.path, &arguments, self.program.lowest)?,
             by_start: BTreeMap::new(),
             numbers: HashMap::new(),
@@ -310,6 +314,9 @@ impl Watch<'_> {
         let elements = u32::try_from(elements).ok().filter(|_| seen == Seen::All);
         if elements != Some(1) {
             self.held.insert(number, elements);
+        } else if let Some(single) = value::number(&bytes, 0, long) {
+            let single = u32::try_from(single).map_or(f64::INFINITY, f64::from);
+            self.single.insert(number, single);
         }
         if let Some(elements) = elements {
             self.follow(slot, number, bytes, elements);
@@ -399,7 +406,11 @@ impl Watch<'_> {
                     u32::try_from(elements).ok()
                 });
                 let seen = ObservedFunction::new(&function.name, inputs.collect());
-                functions.push(seen.holding(fixed.collect()));
+                let symbol = self.symbols.get(&function.start).cloned();
+                functions.push(
+                    seen.holding(fixed.collect())
+                        .with_symbol(symbol.unwrap_or_default()),
+                );
             }
         }
         let mut calls: Vec<ObservedCall> = Vec::new();
@@ -425,6 +436,8 @@ impl Watch<'_> {
                 within.add_instructions(cost);
             }
         }
-        Observed::new(functions, calls).holding(self.held, self.fresh)
+        Observed::new(functions, calls)
+            .holding(self.held, self.fresh)
+            .with_single(self.single)
     }
 }

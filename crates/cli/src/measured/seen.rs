@@ -19,6 +19,9 @@ pub(crate) struct Observed {
     /// the value, if that is known.
     #[serde(default)]
     fresh: BTreeMap<u32, u32>,
+    /// The numbers that single values are.
+    #[serde(skip)]
+    single: BTreeMap<u32, f64>,
     /// What the function called costs, if not all that it runs is that of the calls.
     #[serde(skip)]
     cost: Option<f64>,
@@ -34,6 +37,8 @@ pub(crate) struct ObservedFunction {
     /// How many elements each input holds whatever the call, where its type says so.
     #[serde(default)]
     fixed: Vec<Option<u32>>,
+    #[serde(skip)]
+    symbol: String,
     /// What a loop, or what the language itself goes through data with, does with each input, if
     /// that is told.
     #[serde(default)]
@@ -76,6 +81,7 @@ impl Observed {
             calls: Some(calls),
             held: BTreeMap::new(),
             fresh: BTreeMap::new(),
+            single: BTreeMap::new(),
             cost: None,
         }
     }
@@ -90,6 +96,15 @@ impl Observed {
             fresh,
             ..self
         }
+    }
+
+    pub(crate) fn with_single(self, single: BTreeMap<u32, f64>) -> Self {
+        Self { single, ..self }
+    }
+
+    /// The number that a value is, if it is a single one.
+    pub(crate) fn single(&self, value: u32) -> Option<f64> {
+        self.single.get(&value).copied()
     }
 
     pub(crate) fn with_cost(self, cost: Option<f64>) -> Self {
@@ -140,12 +155,21 @@ impl ObservedFunction {
             name: name.to_owned(),
             inputs,
             fixed: Vec::new(),
+            symbol: String::new(),
             uses: None,
         }
     }
 
     pub(crate) fn holding(self, fixed: Vec<Option<u32>>) -> Self {
         Self { fixed, ..self }
+    }
+
+    pub(crate) fn with_symbol(self, symbol: String) -> Self {
+        Self { symbol, ..self }
+    }
+
+    pub(crate) fn symbol(&self) -> &str {
+        &self.symbol
     }
 
     /// How many elements an input holds in every call. None if that differs, or is not known.

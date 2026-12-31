@@ -121,6 +121,24 @@ impl Known {
         Ok(Recurring::new(every.map(Every::calls), again, extra))
     }
 
+    /// How much a function would cost by the declarations of what it calls, against its own.
+    pub(crate) fn charged_parts(
+        &self,
+        declaration: &Declaration,
+        case: Case,
+        points: &[Point],
+    ) -> Result<Vec<Part>, Failure> {
+        self.parts(declaration, case, points)
+    }
+
+    /// The order that a function declares for an input.
+    pub(crate) fn declared_at(&self, name: &str, case: Case, sizes: &Sizes) -> Option<Order> {
+        let find = |name: &str| self.declarations.get(name);
+        let declaration = find(name)?;
+        let part = declaration.cost(case)?.part_of(sizes);
+        Some(declaration.expand(case, part, &find).ok()?.order())
+    }
+
     /// The parts of the inputs, by the formulas declared and the remainders found to matter.
     fn parts(
         &self,

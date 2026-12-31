@@ -82,6 +82,8 @@ pub mod adapt;
 mod bench;
 mod declared;
 #[cfg(feature = "std")]
+mod instead;
+#[cfg(feature = "std")]
 mod metrics;
 #[cfg(feature = "std")]
 mod points;

@@ -515,12 +515,23 @@ three_way_quicksort_by_the_median
 - That nothing was found does not show that there is nothing. Numbers that stand alone are not changed, nor how
   long a sequence is, and what two parts of an input have to do with each other is not looked for, as where points
   have to lie on a circle. [How often it is right](crates/cli/tests/adversaries.md).
-- `--format json` has the whole example, which the driver can be run on: `run ... with '{"xs": ...}'`.
+- `--format json` has the whole example. A driver in Python can be run on it: `run ... with '{"xs": ...}'`.
 
-It needs a driver in Python 3.12 or later so far. The others cannot put values into their inputs yet.
+It works with drivers in Python 3.12 or later and in Rust. The others do not say where their inputs are yet.
+
+In Rust the sequences are found in memory, in what `Bench` readies, with the help of the debug
+information, so this takes Linux on x86-64 and `cargo landaulet`, or `debug = true` in the profile. They go by
+their places there: `input.0.points` is the field `points` in the first part of the tuple.
+
+- Vectors, slices, arrays, strings and `VecDeque`s are changed, also within structs, but not hash tables,
+  trees and enums. A sequence of structs is rearranged as a whole, and each number in them as a sequence of its
+  own, `input.cost`: the invariants of a type are not known, so a value that its functions would never make may
+  come up.
+- An input is left out if the function panics on it or keeps the processor busy for more than 0.1 s.
 
 To try: `landaulet measure --search --backend driver -- python3 python/examples/adversaries.py`
-([source](python/examples/adversaries.py)), which counts steps of Python, as above.
+([source](python/examples/adversaries.py)), which counts steps of Python, as above, and
+`cargo landaulet measure --search --example adversaries` ([source](crates/rust/examples/adversaries.rs)).
 
 ## Checking for changes
 

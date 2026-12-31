@@ -181,9 +181,9 @@ impl<'a> Contents<'a> {
     }
 
     fn add_fields(&mut self, fields: &[Field], bytes: &[u8]) -> Option<()> {
-        fields.iter().try_for_each(|(at, of)| {
-            let size = self.types.size(*of);
-            self.add(*of, part(bytes, *at, size)?)
+        fields.iter().try_for_each(|field| {
+            let size = self.types.size(field.of);
+            self.add(field.of, part(bytes, field.at, size)?)
         })
     }
 

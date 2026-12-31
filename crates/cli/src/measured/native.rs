@@ -8,6 +8,7 @@ mod debug;
 mod process;
 mod registers;
 mod result;
+mod sequences;
 mod types;
 mod value;
 
@@ -18,11 +19,13 @@ use sha2::{Digest, Sha256};
 
 use crate::measured::seen::{Observed, ObservedCall, ObservedFunction};
 use changes::fresh;
-use debug::{Function, Language, Parameter, Place, Told};
+use debug::{Function, Language, Parameter, Place, Told, Whose};
 use process::{Event, Process};
 use registers::{R14, RDI, Registers};
 use result::returned;
-use types::TypeId;
+use sequences::Finder;
+pub(crate) use sequences::Sequence;
+use types::{Shape, TypeId};
 use value::{Contents, Held, Seen};
 
 /// A number that is far too large for a size counts as endless.
@@ -42,6 +45,13 @@ pub(crate) struct Program {
     bytes: Vec<u8>,
     /// The first address that it takes.
     lowest: u64,
+}
+
+/// Where a driver shows the inputs that it readied.
+pub(crate) struct Shown<'a> {
+    program: &'a Program,
+    /// The functions given the address of one, each for a type of its own.
+    told: Told,
 }
 
 /// Those of its functions to look at.
@@ -128,6 +138,22 @@ impl Program {
         })
     }
 
+    /// Readies looking at the inputs that the driver shows to the function of this name. None if it
+    /// does not say what they are made of.
+    pub(crate) fn shown(&self, marker: &str) -> Option<Shown<'_>> {
+        let file = object::File::parse(self.bytes.as_slice()).ok()?;
+        let marked = file.symbols().filter(|symbol| {
+            let name = symbol.name();
+            name.is_ok_and(|name| name.contains(marker))
+        });
+        let starts = marked.map(|symbol| symbol.address()).collect();
+        let told = debug::read(&self.bytes, &starts, Whose::Driver)?;
+        (!told.functions.is_empty()).then_some(Shown {
+            program: self,
+            told,
+        })
+    }
+
     /// Readies looking at the functions with the symbols. None if it does not say enough of any.
     pub(crate) fn watch(&self, symbols: &BTreeSet<String>) -> Option<Watched<'_>> {
         let file = object::File::parse(self.bytes.as_slice()).ok()?;
@@ -136,12 +162,37 @@ impl Program {
             Some((symbol.address(), name.clone()))
         });
         let symbols: BTreeMap<_, _> = named.collect();
-        let told = debug::read(&self.bytes, &symbols.keys().copied().collect())?;
+        let told = debug::read(&self.bytes, &symbols.keys().copied().collect(), Whose::Own)?;
         (!told.functions.is_empty()).then_some(Watched {
             program: self,
             told,
             symbols,
         })
+    }
+}
+
+impl Shown<'_> {
+    /// The sequences in the first input of a run. None if there is no telling.
+    pub(crate) fn sequences(&self, run: &[String]) -> Option<Vec<Sequence>> {
+        let arguments = [self.program.arguments.as_slice(), run].concat();
+        let mut process = Process::start(&self.program.path, &arguments, self.program.lowest)?;
+        for function in &self.told.functions {
+            process.stop_at_own(function.start)?;
+        }
+        let Event::At(address) = process.go_on()? else {
+            return None;
+        };
+        let own = process.own(address);
+        let functions = &mut self.told.functions.iter();
+        let [parameter] = functions.find(|it| it.start == own)?.parameters.as_slice() else {
+            return None;
+        };
+        let types = &self.told.types;
+        let Shape::Reference(of) = types.get(parameter.of)?.shape else {
+            return None;
+        };
+        let at = process.registers()?.get(RDI)?;
+        Some(Finder::all(types, &process, of, at))
     }
 }
 

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use gimli::{AttributeValue, constants as dw};
 
-use super::entries::{At, Entries, Language, number};
-use crate::measured::native::types::{Kind, Shape, Tree, Type, TypeId, Types};
+use super::entries::{At, Entries, Language, Member, number};
+use crate::measured::native::types::{Field, Plain, Shape, Tree, Type, TypeId, Types};
 
 /// The types asked for.
 pub(super) struct Layouts<'a> {
@@ -79,15 +79,18 @@ impl<'a> Layouts<'a> {
                 shape: Shape::Address,
             }),
             dw::DW_TAG_base_type => {
-                let encoding = entry.attr_value(dw::DW_AT_encoding);
-                let is_float = encoding == Some(AttributeValue::Encoding(dw::DW_ATE_float));
-                told(Shape::Plain(if is_float {
-                    Kind::Float
-                } else {
-                    Kind::Integer
+                let encoding = match entry.attr_value(dw::DW_AT_encoding) {
+                    Some(AttributeValue::Encoding(encoding)) => Some(encoding),
+                    _ => None,
+                };
+                told(Shape::Plain(match encoding {
+                    Some(dw::DW_ATE_float) => Plain::Float,
+                    Some(dw::DW_ATE_signed | dw::DW_ATE_signed_char) => Plain::Signed,
+                    Some(dw::DW_ATE_unsigned | dw::DW_ATE_unsigned_char) => Plain::Unsigned,
+                    _ => Plain::Choice,
                 }))
             }
-            dw::DW_TAG_enumeration_type => told(Shape::Plain(Kind::Integer)),
+            dw::DW_TAG_enumeration_type => told(Shape::Plain(Plain::Choice)),
             dw::DW_TAG_typedef
             | dw::DW_TAG_const_type
             | dw::DW_TAG_volatile_type
@@ -137,6 +140,7 @@ impl<'a> Layouts<'a> {
     fn structure(&mut self, at: At, name: &str) -> Option<Shape> {
         let of = name.split('<').next().unwrap_or_default();
         match of {
+            "String" | "&str" | "&mut str" => self.text(at),
             "Vec" => self.sequence(at, "pointer", "len", "T"),
             "VecDeque" => self.ring(at),
             "RawTable" => self.table(at),
@@ -226,8 +230,16 @@ impl<'a> Layouts<'a> {
         let kept = members
             .iter()
             .filter(|member| !without.contains(&member.name));
-        let fields = kept.map(|member| (member.at, self.type_of(member.of)));
+        let fields = kept.map(|member| self.field(member));
         Shape::Struct(fields.collect())
+    }
+
+    fn field(&mut self, member: &Member<'_>) -> Field {
+        Field {
+            name: member.name.to_owned(),
+            at: member.at,
+            of: self.type_of(member.of),
+        }
     }
 
     fn variants(&mut self, part: At) -> Option<Shape> {
@@ -260,9 +272,7 @@ impl<'a> Layouts<'a> {
                 None => None,
             };
             let members = self.entries.members((part.0, variant.offset()));
-            let fields = members
-                .iter()
-                .map(|member| (member.at, self.type_of(member.of)));
+            let fields = members.iter().map(|member| self.field(member));
             variants.push((told, fields.collect()));
         }
         Some(Shape::Variants {
@@ -278,6 +288,21 @@ impl<'a> Layouts<'a> {
             pointer: self.entries.find(at, pointer)?.at,
             length: self.entries.find(at, length)?.at,
             of: self.type_of(of),
+        })
+    }
+
+    fn text(&mut self, at: At) -> Option<Shape> {
+        let of = self.types.reserve();
+        let shape = Shape::Plain(Plain::Letter);
+        self.types.set(of, Type { size: 1, shape });
+        let place = |names: [&str; 2]| {
+            let mut names = names.into_iter();
+            names.find_map(|name| self.entries.find(at, name))
+        };
+        Some(Shape::Sequence {
+            pointer: place(["data_ptr", "pointer"])?.at,
+            length: place(["length", "len"])?.at,
+            of,
         })
     }
 

@@ -4,7 +4,7 @@ use landaulet_core::{Order, Point};
 
 use crate::Failure;
 use crate::finding::{Finding, Part, Verdict};
-use crate::measured::adversary::{Hard, Sought};
+use crate::measured::adversary::{Hard, Lead, Sought};
 use crate::outcome::Outcome;
 
 /// What a search for dearer inputs says of a function.
@@ -44,6 +44,7 @@ impl Adversary {
         for hard in sought.hard {
             let findings = judge(hard.points.clone())?;
             let stands = findings.iter().find_map(Stands::of);
+            let stands = stands.map(|stands| stands.given(hard.lead));
             found.extend(stands.map(|stands| Found { hard, stands }));
         }
         Ok(Self {
@@ -78,6 +79,15 @@ impl Found {
 }
 
 impl Stands {
+    /// What grows faster than declared leaves the usual inputs behind. Where it does not, the
+    /// measurements contradict each other.
+    fn given(self, lead: Lead) -> Self {
+        match (self, lead) {
+            (Self::Faster(order, _), Lead::Stays) => Self::Unclear(order),
+            (stands, Lead::Grows | Lead::Stays) => stands,
+        }
+    }
+
     /// None if there is nothing to tell.
     fn of(finding: &Finding) -> Option<Self> {
         let is_faster = |part: &&Part| matches!(part.verdict, Verdict::Exceeds(_));

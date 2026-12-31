@@ -26,6 +26,14 @@ name = "declared"
 required-features = ["std"]
 
 [[example]]
+name = "adversaries"
+required-features = ["std"]
+
+[[example]]
+name = "adversaries_more"
+required-features = ["std"]
+
+[[example]]
 name = "lookup"
 required-features = ["std"]
 

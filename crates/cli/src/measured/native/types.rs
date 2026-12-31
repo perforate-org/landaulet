@@ -8,7 +8,12 @@ pub(super) const DEEPEST: usize = 24;
 pub(super) struct TypeId(usize);
 
 /// A part of a value: how far from its start it lies.
-pub(super) type Field = (u64, TypeId);
+#[derive(Clone, Debug)]
+pub(super) struct Field {
+    pub(super) name: String,
+    pub(super) at: u64,
+    pub(super) of: TypeId,
+}
 
 /// In the order in which the parts of a union count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,10 +22,31 @@ pub(super) enum Kind {
     Float,
 }
 
+/// What a number says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Plain {
+    Signed,
+    Unsigned,
+    Float,
+    /// A byte of a text.
+    Letter,
+    /// Which of several it is, and not all numbers are one of them: a truth value, a character.
+    Choice,
+}
+
+impl Plain {
+    pub(super) const fn kind(self) -> Kind {
+        match self {
+            Self::Float => Kind::Float,
+            Self::Signed | Self::Unsigned | Self::Letter | Self::Choice => Kind::Integer,
+        }
+    }
+}
+
 /// What a value is made of. All distances are in bytes from the start of the value.
 #[derive(Clone, Debug)]
 pub(super) enum Shape {
-    Plain(Kind),
+    Plain(Plain),
     /// Where something is that there is no telling the length of.
     Address,
     /// What it points to is what counts.
@@ -124,7 +150,11 @@ impl Types {
         let mut size = 0_u64;
         let mut fields = Vec::new();
         for part in parts {
-            fields.push((size, *part));
+            fields.push(Field {
+                name: String::new(),
+                at: size,
+                of: *part,
+            });
             size = size.saturating_add(self.size(*part).next_multiple_of(8));
         }
         let id = self.reserve();
@@ -154,8 +184,8 @@ impl Types {
             Shape::Array { of, count } => self.elements_within(*of, deep)?.checked_mul(*count),
             Shape::Struct(fields) => {
                 let mut fields = fields.iter();
-                fields.try_fold(0_u64, |all, (_, of)| {
-                    all.checked_add(self.elements_within(*of, deep)?)
+                fields.try_fold(0_u64, |all, field| {
+                    all.checked_add(self.elements_within(field.of, deep)?)
                 })
             }
             Shape::Address
@@ -195,7 +225,7 @@ impl Types {
         };
         match &it.shape {
             Shape::Plain(_) | Shape::Unreadable if it.size == 0 => {}
-            Shape::Plain(kind) => push(0, it.size, *kind),
+            Shape::Plain(plain) => push(0, it.size, plain.kind()),
             Shape::Address | Shape::Reference(_) | Shape::Pointer(_) => {
                 push(0, it.size, Kind::Integer);
             }
@@ -230,6 +260,6 @@ impl Types {
     fn add_fields(&self, fields: &[Field], from: u64, found: &mut Vec<Scalar>) -> Option<()> {
         fields
             .iter()
-            .try_for_each(|(at, of)| self.add_scalars(*of, from.saturating_add(*at), found))
+            .try_for_each(|it| self.add_scalars(it.of, from.saturating_add(it.at), found))
     }
 }

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use landaulet_protocol::{Counted, Description, Part, Run};
 
 use crate::bench::Measured;
+use crate::instead::INPUT_MARKER;
 
 /// Callgrind `--dump-before` / `--zero-before` pattern matching `landaulet_batch_boundary`.
 const BATCH_MARKER: &str = "*landaulet_batch_boundary*";
@@ -62,7 +63,7 @@ impl Suite {
             .iter()
             .map(|function| function.described().clone());
         let description = Description::new("rust", functions.collect())
-            .with_batch_marker(BATCH_MARKER)
+            .with_markers(BATCH_MARKER, INPUT_MARKER)
             .with_counter("driver");
         serde_json::to_string_pretty(&description).map_err(|error| error.to_string())
     }

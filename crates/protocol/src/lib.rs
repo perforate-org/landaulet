@@ -32,12 +32,16 @@
 //!   something in the element, comes before or after that, or before or after the element's place,
 //!   `free` if the same is done whatever the element holds, and `mixed` for anything else.
 //! - `driver given <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]`
-//!   (optional, advertised via [`Description::giver`]) readies the input and prints as JSON the
+//!   (optional, advertised via [`Varying::Giver`]) readies the input and prints as JSON the
 //!   sequences in it, as [`Given`]. Such a driver takes `with <JSON>` after the sizes of a run too:
 //!   the same with other values, which it puts in the place of its own each time that it has
 //!   readied the input. It also has `driver counts`, which reads the arguments of runs as `batch`
 //!   does and prints a line for each: what `count` does, or `null` if the function fails, or takes
 //!   so long on values that are not the driver's own that it may never end.
+//! - A driver whose program has debug information needs none of that. If it names a function as
+//!   [`Varying::Marker`], and calls it with the address of the input each time that it
+//!   has readied that, landaulet reads the sequences from memory there. `with <JSON>` is then a
+//!   list of [`Patch`]es: bytes to write into the input after that.
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:
@@ -64,7 +68,7 @@ use std::collections::BTreeMap;
 use landaulet_core::{Declaration, DeclarationError, Sizes};
 use serde::{Deserialize, Serialize};
 
-pub use given::{Given, Values};
+pub use given::{Given, Instead, Patch, Values};
 pub use guess::{Guess, Questions};
 pub use run::{Part, Run, RunError};
 
@@ -89,6 +93,20 @@ pub struct Description {
     /// What the driver reads its inputs with, if it supports `driver given <run-args...>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     giver: Option<String>,
+    /// The function that is called with the address of each input readied, if the driver has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_marker: Option<String>,
+}
+
+/// How other values are put into the inputs of a driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Varying<'a> {
+    /// The driver supports `driver given`, runs `with` other values and `driver counts`. The name is
+    /// that of what it reads its inputs with.
+    Giver(&'a str),
+    /// It runs `with` other bytes, and calls a function whose name contains this with the address of
+    /// each input that it has readied.
+    Marker(&'a str),
 }
 
 /// Deterministic counts reported directly by a driver via `driver count <run-args...>`.
@@ -148,14 +166,21 @@ impl Description {
             counter: None,
             observer: None,
             giver: None,
+            input_marker: None,
         }
     }
 
-    /// Advertises that this driver supports `batch` mode with `marker` separating runs.
+    /// Advertises what the driver calls for landaulet to notice: before and after each run of a
+    /// `batch`, a function whose name matches `batch`, and each time that it has readied an input,
+    /// one whose name contains `input`, with the address of that. Runs `with` bytes put into it
+    /// have them put there then.
     #[must_use]
-    pub fn with_batch_marker(mut self, marker: impl Into<String>) -> Self {
-        self.batch_marker = Some(marker.into());
-        self
+    pub fn with_markers(self, batch: &str, input: &str) -> Self {
+        Self {
+            batch_marker: Some(batch.to_owned()),
+            input_marker: Some(input.to_owned()),
+            ..self
+        }
     }
 
     /// The symbol whose entry separates runs in `batch` mode, if the driver supports it.
@@ -183,11 +208,11 @@ impl Description {
         self.observer.as_deref()
     }
 
-    /// What the driver reads its inputs with, if it supports `driver given` and runs `with` other
-    /// values.
+    /// How other values are put into its inputs, if there is a way.
     #[must_use]
-    pub fn giver(&self) -> Option<&str> {
-        self.giver.as_deref()
+    pub fn varying(&self) -> Option<Varying<'_>> {
+        let giver = self.giver.as_deref().map(Varying::Giver);
+        giver.or_else(|| self.input_marker.as_deref().map(Varying::Marker))
     }
 
     /// The files whose change may change what a function costs, if the driver is more than its

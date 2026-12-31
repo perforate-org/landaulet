@@ -181,17 +181,15 @@ fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
 
     for (function, even, odd) in [("pairs", "O(n)", "O(1)"), ("pairs_unsaid", "O(n)", "O(n)")] {
         let lines = said_of(function, said);
-        let (first, second) = lines.split_once("n ≡ 0 (mod 2)").unwrap();
+        let (first, second) = lines.split_once("n ≡ 0 (mod 2)").unwrap_or_default();
         assert!(first.contains("T(n) = "), "{said}");
-        assert!(second.contains("n ≡ 1 (mod 2)  (±0.0%)"), "{said}");
-        assert!(
-            second.contains(&format!("T(n) ∈ {even}, as declared")),
-            "{said}"
-        );
-        assert!(
-            second.ends_with(&format!("T(n) ∈ {odd}, as declared")),
-            "{said}"
-        );
+        let (of_even, of_odd) = second
+            .split_once("n ≡ 1 (mod 2)  (±0.0%)")
+            .unwrap_or_default();
+        for (half, order) in [(of_even, even), (of_odd, odd)] {
+            let holds = format!("T(n) ∈ {order}, as declared");
+            assert!(half.contains(&holds), "{said}");
+        }
     }
 }
 
@@ -426,11 +424,12 @@ fn cargo_subcommand_builds_and_measures_example() {
             "measure",
             "--anew",
             "--only",
-            "sum",
+            "first",
             "--format",
             "json",
             "--example",
-            "driver",
+            // Not one that other tests measure meanwhile: Cargo puts another program in its place.
+            "leaning",
             "--package",
             "landaulet-cli",
             "--profile",
@@ -442,7 +441,7 @@ fn cargo_subcommand_builds_and_measures_example() {
     assert_eq!(output.status.code(), Some(0), "{}", said(&output));
     let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(parsed["outcome"], "holds");
-    assert_eq!(parsed["functions"][0]["name"], "sum");
+    assert_eq!(parsed["functions"][0]["name"], "first");
 }
 
 #[test]

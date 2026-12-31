@@ -15,7 +15,9 @@ mod table;
 
 use std::process::ExitCode;
 
-use args::Command;
+use args::{Command, Versions};
+use finding::versions::{Comparison, Version};
+use measured::checkout::Checkout;
 use outcome::Outcome;
 
 /// Anything that stops the program, already in words.
@@ -54,6 +56,26 @@ fn go(command: &Command) -> Result<Outcome, Failure> {
                 print!("{rendered}");
             }
             Ok(Outcome::Holds)
+        }
+        Command::Compare(spec) => {
+            let (before, after) = match &spec.versions {
+                Versions::Reports { before, after } => (
+                    std::fs::read_to_string(before)?,
+                    std::fs::read_to_string(after)?,
+                ),
+                Versions::Since {
+                    revision,
+                    target,
+                    measure,
+                } => {
+                    let checkout = Checkout::since(revision)?;
+                    let before = check::json(measure, &checkout.build(target)?)?;
+                    (before, check::json(measure, &target.build()?)?)
+                }
+            };
+            let comparison = Comparison::new(&Version::read(&before)?, &Version::read(&after)?);
+            print!("{}", report::comparison(&comparison, spec.format)?);
+            Ok(comparison.outcome())
         }
         Command::CheckDriver(driver) => Ok(measured::conformance::check(driver)),
     }

@@ -9,6 +9,7 @@ use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::{Growth, Kind, Signature};
+use crate::finding::versions::Facts;
 use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
@@ -72,6 +73,8 @@ struct FunctionJson {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     switches: Vec<Told>,
     kept: Vec<KeptJson>,
+    /// What `landaulet compare` sets against another version.
+    facts: Facts,
 }
 
 #[derive(Serialize)]
@@ -294,6 +297,7 @@ fn function_json(checked: &Checked) -> FunctionJson {
         advice,
         switches: checked.advised.switches.iter().map(Told::of).collect(),
         kept,
+        facts: checked.facts.clone(),
     }
 }
 

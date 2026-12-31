@@ -95,6 +95,11 @@ impl<'a> Contracts<'a> {
         self.names.get(symbol).copied()
     }
 
+    /// Whether it is known which code is that of a function.
+    pub(super) fn is_known(&self, name: &str) -> bool {
+        self.reached.contains_key(name)
+    }
+
     /// The declared functions that the code of one leads to, with the way there.
     pub(super) fn reached_from(&self, name: &str) -> BTreeMap<&'a str, Way> {
         self.reached.get(name).cloned().unwrap_or_default()

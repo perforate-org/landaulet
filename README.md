@@ -550,6 +550,50 @@ Pass `--format json` to `measure` or `fit` for machine-readable output, or `--fo
 `measure` for SARIF 2.1.0 diagnostics in CI and editors. `landaulet report REPORT.json` renders a
 self-contained HTML/SVG report (with optional `--against BASE.json` and `--output FILE`).
 
+### Keeping what was promised
+
+`measure` tells whether a function costs what it declares, but not whether it still declares what it did.
+One that now declares `n` and costs O(n) passes, though its callers may rely on the `log(n)` that it declared
+before. `landaulet compare` sets the promises of two versions against each other:
+
+```sh
+landaulet compare --since main --example own    # builds and measures both
+landaulet compare before.json after.json        # reports of `landaulet measure --format json`
+```
+
+```text
+look
+  breaks    PROMISES LESS on average and at worst: O(log n) before, now only O(n)
+            see that no caller needs what it promised
+counts
+  breaks    PROMISES LESS on average and at worst: O(n log n) before, now only O(n²)
+            see that no caller needs what it promised
+  why       it calls look, see above
+starts_to_lean
+  leans     ON MORE THAN roomy DECLARES: up to 256 calls would come to O(n²), not O(n), if each cost what it may
+            roomy is measured to grow slower than it declares: declare that there, or O(n²) here
+...
+of the functions, 7 BREAK what they promised; 3 LEAN on what nobody promises, and did not before; 5 keep what they promised
+```
+
+| | |
+| --- | --- |
+| `breaks` | It promises less than it did, counting what the functions that it names promise, or no longer costs what it promises. Only this fails. |
+| `leans` | It holds, but newly relies on [what nobody promised](#leaning-on-what-nobody-promised). |
+| `unclear` | The measurements do not tell, the sizes have other names, or the function is gone or has another name. |
+| `grows`, `better` | It costs more than before, but no more than it promised, or it promises more. |
+
+- `--since` takes what the current commit and the revision last had in common, checks it out beside your
+  files and removes it again. It is for Cargo targets. For others, measure both versions yourself.
+- *why* names the functions called that changed too. It explains, and is no proof. Every function is
+  checked whatever its callees do, so a call that was not seen hides nothing that was measured.
+- A weaker promise fails even if you mean it, once: the next change is compared with the new one.
+- It compares how costs grow and the numbers of `max`, `half` and `fixed`. For a cost that is 5% greater
+  there is `--against`. How often `every` comes is not compared, nor from which size on another formula holds.
+
+[`compare.md`](crates/cli/tests/compare.md) has how often it is right on small functions of which that is
+known.
+
 ## What did not change
 
 Landaulet keeps what it counted in `~/.cache/landaulet`, or in `$XDG_CACHE_HOME/landaulet`, and the

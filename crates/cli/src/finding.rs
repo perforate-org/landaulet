@@ -4,6 +4,7 @@ pub(crate) mod adversary;
 pub(crate) mod limits;
 pub(crate) mod recurring;
 pub(crate) mod signature;
+pub(crate) mod versions;
 pub(crate) mod within;
 
 use landaulet_core::{
@@ -14,6 +15,7 @@ use landaulet_core::{
 use crate::measured::row::Dearest;
 use crate::outcome::Outcome;
 use crate::record::{Costs, Entry, Range};
+use versions::{Growth, Stands};
 
 /// How much dearer, as a share of the cost recorded, a function may become.
 const DRIFT: f64 = 0.05;
@@ -92,13 +94,15 @@ fn large(parts: &[Part]) -> impl Iterator<Item = &Part> {
     })
 }
 
+/// How large inputs are measured to grow, and how all stand to what is declared.
+pub(crate) fn growth(parts: &[Part]) -> (Growth, Stands) {
+    let each = large(parts).map(|part| (part.classes.clone(), part.orders()));
+    let stands = parts.iter().map(Part::stands).max();
+    (each.collect(), stands.unwrap_or_default())
+}
+
 fn has_broken_part(parts: &[Part]) -> bool {
-    parts.iter().any(|part| match part.verdict {
-        Verdict::Exceeds(_) | Verdict::Untold(_) => true,
-        Verdict::Holds(_) | Verdict::Unclear(_) | Verdict::Bounded(..) | Verdict::Undeclared => {
-            false
-        }
-    })
+    parts.iter().any(|part| part.stands() == Stands::Broken)
 }
 
 impl Finding {
@@ -127,6 +131,15 @@ impl Finding {
 }
 
 impl Part {
+    fn stands(&self) -> Stands {
+        match self.verdict {
+            Verdict::Holds(_) | Verdict::Bounded(..) => Stands::Holds,
+            Verdict::Unclear(_) => Stands::Unsettled,
+            Verdict::Exceeds(_) | Verdict::Untold(_) => Stands::Broken,
+            Verdict::Undeclared => Stands::Unchecked,
+        }
+    }
+
     /// The formula declared, where the measurements alone point to none and it follows them.
     pub(crate) fn declared(&self) -> Option<&Explained> {
         let shape = self.pieces.last()?.shape();

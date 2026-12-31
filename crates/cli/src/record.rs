@@ -202,15 +202,15 @@ impl Range {
 }
 
 /// A remainder is written as in a declaration.
-mod classes {
+pub(crate) mod classes {
     use landaulet_core::Class;
     use serde::{Deserialize, Deserializer, Serializer, de};
 
-    pub(super) fn serialize<S: Serializer>(classes: &[Class], to: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(classes: &[Class], to: S) -> Result<S::Ok, S::Error> {
         to.collect_seq(classes.iter().map(ToString::to_string))
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Class>, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Class>, D::Error> {
         let classes = Vec::<String>::deserialize(from)?;
         let classes = classes.iter().map(|class| class.parse());
         classes.collect::<Result<_, _>>().map_err(de::Error::custom)

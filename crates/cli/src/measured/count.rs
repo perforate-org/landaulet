@@ -29,6 +29,7 @@ use past::Past;
 use trace::Trace;
 
 pub(crate) use events::Metrics;
+pub(crate) use memory::place;
 pub(crate) use past::Before;
 pub(crate) use varied::By;
 use varied::Variation;

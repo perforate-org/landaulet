@@ -14,13 +14,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 from .counter import free_tool
-from .scans import Scan, scans_of
+from .passes import Passes
 from .values import FIXED, Enough, Missing, Values
 
 # A function that calls more often than this is left with what was seen so far.
 _MOST_CALLS = 100_000
-# How many elements to look at in all where Python itself goes through a list.
-_MOST_SCANNED = 5_000_000
 # After as many values in a row that hold too much, an input is not looked at any more: a table
 # only grows.
 _TOO_LARGE = 50
@@ -60,7 +58,7 @@ class _Seen:
         numbers = []
         for at, value in enumerate(inputs):
             is_looked_at = self._too_large[at] < _TOO_LARGE
-            number = values.number(value) if is_looked_at else None
+            number = values.number(value, (self.number, at)) if is_looked_at else None
             self._too_large[at] = self._too_large[at] + 1 if number is None else 0
             numbers.append(number)
         return numbers
@@ -114,11 +112,9 @@ class _Observer:
         self._rows: list[list[Any]] = []
         self._steps = 0
         self._sees_all = True
-        self._scans: dict[types.CodeType, dict[int, Scan]] = {}
-        # The places where a list is gone through, by their names and inputs, and each time that was.
-        self._scanning: dict[tuple[str, ...], int] = {}
-        self._scan_rows: list[list[Any]] = []
-        self._left_to_scan = _MOST_SCANNED
+        self._passes = Passes(
+            self._values, lambda code: None if _is_foreign(code) else _name_of(code)
+        )
         self._thread = threading.get_ident()
 
     def _function(self, code: types.CodeType) -> _Seen | None:
@@ -149,30 +145,11 @@ class _Observer:
         # The objects given: a parameter that the function sets anew is its own.
         return call.function.numbers(self._values, (*call.given, *self._outside(call)))
 
-    def on_step(self, code: types.CodeType, offset: int) -> None:
+    def on_step(self, _code: types.CodeType, offset: int) -> None:
         self._steps += 1
-        scan = self._scans_of(code).get(offset)
-        if scan is not None and threading.get_ident() == self._thread:
-            self._scan(code, scan, sys._getframe(1))
-
-    def _scans_of(self, code: types.CodeType) -> dict[int, Scan]:
-        if code not in self._scans:
-            self._scans[code] = {} if _is_foreign(code) else scans_of(code)
-        return self._scans[code]
-
-    def _scan(self, code: types.CodeType, scan: Scan, frame: types.FrameType) -> None:
-        """Takes down that Python itself goes through a list, as if a function were called."""
-        passed = scan.passes(frame) if self._left_to_scan > 0 else None
-        if passed is None:
-            return
-        data, wanted, count = passed
-        self._left_to_scan -= len(data)
-        self._steps += count
-        name = f"{_name_of(code)}, {scan.how} {scan.inputs[0]}"
-        number = self._scanning.setdefault((name, *scan.inputs), len(self._scanning))
-        given = [self._values.number(data), self._values.number(wanted) if scan.wanted else None]
-        within = self._open[-1].row if self._open else None
-        self._scan_rows.append([number, within, given, None, None, count])
+        if threading.get_ident() == self._thread:
+            within = self._open[-1].row if self._open else None
+            self._steps += self._passes.step(sys._getframe(1), offset, self._steps, within)
 
     def on_start(self, code: types.CodeType, _offset: int) -> None:
         function = self._function(code)
@@ -193,19 +170,20 @@ class _Observer:
         self._open.append(call)
 
     def on_return(self, code: types.CodeType, _offset: int, result: Any) -> None:
-        self._end(code, lambda: self._values.number(result))
+        self._end(code, lambda function: self._values.number(result, (function, None)))
 
     def on_unwind(self, code: types.CodeType, _offset: int, error: BaseException) -> None:
-        self._end(code, lambda: self._values.number(("raised", type(error))))
+        self._end(code, lambda _: self._values.number(("raised", type(error))))
 
-    def _end(self, code: types.CodeType, result: Callable[[], int | None]) -> None:
+    def _end(self, code: types.CodeType, result: Callable[[int], int | None]) -> None:
         if threading.get_ident() != self._thread:
             return
+        self._passes.left(sys._getframe(2))
         if not self._open or self._open[-1].code is not code:
             return
         call = self._open.pop()
         self._rows[call.row][3:] = [
-            result(),
+            result(call.function.number),
             _changed(call.before, self._numbers(call)),
             self._steps - call.from_step,
         ]
@@ -213,15 +191,12 @@ class _Observer:
     def seen(self) -> dict[str, Any]:
         functions = [it for it in self._functions.values() if it is not None]
         told: list[dict[str, Any]] = [{"name": it.name, "inputs": it.inputs()} for it in functions]
-        rows = self._rows
-        if self._left_to_scan > 0:
-            for name, *inputs in self._scanning:
-                told.append({"name": name, "inputs": inputs, "fixed": [None, 1]})
-            rows = rows + [[len(functions) + row[0], *row[1:]] for row in self._scan_rows]
+        passing, passes = self._passes.seen(len(functions))
         return {
-            "functions": told,
-            "calls": rows if self._sees_all else None,
+            "functions": told + passing,
+            "calls": self._rows + passes if self._sees_all else None,
             "held": self._values.held,
+            "fresh": self._values.fresh,
         }
 
 

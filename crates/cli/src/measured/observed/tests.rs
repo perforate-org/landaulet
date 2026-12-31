@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::measured::seen::Observed;
 
-use super::{Behaviour, behaviours};
+use super::{Behaviour, Data, Way, behaviours};
 
 /// Collects the calls of one function as a driver would tell them.
 #[derive(Default)]
@@ -145,7 +145,9 @@ fn the_same_data_gone_through_in_each_call_is_seen() {
     let seen = on_more(|n| looks(n, |n| 5 * n + 20, |_| 7, 1));
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].name, "look");
-    assert_eq!(seen[0].scanned.as_deref(), Some("data"));
+    let scan = seen[0].scanned.as_ref().unwrap();
+    assert_eq!((scan.input.as_str(), scan.data), ("data", Data::Same));
+    assert_eq!(scan.way, None);
     assert_eq!(last(&seen[0], &Metric::Scanned), 256.0 * 256.0);
     assert_eq!(last(&seen[0], &Metric::Elements), 256.0);
 }
@@ -162,10 +164,82 @@ fn a_call_that_is_given_as_much_more_goes_through_that_too() {
     assert!(on_more(|n| looks(n, |n| 5 * n + 20, |_| 7, n)).is_empty());
 }
 
+/// The same with as many elements new in each value of the data, and with what is said of a loop that
+/// goes through it.
+fn looks_at_changing(n: u32, fresh: u32, how: &str) -> Observed {
+    let seen = looks(n, |n| 5 * n + 20, |at| 10_000 + at, 1);
+    let calls: Vec<_> = seen.calls().unwrap().to_vec();
+    let mut told: Vec<_> = calls
+        .iter()
+        .map(|it| {
+            json!([
+                it.function(),
+                it.within(),
+                it.inputs(),
+                2,
+                false,
+                it.instructions()
+            ])
+        })
+        .collect();
+    let loops = calls.iter().filter(|it| it.function() == 1);
+    told.extend(loops.map(|it| json!([2, 0, it.inputs(), null, null, 1])));
+    let numbers = (0..n).map(|at| (10_000 + at).to_string());
+    let held: serde_json::Map<_, _> = numbers.clone().map(|it| (it, json!(n))).collect();
+    let fresh: serde_json::Map<_, _> = numbers.skip(1).map(|it| (it, json!(fresh))).collect();
+    let inputs = json!(["data", "wanted"]);
+    let functions = json!([
+        { "name": "all", "inputs": [] },
+        { "name": "look", "inputs": inputs },
+        { "name": "look, for data", "inputs": inputs, "uses": ["free", how] },
+    ]);
+    let all = json!({ "functions": functions, "calls": told, "held": held, "fresh": fresh });
+    serde_json::from_value(all).unwrap()
+}
+
+#[test]
+fn data_of_which_little_changes_is_the_same_again() {
+    let seen = on_more(|n| looks_at_changing(n, 1, "order"));
+    assert_eq!(seen.len(), 1);
+    let scan = seen[0].scanned.as_ref().unwrap();
+    assert_eq!(scan.data, Data::Changing);
+    assert_eq!(scan.way, Some(Way::Sorted(vec!["wanted".to_owned()])));
+    assert_eq!(last(&seen[0], &Metric::Elements), 256.0 + 255.0);
+}
+
 #[test]
 fn data_that_changes_is_not_the_same_again() {
     let seen = on_more(|n| looks(n, |n| 5 * n + 20, |at| 10_000 + at, 1));
     assert!(seen.is_empty());
+    assert!(on_more(|n| looks_at_changing(n, n / 2, "order")).is_empty());
+}
+
+#[test]
+fn what_is_more_than_compared_is_told_too() {
+    let seen = on_more(|n| looks_at_changing(n, 1, "mixed"));
+    let way = seen[0].scanned.as_ref().unwrap().way.clone();
+    assert_eq!(way, Some(Way::Unknown(vec!["wanted".to_owned()])));
+}
+
+/// A call that returns as much as it is given has to write that, and one that finds the same each time
+/// does not have to find it again.
+#[test]
+fn a_result_as_large_as_the_data_takes_as_long() {
+    let returning = |n: u32, result: &dyn Fn(u32) -> u32| -> Observed {
+        let look = |at: u32| json!([1, 0, [7, 1_000 + at], result(at), false, 5 * n + 20]);
+        let mut calls = vec![json!([0, null, [], 3, false, n * (5 * n + 20)])];
+        calls.extend((0..n).map(look));
+        let numbers = std::iter::once(7).chain((0..n).map(result));
+        let held: serde_json::Map<_, _> = numbers.map(|it| (it.to_string(), json!(n))).collect();
+        let functions = json!([
+            { "name": "all", "inputs": [] },
+            { "name": "look", "inputs": ["data", "wanted"] },
+        ]);
+        serde_json::from_value(json!({ "functions": functions, "calls": calls, "held": held }))
+            .unwrap()
+    };
+    assert!(on_more(|n| returning(n, &|at| 20_000 + at)).is_empty());
+    assert_eq!(on_more(|n| returning(n, &|_| 20_000)).len(), 1);
 }
 
 #[test]

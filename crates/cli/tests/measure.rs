@@ -660,6 +660,7 @@ fn what_python_goes_through_again_is_seen() {
             ("pairs", "pairs, in numbers", "numbers"),
             ("range_sums", "_between", "numbers"),
             ("shares", "shares, max numbers", "numbers"),
+            ("without_doubles", "without_doubles, in kept", "kept"),
         ]
     );
     let report = file("scans.json");
@@ -788,6 +789,7 @@ mod compiled {
                 ("search_each", "scans::among", "all"),
                 ("sum_ranges", "scans::sum_of", "all"),
                 ("rank_each", "scans::rank", "all"),
+                ("without_doubles", "scans::add_new", "kept"),
             ]
         );
     }

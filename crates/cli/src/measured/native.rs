@@ -3,6 +3,7 @@
 //! The program needs its debug information, which says where a function finds its parameters when
 //! it starts. The machine code stays that of the release build.
 
+mod changes;
 mod debug;
 mod process;
 mod registers;
@@ -16,6 +17,7 @@ use object::{Object, ObjectSegment, ObjectSymbol};
 use sha2::{Digest, Sha256};
 
 use crate::measured::seen::{Observed, ObservedCall, ObservedFunction};
+use changes::fresh;
 use debug::{Function, Language, Parameter, Place, Told};
 use process::{Event, Process};
 use registers::{R14, RDI, Registers};
@@ -76,10 +78,22 @@ struct Watch<'a> {
     numbers: HashMap<Vec<u8>, u32>,
     /// How many elements what has a number holds, if not one. None if that cannot be told.
     held: BTreeMap<u32, Option<u32>>,
+    /// How many of them were not in what was in the same slot before.
+    fresh: BTreeMap<u32, u32>,
+    /// What was last in each slot.
+    last: HashMap<Slot, (u32, Vec<u8>)>,
     open: Vec<Open>,
     rows: Vec<Row>,
     /// How often each function was called.
     calls: Vec<usize>,
+}
+
+/// Where a function has a value.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Slot {
+    /// The function and which of its parameters it is, by their places.
+    Given(usize, usize),
+    Result(usize),
 }
 
 struct Row {
@@ -149,6 +163,8 @@ impl Watched<'_> {
             by_start: BTreeMap::new(),
             numbers: HashMap::new(),
             held: BTreeMap::new(),
+            fresh: BTreeMap::new(),
+            last: HashMap::new(),
             open: Vec::new(),
             rows: Vec::new(),
             calls: vec![0; self.told.functions.len()],
@@ -214,7 +230,7 @@ impl Watch<'_> {
             .map(|parameter| self.given(parameter, registers))
             .collect();
         self.process.stop_at(back)?;
-        let (held, _) = self.contents(function, &given);
+        let (held, _) = self.contents(number, function, &given);
         self.open.push(Open {
             function: number,
             row: self.rows.len(),
@@ -259,36 +275,60 @@ impl Watch<'_> {
     /// The numbers of what the parameters hold now, and whether each was seen in whole.
     fn contents(
         &mut self,
+        number: usize,
         function: &Function,
         given: &[Option<Vec<u8>>],
     ) -> (Vec<Option<u32>>, Vec<Seen>) {
-        let parameters = function.parameters.iter().zip(given);
-        let held = parameters.map(|(parameter, bytes)| {
+        let parameters = function.parameters.iter().zip(given).enumerate();
+        let held = parameters.map(|(at, (parameter, bytes))| {
+            let slot = Slot::Given(number, at);
             let of = parameter.of;
-            let held = bytes.as_ref().and_then(|bytes| self.number(of, bytes));
+            let held = bytes
+                .as_ref()
+                .and_then(|bytes| self.number(slot, of, bytes));
             held.map_or((None, Seen::Partly), |(number, seen)| (Some(number), seen))
         });
         held.unzip()
     }
 
     /// The number that stands for what a value holds.
-    fn number(&mut self, of: TypeId, bytes: &[u8]) -> Option<(u32, Seen)> {
+    fn number(&mut self, slot: Slot, of: TypeId, bytes: &[u8]) -> Option<(u32, Seen)> {
         let Held {
-            mut bytes,
+            bytes,
+            counts,
             seen,
             elements,
         } = Contents::of(&self.told.types, &self.process, of, bytes)?;
-        if bytes.len() > 64 {
-            bytes = Sha256::digest(&bytes).to_vec();
+        let long = u64::try_from(bytes.len()).ok()?;
+        let mut whole = [bytes.as_slice(), &counts, &long.to_le_bytes()].concat();
+        if whole.len() > 64 {
+            whole = Sha256::digest(&whole).to_vec();
         }
         // 0 is for nothing.
         let next = u32::try_from(self.numbers.len()).ok()?.checked_add(1)?;
-        let number = *self.numbers.entry(bytes).or_insert(next);
+        let number = *self.numbers.entry(whole).or_insert(next);
         let elements = u32::try_from(elements).ok().filter(|_| seen == Seen::All);
         if elements != Some(1) {
             self.held.insert(number, elements);
         }
+        if let Some(elements) = elements {
+            self.follow(slot, number, bytes, elements);
+        }
         Some((number, seen))
+    }
+
+    /// Compares a value with what was in the same slot before.
+    fn follow(&mut self, slot: Slot, number: u32, bytes: Vec<u8>, elements: u32) {
+        let last = self.last.get(&slot);
+        if last.is_some_and(|(last, _)| *last == number) {
+            return;
+        }
+        if let Some((_, before)) = last {
+            let count = fresh(before, &bytes, elements);
+            let least = self.fresh.entry(number).or_insert(count);
+            *least = count.min(*least);
+        }
+        self.last.insert(slot, (number, bytes));
     }
 
     fn stack(&self, language: Language, registers: &Registers) -> Option<Stack> {
@@ -327,10 +367,11 @@ impl Watch<'_> {
             None => Some(ObservedCall::NOTHING),
             Some(of) => {
                 let bytes = returned(function, &told.types, open.to, &self.process);
-                bytes.and_then(|bytes| Some(self.number(of, &bytes)?.0))
+                bytes
+                    .and_then(|bytes| Some(self.number(Slot::Result(open.function), of, &bytes)?.0))
             }
         };
-        let (held, seen) = self.contents(function, &open.given);
+        let (held, seen) = self.contents(open.function, function, &open.given);
         let row = self.rows.get_mut(open.row)?;
         row.result = result;
         row.changed = if row.given.iter().zip(&held).any(|(a, b)| a != b) {
@@ -384,6 +425,6 @@ impl Watch<'_> {
                 within.add_instructions(cost);
             }
         }
-        Observed::new(functions, calls).holding(self.held)
+        Observed::new(functions, calls).holding(self.held, self.fresh)
     }
 }

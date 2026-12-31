@@ -90,7 +90,7 @@ class ObserverTest(unittest.TestCase):
             first, second = numbers(one, other)
             self.assertNotEqual(first, second)
         # What only C can read, and what is too much to look at.
-        self.assertEqual(numbers(iter([1]), [[at] for at in range(1000)]), [None, None])
+        self.assertEqual(numbers(iter([1]), [[at] for at in range(20_000)]), [None, None])
         around: list[Any] = []
         around.append(around)
         self.assertIsNotNone(numbers(around)[0])

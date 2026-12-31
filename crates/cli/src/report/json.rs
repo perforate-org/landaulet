@@ -13,7 +13,7 @@ use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
 use crate::report::Checked;
-use crate::report::signature::{times, words};
+use crate::report::signature::{how, times, way_str, words};
 
 const VERSION: u32 = 1;
 
@@ -90,9 +90,15 @@ struct SignatureJson {
 #[derive(Serialize)]
 struct WithinJson {
     function: String,
-    /// The input that many calls go through though it is the same.
+    /// The input that many calls go through though it is much the same.
     #[serde(skip_serializing_if = "Option::is_none")]
     scanned: Option<String>,
+    /// What it could be kept as instead, "unknown" if what the calls do with it is something that
+    /// no known way answers in general, and in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    way: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    how: Option<String>,
     /// The inputs that did not matter to its result, though they told states apart.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     without: Vec<String>,
@@ -290,12 +296,15 @@ fn metric_json(finding: &MetricFinding) -> MetricJson {
 }
 
 fn within_json(within: &Within) -> WithinJson {
+    let scan = within.scanned.as_ref();
     WithinJson {
         function: within.function.clone(),
         without: within.without.clone(),
         overlap: signature_json(&within.signatures, Kind::Overlap),
         headroom: signature_json(&within.signatures, Kind::Headroom),
-        scanned: within.scanned.clone(),
+        scanned: scan.map(|it| it.input.clone()),
+        way: scan.and_then(|it| it.way.as_ref()).map(way_str),
+        how: scan.and_then(how),
         rescan: signature_json(&within.signatures, Kind::Rescan),
     }
 }

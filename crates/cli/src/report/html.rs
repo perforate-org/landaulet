@@ -82,6 +82,8 @@ struct FunctionDoc {
 #[derive(Deserialize)]
 struct WithinDoc {
     function: String,
+    /// What to do about data gone through again, if that is known.
+    how: Option<String>,
     overlap: Option<SignatureDoc>,
     headroom: Option<SignatureDoc>,
     rescan: Option<SignatureDoc>,
@@ -233,14 +235,13 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         write_case(out, case, base_case);
     }
     write_limits(out, &function.limits);
-    write_signature(out, Kind::Overlap, None, function.overlap.as_ref());
-    write_signature(out, Kind::Headroom, None, function.headroom.as_ref());
-    write_signature(out, Kind::Rescan, None, function.rescan.as_ref());
+    write_signature(out, Kind::Overlap, function.overlap.as_ref(), None);
+    write_signature(out, Kind::Headroom, function.headroom.as_ref(), None);
+    write_signature(out, Kind::Rescan, function.rescan.as_ref(), None);
     for within in &function.within {
-        let name = Some(within.function.as_str());
-        write_signature(out, Kind::Overlap, name, within.overlap.as_ref());
-        write_signature(out, Kind::Headroom, name, within.headroom.as_ref());
-        write_signature(out, Kind::Rescan, name, within.rescan.as_ref());
+        write_signature(out, Kind::Overlap, within.overlap.as_ref(), Some(within));
+        write_signature(out, Kind::Headroom, within.headroom.as_ref(), Some(within));
+        write_signature(out, Kind::Rescan, within.rescan.as_ref(), Some(within));
     }
     write_advice(out, &function.advice);
     out.push_str("</section>\n");
@@ -359,8 +360,8 @@ fn write_limits(out: &mut String, limits: &[LimitDoc]) {
 fn write_signature(
     out: &mut String,
     kind: Kind,
-    within: Option<&str>,
     signature: Option<&SignatureDoc>,
+    within: Option<&WithinDoc>,
 ) {
     let order = |metric: Metric| {
         let order = signature?.fields.get(metric.as_str())?.as_str()?;
@@ -369,11 +370,16 @@ fn write_signature(
     if let [Some(all), Some(needed)] = kind.metrics().map(order) {
         let words = words(kind);
         let growth = words.growth(&all, &needed);
-        let of = within.map_or_else(String::new, |it| format!("<code>{}</code>: ", escape(it)));
+        let of = within.map_or_else(String::new, |it| {
+            format!("<code>{}</code>: ", escape(&it.function))
+        });
+        let how = within.filter(|_| kind == Kind::Rescan);
+        let how = how.and_then(|it| it.how.as_deref());
         _ = writeln!(
             out,
             "  <h3>{}</h3>\n  <p>{of}{growth}: {}</p>",
-            words.title, words.advice
+            words.title,
+            escape(how.unwrap_or(words.advice))
         );
     }
 }

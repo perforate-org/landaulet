@@ -60,6 +60,16 @@ impl<'a> Calls<'a> {
         })
     }
 
+    /// All that was seen on the same input.
+    pub(super) fn observed(&self) -> &'a Observed {
+        self.observed
+    }
+
+    /// The name of the function.
+    pub(super) fn function(&self) -> &'a str {
+        self.function.name()
+    }
+
     /// The places of all the inputs.
     pub(super) fn inputs(&self) -> BTreeSet<usize> {
         (0..self.function.inputs().len()).collect()
@@ -92,6 +102,41 @@ impl<'a> Calls<'a> {
             || self.function.fixed(input),
             |value| self.observed.held(value),
         )
+    }
+
+    /// The same, but only those that were not in what the input held in the call before.
+    pub(super) fn fresh(&self, input: usize, value: Option<u32>) -> Option<f64> {
+        value.map_or_else(
+            || self.function.fixed(input),
+            |value| self.observed.fresh(value),
+        )
+    }
+
+    /// How many elements all the results hold that differ, each but for what is as in the one
+    /// before. None if some cannot be read.
+    pub(super) fn given_back(&self) -> Option<f64> {
+        let results: Option<BTreeSet<_>> = self.all.iter().map(|call| call.seen.result()).collect();
+        let fresh = |result| self.observed.fresh(result);
+        results?.into_iter().map(fresh).sum()
+    }
+
+    /// The inputs that are not the same in all of the calls.
+    pub(super) fn differing(&self) -> Vec<usize> {
+        let states = self.all.iter().map(|call| call.seen.inputs());
+        self.differing_in(&states)
+    }
+
+    /// The inputs that are not the same in all of some states.
+    pub(super) fn differing_in<'s>(
+        &self,
+        states: &(impl Iterator<Item = &'s [Option<u32>]> + Clone),
+    ) -> Vec<usize> {
+        let differs = |input: &usize| {
+            let mut all = states.clone().map(|it| it.get(*input).copied().flatten());
+            let first = all.next().flatten();
+            first.is_none() || all.any(|it| it != first)
+        };
+        self.inputs().into_iter().filter(differs).collect()
     }
 
     pub(super) fn is_recursive(&self) -> bool {

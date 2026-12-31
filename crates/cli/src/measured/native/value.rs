@@ -30,8 +30,11 @@ pub(super) enum Seen {
 
 /// What a value holds.
 pub(super) struct Held {
-    /// The same bytes for values that hold the same.
+    /// The bytes of what it holds.
     pub(super) bytes: Vec<u8>,
+    /// How many there are of each part of which there may be more or fewer. With the bytes, the same
+    /// for values that hold the same.
+    pub(super) counts: Vec<u8>,
     pub(super) seen: Seen,
     /// How many numbers.
     pub(super) elements: u64,
@@ -42,6 +45,7 @@ pub(super) struct Contents<'a> {
     types: &'a Types,
     process: &'a Process,
     held: Vec<u8>,
+    counts: Vec<u8>,
     seen: Seen,
     elements: u64,
     depth: usize,
@@ -59,6 +63,7 @@ impl<'a> Contents<'a> {
             types,
             process,
             held: Vec::new(),
+            counts: Vec::new(),
             seen: Seen::All,
             elements: 0,
             depth: 0,
@@ -66,6 +71,7 @@ impl<'a> Contents<'a> {
         contents.add(id, bytes)?;
         Some(Held {
             bytes: contents.held,
+            counts: contents.counts,
             seen: contents.seen,
             elements: contents.elements,
         })
@@ -76,7 +82,7 @@ impl<'a> Contents<'a> {
         let types = self.types;
         self.add_type(types.get(id)?, bytes)?;
         self.depth = self.depth.saturating_sub(1);
-        (self.held.len() <= MOST).then_some(())
+        (self.held.len().saturating_add(self.counts.len()) <= MOST).then_some(())
     }
 
     fn add_type(&mut self, it: &Type, bytes: &[u8]) -> Option<()> {
@@ -157,7 +163,7 @@ impl<'a> Contents<'a> {
 
     /// Those of a sequence, which may also be shorter or longer.
     fn add_all(&mut self, of: TypeId, count: u64, bytes: &[u8]) -> Option<()> {
-        self.held.extend(count.to_le_bytes());
+        self.counts.extend(count.to_le_bytes());
         self.add_each(of, count, bytes)
     }
 
@@ -224,14 +230,22 @@ impl<'a> Contents<'a> {
 
     /// What a part holds, by itself.
     fn apart(&mut self, of: TypeId, bytes: &[u8]) -> Option<Vec<u8>> {
-        let before = std::mem::take(&mut self.held);
+        let before = (
+            std::mem::take(&mut self.held),
+            std::mem::take(&mut self.counts),
+        );
         self.add(of, bytes)?;
-        Some(std::mem::replace(&mut self.held, before))
+        let (mut held, counts) = (
+            std::mem::replace(&mut self.held, before.0),
+            std::mem::replace(&mut self.counts, before.1),
+        );
+        held.extend(counts);
+        Some(held)
     }
 
     fn add_unordered(&mut self, mut entries: Vec<Vec<u8>>) -> Option<()> {
         entries.sort_unstable();
-        self.held
+        self.counts
             .extend(u64::try_from(entries.len()).ok()?.to_le_bytes());
         self.held.extend(entries.concat());
         Some(())
@@ -239,7 +253,7 @@ impl<'a> Contents<'a> {
 
     fn add_tree(&mut self, tree: &Tree, bytes: &[u8]) -> Option<()> {
         let length = number(bytes, tree.length, 8)?;
-        self.held.extend(length.to_le_bytes());
+        self.counts.extend(length.to_le_bytes());
         if length == 0 {
             return Some(());
         }

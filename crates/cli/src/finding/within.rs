@@ -4,7 +4,7 @@ use landaulet_core::{Monomial, Order};
 
 use crate::finding::MetricFinding;
 use crate::finding::signature::{Growth, Kind, Signature};
-use crate::measured::observed::Behaviour;
+use crate::measured::observed::{Behaviour, Scan};
 
 /// How many times as many there have to be to say that the measurements do not tell whether there
 /// are ever more.
@@ -17,8 +17,8 @@ pub(crate) struct Within {
     pub(crate) function: String,
     /// The inputs that did not matter to its result, though they told states apart.
     pub(crate) without: Vec<String>,
-    /// The input that many calls go through though it is the same.
-    pub(crate) scanned: Option<String>,
+    /// The data that many calls go through though it is much the same.
+    pub(crate) scanned: Option<Scan>,
     pub(crate) signatures: Vec<Signature>,
 }
 
@@ -47,11 +47,13 @@ impl Within {
 fn is_notable(signature: &Signature) -> bool {
     match (signature.kind, &signature.growth) {
         (Kind::Overlap | Kind::Rescan, Growth::Faster(..)) => true,
-        (Kind::Overlap, Growth::Unclear) => signature.all >= NOTABLE * signature.needed,
+        (Kind::Overlap | Kind::Rescan, Growth::Unclear) => {
+            signature.all >= NOTABLE * signature.needed
+        }
         // A recursion that visits all of its input is no search.
         (Kind::Headroom, Growth::Faster(all, _)) => is_exponential(all),
         (Kind::Headroom, Growth::Unclear) => signature.all >= NOTABLE_IN_VAIN * signature.needed,
-        (Kind::Rescan, Growth::Unclear) | (_, Growth::Bounded | Growth::NoneNeeded) => false,
+        (_, Growth::Bounded | Growth::NoneNeeded) => false,
     }
 }
 

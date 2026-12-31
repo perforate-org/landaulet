@@ -2,6 +2,11 @@
 
 use landaulet_core::{Case, Sizes};
 
+use crate::given::Given;
+
+/// What stands before the sequences to put in place of the input's own.
+const WITH: &str = "with";
+
 /// What each round does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
@@ -19,12 +24,13 @@ pub struct Run {
     part: Part,
     rounds: u32,
     sizes: Sizes,
+    given: Option<Given>,
 }
 
 /// The arguments of a run cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]`"
+    "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...] [with <JSON>]`"
 )]
 #[non_exhaustive]
 pub struct RunError;
@@ -39,6 +45,24 @@ impl Run {
             part,
             rounds,
             sizes,
+            given: None,
+        }
+    }
+
+    /// The run on an input in which these sequences took the place of its own, each time it was
+    /// readied. Only for a driver that has a [`giver`](crate::Description::giver).
+    #[must_use]
+    pub fn with(self, given: Option<Given>) -> Self {
+        Self { given, ..self }
+    }
+
+    /// Another number of rounds on the same input.
+    #[must_use]
+    pub fn again(&self, part: Part, rounds: u32) -> Self {
+        Self {
+            part,
+            rounds,
+            ..self.clone()
         }
     }
 
@@ -97,7 +121,9 @@ impl Run {
             .sizes
             .iter()
             .map(|(name, size)| format!("{name}={size}"));
-        fixed.into_iter().chain(sizes).collect()
+        let given = self.given.iter();
+        let given = given.flat_map(|it| [WITH.to_owned(), serde_json::json!(it).to_string()]);
+        fixed.into_iter().chain(sizes).chain(given).collect()
     }
 
     /// The run that the arguments ask for.
@@ -125,18 +151,26 @@ impl Run {
             .ok()
             .filter(|_| run == "run")
             .ok_or(RunError)?;
+        let (sizes, given) = match sizes {
+            [sizes @ .., with, given] if with == WITH => {
+                let given = serde_json::from_str(given).map_err(|_| RunError)?;
+                (sizes, Some(given))
+            }
+            _ => (sizes, None),
+        };
         let sizes = sizes.iter().map(|size| {
             let (name, value) = size.split_once('=')?;
             Some((name, value.parse().ok()?))
         });
         let sizes = sizes.collect::<Option<Sizes>>().ok_or(RunError)?;
-        Ok(Self::new(function, case, part, rounds, sizes))
+        Ok(Self::new(function, case, part, rounds, sizes).with(given))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Case, Part, Run, Sizes};
+    use crate::given::{Given, Values};
 
     #[test]
     fn a_run_reads_back() {
@@ -152,6 +186,17 @@ mod tests {
     }
 
     #[test]
+    fn a_run_on_another_input_reads_back() {
+        let given = Given::from_iter([
+            ("xs".to_owned(), Values::Integers(vec![3, -1])),
+            ("text".to_owned(), Values::Text("a = b".to_owned())),
+        ]);
+        let sizes = Sizes::from_iter([("n", 2.0)]);
+        let run = Run::new("f", Case::Average, Part::Work, 1, sizes).with(Some(given));
+        assert_eq!(Run::from_args(&run.to_args()), Ok(run));
+    }
+
+    #[test]
     fn anything_else_is_no_run() {
         for line in [
             "",
@@ -160,6 +205,7 @@ mod tests {
             "run f mean work 1",
             "run f worst work 1 n",
             "go f worst work 1",
+            "run f worst work 1 n=1 with xs",
         ] {
             let args: Vec<_> = line.split(' ').map(str::to_owned).collect();
             assert!(Run::from_args(&args).is_err(), "{line}");

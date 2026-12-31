@@ -1,6 +1,7 @@
 //! What a person reads, in the notation of mathematics: `T(n)` is the cost on an input of size
 //! `n`.
 
+mod adversary;
 mod html;
 mod json;
 mod leaning;
@@ -20,6 +21,7 @@ use crate::advice::advisor::Advised;
 use crate::advice::leaning::Leaning;
 use crate::advice::problems::Solved;
 use crate::advice::way::{Advice, Bound};
+use crate::finding::adversary::Adversary;
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::Signature;
@@ -37,6 +39,8 @@ pub(crate) struct Checked {
     pub(crate) metrics: Vec<MetricFinding>,
     pub(crate) signatures: Vec<Signature>,
     pub(crate) within: Vec<Within>,
+    /// What a search for dearer inputs came to, if there was one.
+    pub(crate) adversary: Option<Adversary>,
     pub(crate) leanings: Vec<Leaning>,
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
@@ -53,7 +57,19 @@ impl Checked {
             .chain(metrics)
             .chain(recurring)
             .chain(limits)
+            .chain(self.adversary.iter().map(Adversary::outcome))
             .collect()
+    }
+}
+
+impl Checked {
+    /// How it is put what a search for dearer inputs came to.
+    fn searched(&self) -> Option<adversary::Told> {
+        let sizes = self.declaration.sizes().iter().map(String::as_str);
+        let cost = cost_of(sizes);
+        self.adversary
+            .as_ref()
+            .map(|it| adversary::Told::of(it, &cost))
     }
 }
 
@@ -131,6 +147,8 @@ pub(crate) fn checked(item: &Checked) -> String {
             write(&mut out, words.label, &signature::within(within, signature));
         }
     }
+    let searched = item.searched().map(|told| told.lines());
+    write(&mut out, "search", &searched.unwrap_or_default());
     for leaning in &item.leanings {
         write(&mut out, "leans", &leaning::Told::of(leaning).lines());
     }

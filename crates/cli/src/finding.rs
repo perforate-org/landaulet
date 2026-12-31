@@ -1,5 +1,6 @@
 //! How what a function costs stands to what it declares.
 
+pub(crate) mod adversary;
 pub(crate) mod limits;
 pub(crate) mod recurring;
 pub(crate) mod signature;

@@ -88,7 +88,7 @@ pub(super) fn run(
     ))
 }
 
-fn encode_runs(runs: &[Run]) -> Result<String, String> {
+pub(super) fn encode_runs(runs: &[Run]) -> Result<String, String> {
     let mut lines = String::new();
     for run in runs {
         let line = serde_json::to_string(&run.to_args()).map_err(|error| error.to_string())?;

@@ -383,3 +383,7 @@ A driver is any program that answers two commands, `describe` and `run`. The
 ## License
 
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
+the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
+additional terms or conditions. [`CONTRIBUTING.md`](CONTRIBUTING.md) says more.

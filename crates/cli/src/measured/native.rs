@@ -1,0 +1,372 @@
+//! Looking from outside at what the functions of a compiled program are given and return.
+//!
+//! The program needs its debug information, which says where a function finds its parameters when
+//! it starts. The machine code stays that of the release build.
+
+mod debug;
+mod process;
+mod registers;
+mod result;
+mod types;
+mod value;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use object::{Object, ObjectSegment, ObjectSymbol};
+use sha2::{Digest, Sha256};
+
+use crate::measured::seen::{Observed, ObservedCall, ObservedFunction};
+use debug::{Function, Language, Parameter, Place, Told};
+use process::{Event, Process};
+use registers::{R14, RDI, Registers};
+use result::returned;
+use types::TypeId;
+use value::{Contents, Seen};
+
+/// The most calls to look at in a run, of all functions and of a single one.
+pub(crate) const MOST_CALLS: usize = 100_000;
+pub(crate) const MOST_OF_ONE: usize = 20_000;
+
+/// A program with debug information.
+pub(crate) struct Program {
+    path: String,
+    /// What it is always given.
+    arguments: Vec<String>,
+    bytes: Vec<u8>,
+    /// The first address that it takes.
+    lowest: u64,
+}
+
+/// Those of its functions to look at.
+pub(crate) struct Watched<'a> {
+    program: &'a Program,
+    told: Told,
+    /// By where they start.
+    symbols: BTreeMap<u64, String>,
+}
+
+/// A call that has not returned.
+struct Open {
+    function: usize,
+    row: usize,
+    /// Where it goes on, and what the stack is then.
+    back: u64,
+    stack: Stack,
+    /// What it was given, without what that points to.
+    given: Vec<Option<Vec<u8>>>,
+    /// Where to put the result, if that is what the first register holds.
+    to: u64,
+}
+
+/// How far a stack goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stack {
+    /// Whose it is: a thread's or a goroutine's.
+    of: u64,
+    /// Where it starts, if it may be moved, and how far from there it is now.
+    start: u64,
+    at: i64,
+}
+
+struct Watch<'a> {
+    told: &'a Told,
+    costs: Vec<f64>,
+    process: Process,
+    by_start: BTreeMap<u64, usize>,
+    numbers: HashMap<Vec<u8>, u32>,
+    open: Vec<Open>,
+    rows: Vec<Row>,
+    /// How often each function was called.
+    calls: Vec<usize>,
+}
+
+struct Row {
+    function: usize,
+    within: Option<usize>,
+    given: Vec<Option<u32>>,
+    result: Option<u32>,
+    changed: Option<bool>,
+}
+
+impl Program {
+    /// None if it has no debug information.
+    pub(crate) fn open(path: &str, arguments: &[String]) -> Option<Self> {
+        let bytes = std::fs::read(path).ok()?;
+        let file = object::File::parse(bytes.as_slice()).ok()?;
+        file.section_by_name(".debug_info")?;
+        let lowest = file.segments().map(|segment| segment.address()).min()?;
+        Some(Self {
+            path: path.to_owned(),
+            arguments: arguments.to_vec(),
+            lowest,
+            bytes,
+        })
+    }
+
+    /// Readies looking at the functions with the symbols. None if it does not say enough of any.
+    pub(crate) fn watch(&self, symbols: &BTreeSet<String>) -> Option<Watched<'_>> {
+        let file = object::File::parse(self.bytes.as_slice()).ok()?;
+        let named = file.symbols().filter_map(|symbol| {
+            let name = symbol.name().ok().and_then(|name| symbols.get(name))?;
+            Some((symbol.address(), name.clone()))
+        });
+        let symbols: BTreeMap<_, _> = named.collect();
+        let told = debug::read(&self.bytes, &symbols.keys().copied().collect())?;
+        (!told.functions.is_empty()).then_some(Watched {
+            program: self,
+            told,
+            symbols,
+        })
+    }
+}
+
+impl Watched<'_> {
+    pub(crate) fn symbols(&self) -> BTreeSet<String> {
+        let starts = self.told.functions.iter().map(|function| function.start);
+        starts
+            .filter_map(|start| self.symbols.get(&start).cloned())
+            .collect()
+    }
+
+    /// What the functions do in a run of the program, given what a call of each costs by itself.
+    /// None if it could not be followed.
+    pub(crate) fn observe(&self, run: &[String], each: &BTreeMap<String, f64>) -> Option<Observed> {
+        let functions = self.told.functions.iter();
+        let costs = functions.map(|function| {
+            let symbol = self.symbols.get(&function.start);
+            symbol
+                .and_then(|it| each.get(it))
+                .copied()
+                .unwrap_or_default()
+        });
+        let arguments = [self.program.arguments.as_slice(), run].concat();
+        let mut watch = Watch {
+            told: &self.told,
+            costs: costs.collect(),
+            process: Process::start(&self.program.path, &arguments, self.program.lowest)?,
+            by_start: BTreeMap::new(),
+            numbers: HashMap::new(),
+            open: Vec::new(),
+            rows: Vec::new(),
+            calls: vec![0; self.told.functions.len()],
+        };
+        for (number, function) in self.told.functions.iter().enumerate() {
+            watch.process.stop_at_own(function.start)?;
+            watch.by_start.insert(function.start, number);
+        }
+        watch.run()?;
+        Some(watch.observed())
+    }
+}
+
+impl Stack {
+    /// The stack once so many bytes are taken from it.
+    fn without(self, bytes: i64) -> Option<Self> {
+        let at = self.at.checked_add(bytes)?;
+        Some(Self { at, ..self })
+    }
+}
+
+impl Watch<'_> {
+    fn run(&mut self) -> Option<()> {
+        while let Event::At(address) = self.process.go_on()? {
+            let registers = self.process.registers()?;
+            self.returned(address, &registers)?;
+            let own = self.process.own(address);
+            if let Some(function) = self.by_start.get(&own).copied() {
+                self.start(function, &registers)?;
+            }
+            if self.rows.len() > MOST_CALLS {
+                return None;
+            }
+            self.process.pass(address)?;
+        }
+        Some(())
+    }
+
+    fn start(&mut self, number: usize, registers: &Registers) -> Option<()> {
+        let told = self.told;
+        let function = told.functions.get(number)?;
+        let back = self.process.word(registers.stack())?;
+        let stack = self.stack(function.language, registers)?.without(8)?;
+        if let Some(open) = self.open.last() {
+            // What another thread does is not told apart.
+            if open.stack.of != stack.of {
+                return None;
+            }
+            // Go starts a function once more after it has made room on the stack.
+            let is_again = (open.function, open.back, open.stack.at) == (number, back, stack.at);
+            if is_again && function.language == Language::Go {
+                return Some(());
+            }
+        }
+        let calls = self.calls.get_mut(number)?;
+        *calls = calls.saturating_add(1);
+        if *calls > MOST_OF_ONE {
+            self.by_start.remove(&function.start);
+            return self.process.stop_no_more_at_own(function.start);
+        }
+        let parameters = function.parameters.iter();
+        let given: Vec<_> = parameters
+            .map(|parameter| self.given(parameter, registers))
+            .collect();
+        self.process.stop_at(back)?;
+        let (held, _) = self.contents(function, &given);
+        self.open.push(Open {
+            function: number,
+            row: self.rows.len(),
+            back,
+            stack,
+            given,
+            to: registers.get(RDI)?,
+        });
+        let within = self.open.iter().rev().nth(1).map(|open| open.row);
+        self.rows.push(Row {
+            function: number,
+            within,
+            given: held,
+            result: None,
+            changed: None,
+        });
+        Some(())
+    }
+
+    /// The bytes of a parameter when the function starts.
+    fn given(&self, parameter: &Parameter, registers: &Registers) -> Option<Vec<u8>> {
+        let size = self.told.types.size(parameter.of);
+        let mut bytes = Vec::new();
+        for (long, place) in parameter.pieces.as_ref()? {
+            let long = long.unwrap_or(size);
+            let of_word = |word: u64| {
+                let long = usize::try_from(long).ok()?;
+                word.to_le_bytes().get(..long).map(<[u8]>::to_vec)
+            };
+            bytes.extend(match place {
+                Place::Register(register) => of_word(registers.get(*register)?)?,
+                Place::Known(value) => of_word(*value)?,
+                Place::Memory(register, offset) => {
+                    let at = registers.get(*register)?.checked_add_signed(*offset)?;
+                    self.process.read(at, long)?
+                }
+            });
+        }
+        Some(bytes)
+    }
+
+    /// The numbers of what the parameters hold now, and whether each was seen in whole.
+    fn contents(
+        &mut self,
+        function: &Function,
+        given: &[Option<Vec<u8>>],
+    ) -> (Vec<Option<u32>>, Vec<Seen>) {
+        let parameters = function.parameters.iter().zip(given);
+        let held = parameters.map(|(parameter, bytes)| {
+            let of = parameter.of;
+            let held = bytes.as_ref().and_then(|bytes| self.number(of, bytes));
+            held.map_or((None, Seen::Partly), |(number, seen)| (Some(number), seen))
+        });
+        held.unzip()
+    }
+
+    /// The number that stands for what a value holds.
+    fn number(&mut self, of: TypeId, bytes: &[u8]) -> Option<(u32, Seen)> {
+        let (mut held, seen) = Contents::of(&self.told.types, &self.process, of, bytes)?;
+        if held.len() > 64 {
+            held = Sha256::digest(&held).to_vec();
+        }
+        // 0 is for nothing.
+        let next = u32::try_from(self.numbers.len()).ok()?.checked_add(1)?;
+        Some((*self.numbers.entry(held).or_insert(next), seen))
+    }
+
+    fn stack(&self, language: Language, registers: &Registers) -> Option<Stack> {
+        let (of, start) = match language {
+            // It says first where the stack ends and where it starts.
+            Language::Go => {
+                let of = registers.get(R14)?;
+                (of, self.process.word(of.checked_add(8)?)?)
+            }
+            Language::Rust | Language::C => (self.process.thread(), 0),
+        };
+        let at = registers.stack().wrapping_sub(start).cast_signed();
+        Some(Stack { of, start, at })
+    }
+
+    /// Ends the calls that go on at the address, and those that an unwinding left.
+    fn returned(&mut self, address: u64, registers: &Registers) -> Option<()> {
+        while let Some(open) = self.open.last() {
+            let language = self.told.functions.get(open.function)?.language;
+            let stack = self.stack(language, registers)?;
+            if stack.of != open.stack.of || open.stack.at > stack.at {
+                break;
+            }
+            let Some(open) = self.open.pop() else { break };
+            if open.back == address && open.stack.at == stack.at {
+                _ = self.end(&open, stack);
+            }
+        }
+        Some(())
+    }
+
+    fn end(&mut self, open: &Open, stack: Stack) -> Option<()> {
+        let told = self.told;
+        let function = told.functions.get(open.function)?;
+        let result = match function.result {
+            None => Some(ObservedCall::NOTHING),
+            Some(of) => {
+                let bytes = returned(function, &told.types, open.to, &self.process);
+                bytes.and_then(|bytes| Some(self.number(of, &bytes)?.0))
+            }
+        };
+        let (held, seen) = self.contents(function, &open.given);
+        let row = self.rows.get_mut(open.row)?;
+        row.result = result;
+        row.changed = if row.given.iter().zip(&held).any(|(a, b)| a != b) {
+            Some(true)
+        } else {
+            // What lay on a stack that was moved is elsewhere now.
+            let is_seen =
+                seen.iter().all(|seen| *seen == Seen::All) && open.stack.start == stack.start;
+            is_seen.then_some(false)
+        };
+        Some(())
+    }
+
+    /// Without the functions that were called too often to see all.
+    fn observed(self) -> Observed {
+        let mut functions = Vec::new();
+        let mut places = Vec::new();
+        for (function, calls) in self.told.functions.iter().zip(&self.calls) {
+            let is_whole = *calls <= MOST_OF_ONE;
+            places.push(is_whole.then_some(functions.len()));
+            if is_whole {
+                let inputs = function.parameters.iter().map(|it| it.name.clone());
+                functions.push(ObservedFunction::new(&function.name, inputs.collect()));
+            }
+        }
+        let mut calls: Vec<ObservedCall> = Vec::new();
+        // The call kept that each is or was made in.
+        let mut kept: Vec<Option<usize>> = Vec::new();
+        for row in self.rows {
+            let within = row.within.and_then(|at| kept.get(at).copied().flatten());
+            let Some(place) = places.get(row.function).copied().flatten() else {
+                kept.push(within);
+                continue;
+            };
+            kept.push(Some(calls.len()));
+            let cost = self.costs.get(row.function).copied().unwrap_or_default();
+            let call = ObservedCall::new(place, within, row.given, cost);
+            calls.push(call.returning(row.result, row.changed));
+        }
+        for at in (0..calls.len()).rev() {
+            let Some((within, cost)) = calls.get(at).map(|it| (it.within(), it.instructions()))
+            else {
+                continue;
+            };
+            if let Some(within) = within.and_then(|within| calls.get_mut(within)) {
+                within.add_instructions(cost);
+            }
+        }
+        Observed::new(functions, calls)
+    }
+}

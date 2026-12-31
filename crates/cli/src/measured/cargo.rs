@@ -58,10 +58,13 @@ impl CargoTarget {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut command = Command::new(cargo);
         command.args(["build", "--message-format=json-render-diagnostics"]);
-        if let Some(profile) = &self.profile {
-            command.args(["--profile", profile]);
-        } else {
-            command.arg("--release");
+        let profile = self.profile.as_deref().unwrap_or("release");
+        command.args(["--profile", profile]);
+        // The calls within are told by it, and the machine code stays the same.
+        let debug = profile.to_uppercase().replace('-', "_");
+        let debug = format!("CARGO_PROFILE_{debug}_DEBUG");
+        if std::env::var_os(&debug).is_none() {
+            command.env(debug, "full");
         }
         if let Some(package) = &self.package {
             command.args(["--package", package]);

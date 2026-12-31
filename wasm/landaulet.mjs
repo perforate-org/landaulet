@@ -1,8 +1,9 @@
 // Zero-dependency WebAssembly fuel driver speaking the landaulet protocol
-// (`describe`, `run`, and `count` with `counter: "wasm-fuel"`).
+// (`describe`, `run`, `count` with `counter: "wasm-fuel"`, and `observe`).
 
 import { FUEL_GLOBAL, instrumentFuel } from "./fuel.mjs";
 import { collect, enterNode, leaveNode, record, startCall, state, useful } from "./metrics.mjs";
+import { observable, observe } from "./observe.mjs";
 
 export { enterNode, leaveNode, record, state, useful };
 
@@ -11,10 +12,11 @@ export { enterNode, leaveNode, record, state, useful };
  * Returns `{ instance, exports, fuel(), resetFuel() }`.
  */
 export function instantiateWithFuel(wasmBytes, imports = {}) {
-  const instrumented = instrumentFuel(wasmBytes);
-  const module = new WebAssembly.Module(instrumented);
+  const { bytes, attach } = observable(instrumentFuel(wasmBytes));
+  const module = new WebAssembly.Module(bytes);
   const instance = new WebAssembly.Instance(module, imports);
   const fuelGlobal = instance.exports[FUEL_GLOBAL];
+  attach(instance.exports, () => fuelGlobal.value);
   return {
     instance,
     exports: instance.exports,
@@ -111,6 +113,16 @@ export class Bench {
     if (Object.keys(metrics).length > 0) payload.metrics = metrics;
     return payload;
   }
+
+  /** What the calls within one call of the function are given and return. */
+  observe(which, sizes) {
+    const ready = () => {
+      const state = this.makeState(which, sizes);
+      if (this.fresh) this.fresh(state);
+      return state;
+    };
+    return observe(ready, (state) => this.work(state));
+  }
 }
 
 function parseRunArgs(args) {
@@ -139,6 +151,12 @@ function parseRunArgs(args) {
 export class Suite {
   constructor() {
     this.benches = new Map();
+    /** What to say to the commands that take the arguments of a run. */
+    this.answers = new Map([
+      ["run", (bench, { which, part, rounds, sizes }) => void bench.execute(which, part, rounds, sizes)],
+      ["count", (bench, { which, part, rounds, sizes }) => bench.count(which, part, rounds, sizes)],
+      ["observe", (bench, { which, sizes }) => bench.observe(which, sizes)],
+    ]);
   }
 
   with(bench) {
@@ -157,23 +175,21 @@ export class Suite {
       language: "wasm",
       functions: [...this.benches.values()].map((b) => b.describe()),
       counter: "wasm-fuel",
+      observer: "wasm-hooks",
     }) + "\n";
   }
 
   answer(args) {
     if (args.length === 0) {
-      throw new Error("usage: describe | run ... | count ...");
+      throw new Error("usage: describe | run ... | count ... | observe ...");
     }
     const [cmd, ...rest] = args;
     if (cmd === "describe") return this.describe();
-    if (cmd === "run" || cmd === "count") {
+    const answer = this.answers.get(cmd);
+    if (answer !== undefined) {
       const req = parseRunArgs(rest);
-      const bench = this.find(req.name);
-      if (cmd === "run") {
-        bench.execute(req.which, req.part, req.rounds, req.sizes);
-        return "";
-      }
-      return JSON.stringify(bench.count(req.which, req.part, req.rounds, req.sizes)) + "\n";
+      const said = answer(this.find(req.name), req);
+      return said === undefined ? "" : JSON.stringify(said) + "\n";
     }
     throw new Error(`unknown command: ${cmd}`);
   }

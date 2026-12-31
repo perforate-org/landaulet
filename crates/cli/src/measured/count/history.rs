@@ -52,7 +52,7 @@ impl History {
                 past.same = Same::No;
             }
             past.at.extend(ran.at);
-            past.calls.extend(ran.calls);
+            past.calls.extend(ran.calls.into_keys());
         }
         self.runs = Runs::Some;
     }

@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::measured::count::float;
 use crate::measured::seen::{Observed, ObservedCall};
 
 /// One call of the function.
@@ -17,7 +16,7 @@ pub(super) struct Calls<'a> {
     inputs: &'a [String],
     all: Vec<Call<'a>>,
     /// Those of the whole run.
-    instructions: u64,
+    instructions: f64,
 }
 
 /// Which state each call is for.
@@ -52,11 +51,10 @@ impl<'a> Calls<'a> {
                 innermost.push(parent);
             }
         }
-        let outermost = all.iter().filter(|call| call.within().is_none());
         (!calls.is_empty()).then_some(Self {
             inputs: observed.functions().get(number)?.inputs(),
             all: calls,
-            instructions: outermost.map(ObservedCall::instructions).sum(),
+            instructions: observed.cost(),
         })
     }
 
@@ -82,7 +80,7 @@ impl<'a> Calls<'a> {
     }
 
     pub(super) fn instructions(&self) -> f64 {
-        float(self.instructions)
+        self.instructions
     }
 
     pub(super) fn is_recursive(&self) -> bool {
@@ -141,7 +139,7 @@ impl<'a> Calls<'a> {
             let is_within = parent.copied().unwrap_or_default();
             if !is_new && !is_within {
                 again.calls = again.calls.saturating_add(1);
-                again.instructions += float(call.seen.instructions());
+                again.instructions += call.seen.instructions();
             }
             is_again.push(!is_new || is_within);
         }

@@ -277,9 +277,9 @@ fibonacci
 
 ### Without saying anything
 
-Neither has to be said in Python 3.12 and later. `landaulet measure` runs each function once more on
-its inputs and looks from outside at what every call is given and returns, of the function and of those
-of your own that it calls:
+Neither has to be said in Python 3.12 and later, in WebAssembly, nor in Rust, C, C++ and Go on
+x86-64 Linux. `landaulet measure` runs each function once more on its inputs and looks from outside at
+what every call is given and returns, of the function and of those of your own that it calls:
 
 ```text
 cut_with_a_wrong_key
@@ -295,10 +295,37 @@ cut_with_a_wrong_key
   or changed nothing if it returns nothing. In a search for the best, as a maximum, every call returns
   something, so say there what is `useful`.
 - It is told only where something is found. A function whose result depends on more than can be seen,
-  as a clock or a file, is not told of, nor one with over 100,000 calls on an input.
+  as a clock or a file, is not told of, nor one with over 100,000 calls on an input (20,000 of a
+  single function in a compiled program).
 - What the function says itself with `state`, `node` and `useful` goes first.
 
-[`python/examples/unsaid.py`](python/examples/unsaid.py) has some to try.
+A compiled program is run as it is, the optimized build, and stopped where its functions start and
+return. That takes its debug information, which changes no machine code:
+
+| | How to build it |
+| --- | --- |
+| Rust | `cargo landaulet measure --example NAME` asks for it. For a program that you build yourself, set `debug = true` in its profile |
+| C, C++ | `-O2 -g` |
+| Go | `go build`, without `-ldflags=-w` |
+
+- What a reference, `Box`, `Vec`, `HashMap`, `BTreeMap` and the like hold is read through, as are
+  `std::vector` and `std::string`. A raw pointer is an address: what is there is not looked at, and
+  other containers of C++ are made of such. In Go pointers, slices and strings are read through, but
+  not maps and interfaces.
+- A call that the compiler put the body of in place of is not seen. GCC does so with several levels of
+  a small recursion at once. What is told is then unsettled, or nothing.
+- Variables outside a function are not seen, so a function whose result depends on them may be told to
+  solve the same again.
+- Nothing is told where several threads or goroutines call the functions, where the program starts
+  another, or where watching one is not allowed.
+
+WebAssembly is given hooks when the driver instantiates it, so do that in `build`. Its functions are given
+numbers alone: what lies in memory is not looked at. Where what a function changed cannot be told, as
+there and behind a raw pointer, one that always returns the same, or what it was given, is not told of.
+
+To try: [`unsaid.py`](python/examples/unsaid.py), [`unsaid.rs`](crates/cli/examples/unsaid.rs),
+[`unsaid.c`](c/examples/unsaid.c), [`unsaid.cpp`](cpp/examples/unsaid.cpp),
+[`unsaid/main.go`](go/examples/unsaid/main.go) and [`unsaid.mjs`](wasm/examples/unsaid.mjs).
 
 ### Searching in vain
 

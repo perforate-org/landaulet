@@ -6,12 +6,15 @@ use landaulet_core::{Declaration, Metric};
 use landaulet_protocol::{Description, Function};
 
 use crate::advice::advisor::Advisor;
-use crate::args::{File, Format, Measure};
+use crate::args::{File, Format, Inputs, Measure};
 use crate::finding::Finding;
+use crate::finding::adversary::Adversary;
 use crate::finding::limits::Limit;
 use crate::finding::signature::{Kind, Signature};
 use crate::finding::within::Within;
 use crate::known::Known;
+use crate::measured::Measured;
+use crate::measured::adversary::seek;
 use crate::measured::count::{Backend, Counting, Manner};
 use crate::measured::observed::behaviours;
 use crate::outcome::Outcome;
@@ -42,6 +45,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             metrics,
         },
     )?;
+    can_search(measure, &counting)?;
     let measured = measured::all(&counting, &functions)?;
     if let Err(error) = counting.keep() {
         eprintln!("what was counted is not kept for the next time: {error}");
@@ -60,11 +64,11 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let metrics = known.find_metrics(declaration, &measured)?;
         let signatures = Signature::all(&metrics);
-        let mut within = Vec::new();
-        for behaviour in behaviours(&counting.observe(function, &measured.average)?) {
-            let metrics = known.fit_metrics(&behaviour.metrics)?;
-            within.extend(Within::of(behaviour, &metrics, &signatures));
-        }
+        let within = within(&counting, &known, function, &measured, &signatures)?;
+        let adversary = match measure.inputs {
+            Inputs::Own => None,
+            Inputs::Searched => adversary(&counting, &known, function, declaration, &findings)?,
+        };
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
         let advised = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
@@ -80,6 +84,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             metrics,
             signatures,
             within,
+            adversary,
             recurring,
             limits,
             advised,
@@ -103,6 +108,58 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         record.write(path)?;
     }
     Ok(outcome)
+}
+
+/// Fails if a search is asked for that the driver cannot take part in.
+fn can_search(measure: &Measure, counting: &Counting<'_>) -> Result<(), Failure> {
+    if measure.inputs == Inputs::Own || counting.can_vary() {
+        return Ok(());
+    }
+    Err(
+        "`--search` needs a driver that can put other values into its inputs, as one in Python \
+         3.12 or later"
+            .into(),
+    )
+}
+
+/// What the calls that a function makes show.
+fn within(
+    counting: &Counting<'_>,
+    known: &Known,
+    function: &Function,
+    measured: &Measured,
+    signatures: &[Signature],
+) -> Result<Vec<Within>, Failure> {
+    let mut within = Vec::new();
+    for behaviour in behaviours(&counting.observe(function, &measured.average)?) {
+        let metrics = known.fit_metrics(&behaviour.metrics)?;
+        within.extend(Within::of(behaviour, &metrics, signatures));
+    }
+    Ok(within)
+}
+
+/// What a search for dearer inputs comes to. None where the function already costs more than it
+/// declares on the driver's own.
+fn adversary(
+    counting: &Counting<'_>,
+    known: &Known,
+    function: &Function,
+    declaration: &Declaration,
+    findings: &[Finding],
+) -> Result<Option<Adversary>, Failure> {
+    let outcome: Outcome = findings.iter().map(Finding::outcome).collect();
+    if outcome == Outcome::Broken {
+        return Ok(None);
+    }
+    let sought = seek(counting, function)?;
+    let judge = |points| {
+        let worst = Measured {
+            worst: points,
+            ..Measured::default()
+        };
+        known.find(declaration, &worst, None)
+    };
+    sought.map(|it| Adversary::of(it, judge)).transpose()
 }
 
 /// Extra metrics requested on the CLI or declared by any measured function, and those of the

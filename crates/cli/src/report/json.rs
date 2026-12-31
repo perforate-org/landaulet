@@ -12,9 +12,9 @@ use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
-use crate::report::Checked;
 use crate::report::signature::{how, times, way_str, words};
 use crate::report::switch::Told;
+use crate::report::{Checked, adversary};
 
 const VERSION: u32 = 1;
 
@@ -61,6 +61,8 @@ struct FunctionJson {
     rescan: Option<SignatureJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     within: Vec<WithinJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search: Option<adversary::Told>,
     limits: Vec<LimitJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recurring: Option<RecurringJson>,
@@ -283,6 +285,7 @@ fn function_json(checked: &Checked) -> FunctionJson {
         headroom: signature_json(&checked.signatures, Kind::Headroom),
         rescan: signature_json(&checked.signatures, Kind::Rescan),
         within: checked.within.iter().map(within_json).collect(),
+        search: checked.searched(),
         limits,
         recurring,
         advice,

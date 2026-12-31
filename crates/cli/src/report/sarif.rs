@@ -22,6 +22,7 @@ const RULE_LIMIT: &str = "landaulet/limit-exceeded";
 const RULE_RECURRING: &str = "landaulet/recurring-exceeded";
 const RULE_FASTER: &str = "landaulet/faster-way";
 const RULE_SWITCH: &str = "landaulet/switch-out-of-place";
+const RULE_ADVERSARY: &str = "landaulet/worst-case-input";
 const RULE_STALE_KEEP: &str = "landaulet/stale-keep";
 
 #[derive(Serialize)]
@@ -128,6 +129,10 @@ fn rules() -> Vec<SarifRule> {
             RULE_SWITCH,
             "Another way begins to cost less at another size",
         ),
+        rule(
+            RULE_ADVERSARY,
+            "An input makes the function grow faster than declared",
+        ),
         rule(RULE_STALE_KEEP, "Declared keep(...) is no longer needed"),
     ];
     rules.extend(signatures);
@@ -165,6 +170,7 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
         }
     }
     collect_signatures(name, checked, results);
+    collect_search(name, checked, results);
     for limit in &checked.limits {
         collect_limit(name, limit, results);
     }
@@ -192,6 +198,15 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
                 stale.callee()
             ),
         );
+    }
+}
+
+fn collect_search(name: &str, checked: &Checked, results: &mut Vec<SarifResult>) {
+    if let Some(told) = checked.searched()
+        && let Some(level) = told.level()
+    {
+        let text = format!("{name}: {}", told.lines().join(": "));
+        push_result(results, RULE_ADVERSARY, level, name, text);
     }
 }
 

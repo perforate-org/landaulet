@@ -9,6 +9,7 @@ mod looking;
 mod memory;
 mod past;
 mod trace;
+mod varied;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use landaulet_core::{Case, Metric, Point, Sizes};
-use landaulet_protocol::{Counted, Description, Function, Part, Run};
+use landaulet_protocol::{Counted, Description, Function, Given, Part, Run};
 use serde::de::DeserializeOwned;
 
 use crate::Failure;
@@ -29,6 +30,7 @@ use trace::Trace;
 
 pub(crate) use events::Metrics;
 pub(crate) use past::Before;
+pub(crate) use varied::By;
 
 /// Has the C library copy and fill memory with the same instructions whatever the length and the
 /// machine's caches. Left to itself it changes to `rep movsb` at some length, each byte of which
@@ -96,6 +98,8 @@ pub(crate) struct Counting<'a> {
     metrics: Metrics,
     /// What the driver observes calls with, if it can.
     observer: Option<String>,
+    /// What the driver reads its inputs with, if it can put others in their place.
+    giver: Option<String>,
     /// The program, if its functions can be looked at from outside.
     program: Option<Program>,
     /// The runs counted: sums of calls in a row all start from the same.
@@ -121,14 +125,7 @@ impl Driver {
         run: &[String],
     ) -> Result<T, String> {
         let args = run.get(1..).unwrap_or_default();
-        let output = self
-            .command()
-            .arg(command)
-            .args(args)
-            .env("PYTHONHASHSEED", "0")
-            .env("GODEBUG", "asyncpreemptoff=1")
-            .env("GOMAXPROCS", "1")
-            .env("GOGC", "off")
+        let output = steady(self.command().arg(command).args(args))
             .output()
             .map_err(|error| format!("`{}` does not start: {error}", self.program))?;
         if !output.status.success() {
@@ -153,6 +150,16 @@ impl Driver {
         let read = serde_json::from_slice(&output.stdout);
         Ok(read.map_err(|error| format!("`{} describe`: {error}", self.program))?)
     }
+}
+
+/// Has a driver do the same each time that it is run.
+fn steady(command: &mut Command) -> &mut Command {
+    // Python seeds the hashes of strings at random; Go's SIGURG async preemption breaks Callgrind.
+    command
+        .env("PYTHONHASHSEED", "0")
+        .env("GODEBUG", "asyncpreemptoff=1")
+        .env("GOMAXPROCS", "1")
+        .env("GOGC", "off")
 }
 
 /// What to take from a run under Valgrind.
@@ -232,6 +239,7 @@ impl<'a> Counting<'a> {
             batch_marker,
             metrics,
             observer: description.observer().map(str::to_owned),
+            giver: description.giver().map(str::to_owned),
             program: Program::open(&driver.program, &driver.arguments),
             counted: Mutex::default(),
         })
@@ -388,7 +396,7 @@ impl Counting<'_> {
         let to = written
             .as_ref()
             .map_or("/dev/null".into(), |file| file.0.clone());
-        let output = Command::new("valgrind")
+        let output = steady(&mut Command::new("valgrind"))
             .args(["--tool=callgrind", "--dump-instr=yes", "--demangle=no"])
             .args(self.metrics.callgrind_args())
             .arg(format!("--callgrind-out-file={}", to.display()))
@@ -396,11 +404,6 @@ impl Counting<'_> {
             .args(&self.driver.arguments)
             .args(run)
             .env("GLIBC_TUNABLES", COPYING)
-            // Python seeds the hashes of strings at random; Go's SIGURG async preemption breaks Callgrind.
-            .env("PYTHONHASHSEED", "0")
-            .env("GODEBUG", "asyncpreemptoff=1")
-            .env("GOMAXPROCS", "1")
-            .env("GOGC", "off")
             .output()
             .map_err(|error| format!("`valgrind` does not start: {error}"))?;
         let said = String::from_utf8_lossy(&output.stderr);
@@ -452,6 +455,11 @@ pub(crate) fn costs(counting: &Counting<'_>, jobs: &[Job<'_>]) -> Result<Vec<f64
     at_once(jobs, |job| counting.cost(job))
 }
 
+/// How many things to do at once.
+fn workers() -> usize {
+    thread::available_parallelism().map_or(1, usize::from)
+}
+
 /// Does the work on all items, on all processors, and gives the results in the same order.
 fn at_once<T: Sync, R: Send>(
     items: &[T],
@@ -468,7 +476,7 @@ fn at_once<T: Sync, R: Send>(
         }
         Ok::<_, String>(done)
     };
-    let workers = thread::available_parallelism().map_or(1, usize::from);
+    let workers = workers();
     let mut results = Vec::new();
     thread::scope(|scope| {
         let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
@@ -506,6 +514,23 @@ impl Runs {
         }
     }
 
+    /// One call on an input in which the sequences given took the place of its own.
+    fn once(function: &Function, sizes: &Sizes, given: Option<&Given>) -> Self {
+        let longer = Run::new(function.name(), Case::Average, Part::Work, 2, sizes.clone());
+        Self {
+            longer: longer.with(given.cloned()),
+            from: 1,
+        }
+    }
+
+    /// The same for so many calls on the same input.
+    fn repeated(&self, calls: u32) -> Self {
+        Self {
+            longer: self.with(Part::Work, calls.saturating_mul(2)),
+            from: calls,
+        }
+    }
+
     /// The runs in a text that [`read`](Self::read) reads.
     fn written(&self) -> String {
         serde_json::json!([self.from, self.longer.to_args()]).to_string()
@@ -520,14 +545,7 @@ impl Runs {
     }
 
     fn with(&self, part: Part, rounds: u32) -> Run {
-        let run = &self.longer;
-        Run::new(
-            run.function(),
-            run.case(),
-            part,
-            rounds,
-            run.sizes().clone(),
-        )
+        self.longer.again(part, rounds)
     }
 
     fn members(&self) -> [Run; 4] {
@@ -554,17 +572,26 @@ impl Counting<'_> {
                     .is_none()
             })
             .collect();
-        if uncached.is_empty() {
-            return Ok(());
+        self.prefetch(marker, &uncached.iter().collect::<Vec<_>>())
+    }
+
+    /// What each of the runs costs, though any may have been counted before.
+    fn count_each(&self, runs: &[&Runs]) -> Result<Vec<f64>, String> {
+        if let Some(marker) = self.batch_marker.as_deref() {
+            self.prefetch(marker, runs)?;
         }
-        let workers = thread::available_parallelism().map_or(1, usize::from);
-        let chunk_size = uncached.len().div_ceil(workers).max(1);
-        let chunks: Vec<&[Runs]> = uncached.chunks(chunk_size).collect();
+        at_once(runs, |runs| self.count_all(runs))
+    }
+
+    fn prefetch(&self, marker: &str, runs: &[&Runs]) -> Result<(), String> {
+        let workers = workers();
+        let chunk_size = runs.len().div_ceil(workers).max(1);
+        let chunks: Vec<_> = runs.chunks(chunk_size).collect();
         at_once(&chunks, |chunk| self.prefetch_chunk(marker, chunk))?;
         Ok(())
     }
 
-    fn prefetch_chunk(&self, marker: &str, chunk: &[Runs]) -> Result<(), String> {
+    fn prefetch_chunk(&self, marker: &str, chunk: &[&Runs]) -> Result<(), String> {
         let pending = self.pending_runs(chunk);
         if pending.is_empty() {
             return Ok(());
@@ -597,11 +624,11 @@ impl Counting<'_> {
         Ok(())
     }
 
-    fn pending_runs(&self, chunk: &[Runs]) -> Vec<Run> {
+    fn pending_runs(&self, chunk: &[&Runs]) -> Vec<Run> {
         let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
         let mut seen = BTreeSet::new();
         let mut pending = Vec::new();
-        for run in chunk.iter().flat_map(Runs::members) {
+        for run in chunk.iter().flat_map(|runs| runs.members()) {
             let args = run.to_args();
             if !counted.contains_key(&args) && seen.insert(args) {
                 pending.push(run);
@@ -613,7 +640,7 @@ impl Counting<'_> {
     /// See the documentation of `landaulet_protocol`.
     fn count_all(&self, runs: &Runs) -> Result<f64, String> {
         if let Some(marker) = self.batch_marker.as_deref() {
-            self.prefetch_chunk(marker, std::slice::from_ref(runs))?;
+            self.prefetch_chunk(marker, &[runs])?;
         }
         let more = |part| -> Result<f64, String> {
             let count = |rounds| {

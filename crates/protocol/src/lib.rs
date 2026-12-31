@@ -31,6 +31,13 @@
 //!   of the data, `equal`, `order` or `place` if it is only compared, by whether it is the same as
 //!   something in the element, comes before or after that, or before or after the element's place,
 //!   `free` if the same is done whatever the element holds, and `mixed` for anything else.
+//! - `driver given <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]`
+//!   (optional, advertised via [`Description::giver`]) readies the input and prints as JSON the
+//!   sequences in it, as [`Given`]. Such a driver takes `with <JSON>` after the sizes of a run too:
+//!   the same with other values, which it puts in the place of its own each time that it has
+//!   readied the input. It also has `driver counts`, which reads the arguments of runs as `batch`
+//!   does and prints a line for each: what `count` does, or `null` if the function fails, or takes
+//!   so long on values that are not the driver's own that it may never end.
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:
@@ -48,6 +55,7 @@
 //! Landaulet runs a function on other sizes than those described too, to find where its cost
 //! changes. They are whole numbers if those described are.
 
+mod given;
 mod guess;
 mod run;
 
@@ -56,6 +64,7 @@ use std::collections::BTreeMap;
 use landaulet_core::{Declaration, DeclarationError, Sizes};
 use serde::{Deserialize, Serialize};
 
+pub use given::{Given, Values};
 pub use guess::{Guess, Questions};
 pub use run::{Part, Run, RunError};
 
@@ -77,6 +86,9 @@ pub struct Description {
     /// What the driver observes calls with, if it supports `driver observe <run-args...>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observer: Option<String>,
+    /// What the driver reads its inputs with, if it supports `driver given <run-args...>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    giver: Option<String>,
 }
 
 /// Deterministic counts reported directly by a driver via `driver count <run-args...>`.
@@ -135,6 +147,7 @@ impl Description {
             batch_marker: None,
             counter: None,
             observer: None,
+            giver: None,
         }
     }
 
@@ -168,6 +181,13 @@ impl Description {
     #[must_use]
     pub fn observer(&self) -> Option<&str> {
         self.observer.as_deref()
+    }
+
+    /// What the driver reads its inputs with, if it supports `driver given` and runs `with` other
+    /// values.
+    #[must_use]
+    pub fn giver(&self) -> Option<&str> {
+        self.giver.as_deref()
     }
 
     /// The files whose change may change what a function costs, if the driver is more than its

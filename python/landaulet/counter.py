@@ -178,8 +178,16 @@ def track_memory(metric: str = "space") -> Iterator[None]:
         record(metric, peak)
 
 
-def count_run(action: Callable[[], None]) -> tuple[int, dict[str, int]]:
-    """Runs ``action`` and returns ``(bytecode_instructions, recorded_metrics)``."""
+class TooLong(BaseException):
+    """What is counted takes more steps than it may."""
+
+
+def count_run(
+    action: Callable[[], None], most: int | None = None
+) -> tuple[int, dict[str, int]]:
+    """Runs ``action`` and returns ``(bytecode_instructions, recorded_metrics)``.
+
+    Raises ``TooLong`` after ``most`` instructions."""
     global _active_metrics
     monitoring = getattr(sys, "monitoring", None)
     if monitoring is None:
@@ -192,6 +200,10 @@ def count_run(action: Callable[[], None]) -> tuple[int, dict[str, int]]:
     def on_instruction(_code: object, _offset: int) -> None:
         nonlocal count
         count += 1
+        if most is not None and count > most:
+            # What cleans up behind it is not to be stopped as well.
+            monitoring.set_events(tool, 0)
+            raise TooLong
 
     with free_tool(monitoring) as tool:
         try:

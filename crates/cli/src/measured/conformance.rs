@@ -5,7 +5,7 @@ use std::io::Write;
 use std::process::Stdio;
 
 use landaulet_core::{Case, Sizes};
-use landaulet_protocol::{Counted, Description, Function, Part, Run};
+use landaulet_protocol::{Counted, Description, Function, Given, Part, Run};
 use serde::de::DeserializeOwned;
 
 use crate::measured::count::Driver;
@@ -78,6 +78,7 @@ pub(crate) fn check(driver: &Driver) -> Outcome {
         checks.push(check_batch(driver, description));
         checks.push(check_count(driver, description));
         checks.push(check_observe(driver, description));
+        checks.push(check_given(driver, description));
     }
     checks.push(check_rejects_unknown_command(driver));
     checks.push(check_rejects_unknown_function(driver));
@@ -258,6 +259,27 @@ fn check_observe(driver: &Driver, description: &Description) -> Check {
         );
         format!("observer={observer}, {calls}")
     })
+}
+
+/// Whether the driver tells what a function is given, and runs with the same put in its place.
+fn check_given(driver: &Driver, description: &Description) -> Check {
+    let Some(giver) = description.giver() else {
+        return Check::skipped("given", "driver does not advertise giver");
+    };
+    let Some((function, point)) = first_function_and_point(description) else {
+        return Check::failed("given", "no function with input points found");
+    };
+    let run = Run::new(function.name(), Case::Average, Part::Work, 1, point);
+    let given: Given = match driver.ask("given", &run.to_args()) {
+        Ok(given) => given,
+        Err(error) => return Check::failed("given", error),
+    };
+    let count = given.len();
+    match driver.count_each(&[run.with(Some(given))]).as_deref() {
+        Ok([Some(_)]) => Check::ok("given", format!("giver={giver}, {count} sequence(s)")),
+        Ok(_) => Check::failed("given", "`counts` fails with the driver's own values"),
+        Err(error) => Check::failed("given", error.clone()),
+    }
 }
 
 /// Whether a command that takes the arguments of a run answers with a `T`.

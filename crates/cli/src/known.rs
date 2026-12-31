@@ -4,14 +4,15 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use landaulet_core::{
-    Bound, Call, Case, Class, Cost, Declaration, Every, ExpandError, Explained, Fit, Formula,
+    Bound, Call, Case, Class, Cost, Declaration, Every, ExpandError, Explained, Fit, Formula, Mean,
     Metric, MissingSize, Order, Piece, Point, Ranged, Sizes, TOLERANCE, explain, peaks,
     pieces_with, split,
 };
 
 use crate::Failure;
 use crate::finding::recurring::Recurring;
-use crate::finding::{Finding, MetricFinding, Part, Verdict, dearer};
+use crate::finding::versions::{Fact, Of, Promise};
+use crate::finding::{Finding, MetricFinding, Part, Verdict, dearer, growth};
 use crate::measured::Measured;
 use crate::measured::row::again::Again;
 use crate::record::Entry;
@@ -132,6 +133,40 @@ impl Known {
         let declaration = find(name)?;
         let part = declaration.cost(case)?.part_of(sizes);
         Some(declaration.expand(case, part, &find).ok()?.order())
+    }
+
+    /// What is known of each cost of a function, for a later version to be set against.
+    pub(crate) fn facts(
+        &self,
+        declaration: &Declaration,
+        findings: &[Finding],
+        metrics: &[MetricFinding],
+    ) -> Vec<Fact> {
+        let find = |name: &str| self.declarations.get(name);
+        let fact = |of, promised, parts: &[Part]| {
+            let (measured, stands) = growth(parts);
+            Fact::new(of, promised, measured, stands)
+        };
+        let cases = [Case::Average, Case::Worst, Case::Amortized].map(|case| {
+            let finding = findings.iter().find(|finding| finding.case == case);
+            let of = match (case, declaration.mean()) {
+                (Case::Average, Mean::Average) => Of::Average,
+                (Case::Average, Mean::Expected) => Of::Expected,
+                (Case::Worst, _) => Of::Worst,
+                (Case::Amortized, _) => Of::Amortized,
+            };
+            let promised = promised(declaration.cost(case), |part| {
+                declaration.expand(case, part, &find)
+            });
+            fact(of, promised, finding.map_or(&[], |it| &it.parts))
+        });
+        let metrics = metrics.iter().map(|MetricFinding { metric, parts }| {
+            let promised = promised(declaration.metric(metric), |part| {
+                declaration.expand_metric(metric, part, &find)
+            });
+            fact(Of::Metric(metric.as_str().to_owned()), promised, parts)
+        });
+        cases.into_iter().chain(metrics).collect()
     }
 
     /// What a function declares for one call that is given all of the input of another. None unless
@@ -314,6 +349,13 @@ impl Known {
             Case::Amortized => Case::Average,
         }
     }
+}
+
+/// What is declared for large inputs. Nothing if that cannot be told for some.
+fn promised(cost: Option<&Ranged>, expand: impl Fn(usize) -> Result<Cost, ExpandError>) -> Promise {
+    let of_part = |cost: &Ranged, part| Some((cost.classes(part), expand(part).ok()?.order()));
+    let each = cost.map(|cost| cost.large().map(|part| of_part(cost, part)).collect());
+    each.flatten().unwrap_or_default()
 }
 
 /// Measurements, with the remainders that their inputs have in common.

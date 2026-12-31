@@ -2,19 +2,10 @@
 
 use landaulet_core::{Case, Cost, Declaration, Point, Sizes};
 
+use crate::finding::versions::{self, Ceiling};
 use crate::finding::{Finding, Part};
 use crate::outcome::Outcome;
-
-/// What a limit is on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum What {
-    /// The cost of a call, on average or in a row.
-    Max,
-    /// The size at which the growing part costs as much as the fixed one.
-    Half,
-    /// The part that a call costs whatever its input.
-    Fixed,
-}
+pub(crate) use versions::Limited as What;
 
 /// How the measurements stand to a limit.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +47,16 @@ impl Limit {
             }),
         ];
         limits.into_iter().flatten().collect()
+    }
+
+    /// The same for a later version to be set against.
+    pub(crate) fn ceiling(&self) -> Ceiling {
+        let stands = match self.stands {
+            Stands::Holds => versions::Stands::Holds,
+            Stands::Broken(..) => versions::Stands::Broken,
+            Stands::Untold => versions::Stands::Unsettled,
+        };
+        Ceiling::new(self.what, self.most, stands)
     }
 
     pub(crate) fn outcome(&self) -> Outcome {

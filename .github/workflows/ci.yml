@@ -96,6 +96,32 @@ jobs:
         env:
           PYTHONPATH: python
 
+  # Whether landaulet's own functions keep what they promised before. A weaker promise may be meant, so
+  # it is only told.
+  promises:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: sudo apt-get update && sudo apt-get install --yes valgrind
+      - run: cargo build --release --package landaulet-cli --bin landaulet
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          code=0
+          target/release/landaulet compare --since "$BASE" --package landaulet --example own > told.txt || code=$?
+          { echo '```text'; cat told.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = 1 ]; then
+            echo "::warning title=landaulet compare::A function no longer keeps what it promised: see the summary"
+          elif [ "$code" != 0 ]; then
+            exit "$code"
+          fi
+
   # How the modules depend on each other, and how large and how alike the functions are
   # (`.qlty/qlty.toml`).
   design:
@@ -205,6 +231,7 @@ jobs:
       - drivers
       - msrv
       - costs
+      - promises
       - design
       - proofs
       - dependencies

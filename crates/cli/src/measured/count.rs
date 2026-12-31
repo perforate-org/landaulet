@@ -28,6 +28,7 @@ use past::Past;
 use trace::Trace;
 
 pub(crate) use events::Metrics;
+pub(crate) use memory::place;
 pub(crate) use past::Before;
 
 /// Has the C library copy and fill memory with the same instructions whatever the length and the

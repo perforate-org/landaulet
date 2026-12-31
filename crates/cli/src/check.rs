@@ -1,6 +1,6 @@
 //! Measuring a driver's functions and checking what they cost.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use landaulet_core::{Declaration, Metric};
 use landaulet_protocol::{Description, Function};
@@ -11,9 +11,10 @@ use crate::args::{File, Format, Measure};
 use crate::finding::Finding;
 use crate::finding::limits::Limit;
 use crate::finding::signature::{Kind, Signature};
+use crate::finding::versions::{Facts, callees_first};
 use crate::finding::within::Within;
 use crate::known::Known;
-use crate::measured::count::{Backend, Counting, Manner};
+use crate::measured::count::{Backend, Counting, Driver, Manner};
 use crate::measured::observed::behaviours;
 use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
@@ -22,7 +23,51 @@ use crate::{Failure, measured, report};
 
 /// Measures a driver's functions and reports what they cost.
 pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
-    let driver = measure.source.driver()?;
+    let mut collected = Vec::new();
+    let mut outcomes = Vec::new();
+    let measured = each(measure, &measure.source.driver()?, |item| {
+        outcomes.push(item.outcome());
+        if measure.format == Format::Text {
+            print!("{}", report::checked(&item));
+        } else {
+            collected.push(item);
+        }
+    })?;
+    let outcome: Outcome = outcomes.into_iter().collect();
+    let as_before: Vec<_> = measured.as_before.iter().map(String::as_str).collect();
+    match measure.format {
+        Format::Text => print!("{}", report::as_before(&as_before)),
+        Format::Json => print!("{}", report::measure_json(outcome, &collected, &as_before)?),
+        Format::Sarif => print!("{}", report::measure_sarif(&collected)?),
+    }
+    if let Some(File::Record(path)) = &measure.file {
+        measured.record.write(path)?;
+    }
+    Ok(outcome)
+}
+
+/// Measures the functions of a driver, wherever `measure` says to find one, and gives the JSON
+/// report.
+pub(crate) fn json(measure: &Measure, driver: &Driver) -> Result<String, Failure> {
+    let mut collected = Vec::new();
+    each(measure, driver, |item| collected.push(item))?;
+    let outcome = collected.iter().map(Checked::outcome).collect();
+    Ok(report::measure_json(outcome, &collected, &[])?)
+}
+
+/// What there is to say after all functions are measured.
+struct Measurement {
+    record: Record,
+    /// Those that were not counted again.
+    as_before: Vec<String>,
+}
+
+/// Measures the functions of a driver, and gives each to `told` as soon as it is checked.
+fn each(
+    measure: &Measure,
+    driver: &Driver,
+    mut told: impl FnMut(Checked),
+) -> Result<Measurement, Failure> {
     let description = driver.describe()?;
     let (recorded, mut record) = records(measure)?;
     let mut known = Known::default();
@@ -34,7 +79,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
     let metrics = requested_metrics(measure, &functions);
     let counting = Counting::new(
-        &driver,
+        driver,
         &description,
         Manner {
             backend: measure.backend,
@@ -58,7 +103,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             measured,
         })
         .collect();
-    let leanings = leaning::all(&counting, &known, &described, &subjects)?;
+    let calls = leaning::all(&counting, &known, &described, &subjects)?;
 
     let guesses = match &measure.guesser {
         Some(guesser) => guesser.ask(&advisor.questions(&functions))?,
@@ -66,11 +111,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     };
 
     let against = matches!(measure.file, Some(File::Against(_)));
-    let mut outcomes = Vec::new();
-    let mut collected = Vec::new();
-    for (((function, declaration), measured), leanings) in
-        functions.iter().zip(measured).zip(leanings)
-    {
+    for (((function, declaration), measured), calls) in functions.iter().zip(measured).zip(calls) {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let metrics = known.find_metrics(declaration, &measured)?;
@@ -89,36 +130,31 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         });
         known.learn(function.name(), entry.clone())?;
         record.functions.insert(function.name().to_owned(), entry);
-        let item = Checked {
+        let facts = Facts::new(
+            declaration,
+            known.facts(declaration, &findings, &metrics),
+            limits.iter().map(Limit::ceiling).collect(),
+            calls.lead_to,
+        );
+        told(Checked {
             declaration: declaration.clone(),
             findings,
             metrics,
             signatures,
             within,
-            leanings,
+            leanings: calls.leanings,
             recurring,
             limits,
             advised,
-        };
-        outcomes.push(item.outcome());
-        if measure.format == Format::Text {
-            print!("{}", report::checked(&item));
-        } else {
-            collected.push(item);
-        }
+            facts,
+        });
     }
-    let outcome: Outcome = outcomes.into_iter().collect();
     let names = functions.iter().map(|(function, _)| function.name());
-    let as_before: Vec<_> = names.filter(|it| counting.is_as_before(it)).collect();
-    match measure.format {
-        Format::Text => print!("{}", report::as_before(&as_before)),
-        Format::Json => print!("{}", report::measure_json(outcome, &collected, &as_before)?),
-        Format::Sarif => print!("{}", report::measure_sarif(&collected)?),
-    }
-    if let Some(File::Record(path)) = &measure.file {
-        record.write(path)?;
-    }
-    Ok(outcome)
+    let as_before = names.filter(|it| counting.is_as_before(it));
+    Ok(Measurement {
+        as_before: as_before.map(str::to_owned).collect(),
+        record,
+    })
 }
 
 /// Extra metrics requested on the CLI or declared by any measured function, and those of the
@@ -169,32 +205,9 @@ fn declared<'a>(
     if functions.is_empty() {
         return Err("the driver has no such function".into());
     }
-    Ok(callees_first(functions, |(_, declaration)| declaration))
-}
-
-/// The functions in an order in which each comes after those it calls.
-fn callees_first<T>(functions: Vec<T>, declaration: impl Fn(&T) -> &Declaration) -> Vec<T> {
-    let mut waiting = functions;
-    let mut sorted = Vec::new();
-    while !waiting.is_empty() {
-        let names: BTreeSet<_> = waiting
-            .iter()
-            .map(|f| declaration(f).name().to_owned())
-            .collect();
-        let ready = |f: &T| {
-            let own = declaration(f).name();
-            declaration(f)
-                .calls()
-                .all(|name| name == own || !names.contains(name))
-        };
-        let (next, rest): (Vec<_>, Vec<_>) = waiting.into_iter().partition(ready);
-        // Functions that call each other come in any order.
-        let stuck = next.is_empty();
-        sorted.extend(next);
-        waiting = rest;
-        if stuck {
-            sorted.append(&mut waiting);
-        }
-    }
-    sorted
+    let name = |(_, declaration): &(&Function, Declaration)| declaration.name().to_owned();
+    let calls = |(_, declaration): &(&Function, Declaration)| {
+        declaration.calls().map(str::to_owned).collect()
+    };
+    Ok(callees_first(functions, name, calls))
 }

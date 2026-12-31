@@ -1,6 +1,7 @@
 //! What a person reads, in the notation of mathematics: `T(n)` is the cost on an input of size
 //! `n`.
 
+mod compare;
 mod html;
 mod json;
 mod leaning;
@@ -20,9 +21,11 @@ use crate::advice::advisor::Advised;
 use crate::advice::leaning::Leaning;
 use crate::advice::problems::Solved;
 use crate::advice::way::{Advice, Bound};
+use crate::args::Format;
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::Signature;
+use crate::finding::versions::{Comparison, Facts};
 use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::measured::row::again::Pace;
@@ -41,6 +44,7 @@ pub(crate) struct Checked {
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
     pub(crate) advised: Advised,
+    pub(crate) facts: Facts,
 }
 
 impl Checked {
@@ -80,6 +84,17 @@ pub(crate) struct Fitted {
 /// Renders a `fit` run as pretty-printed JSON.
 pub(crate) fn fit_json(functions: &[Fitted]) -> Result<String, serde_json::Error> {
     json::fit(functions)
+}
+
+/// How a program stands to an earlier version of it.
+pub(crate) fn comparison(
+    comparison: &Comparison,
+    format: Format,
+) -> Result<String, serde_json::Error> {
+    match format {
+        Format::Json => compare::json(comparison),
+        Format::Text | Format::Sarif => Ok(compare::text(comparison)),
+    }
 }
 
 /// Renders a self-contained HTML/SVG report from JSON report text.

@@ -14,6 +14,8 @@ const USAGE: &str = "usage:
   landaulet measure [OPTIONS] (--example NAME | --bin NAME) [--package PKG] [--profile PROFILE]
   landaulet fit [--format text|json] TABLE
   landaulet report [--against BASE.json] [--output FILE] REPORT.json
+  landaulet compare [--format text|json] BEFORE.json AFTER.json
+  landaulet compare --since REVISION [OPTIONS] (--example NAME | --bin NAME) [--package PKG] [--profile PROFILE]
   landaulet check-driver -- DRIVER [ARGUMENT ...]
 
 measure       counts the instructions of the driver's functions with Valgrind, and fails when one grows
@@ -41,6 +43,11 @@ fit           fits a formula to each function of a tab-separated table: the func
 report        renders a self-contained HTML/SVG report from a JSON report produced by `measure --format json`
   --against FILE   overlays and compares against a baseline JSON report
   --output FILE    writes the HTML to FILE instead of stdout
+compare       tells whether functions still keep what an earlier version of them promised, and fails when
+              one does not. Both are given as JSON reports produced by `measure --format json`
+  --since REVISION  measures the Cargo target as it was where the current commit and REVISION parted,
+                    and as it is now, in place of reading reports. OPTIONS are those of `measure`
+  --format FORMAT  writes the result as `text` (default) or `json`
 check-driver  runs the protocol conformance test suite against a driver without Valgrind";
 
 /// How to write the result.
@@ -67,6 +74,7 @@ pub(crate) enum Command {
     Measure(Measure),
     Fit(PathBuf, Format),
     Report(Report),
+    Compare(Compare),
     CheckDriver(Driver),
 }
 
@@ -75,6 +83,23 @@ pub(crate) struct Report {
     pub(crate) input: PathBuf,
     pub(crate) against: Option<PathBuf>,
     pub(crate) output: Option<PathBuf>,
+}
+
+/// Which versions to set against each other.
+pub(crate) struct Compare {
+    pub(crate) versions: Versions,
+    pub(crate) format: Format,
+}
+
+pub(crate) enum Versions {
+    /// Reports of what was measured.
+    Reports { before: PathBuf, after: PathBuf },
+    /// Where the current commit and a revision parted, and the files at hand.
+    Since {
+        revision: String,
+        target: CargoTarget,
+        measure: Box<Measure>,
+    },
 }
 
 /// How to obtain the driver executable to measure.
@@ -123,6 +148,7 @@ impl Command {
             Some("measure") => Ok(Self::Measure(Measure::from_args(args)?)),
             Some("fit") => fit_args(args),
             Some("report") => Ok(Self::Report(report_args(args)?)),
+            Some("compare") => Ok(Self::Compare(compare_args(args.collect())?)),
             Some("check-driver") => Ok(Self::CheckDriver(check_driver_args(args)?)),
             _ => Err(USAGE.into()),
         }
@@ -170,6 +196,51 @@ fn report_args(mut args: impl Iterator<Item = String>) -> Result<Report, Failure
         input: input.ok_or(USAGE)?,
         against,
         output,
+    })
+}
+
+fn compare_args(mut args: Vec<String>) -> Result<Compare, Failure> {
+    let since = args.iter().position(|arg| arg == "--since");
+    let Some(since) = since else {
+        return compare_reports_args(args.into_iter());
+    };
+    args.remove(since);
+    if since >= args.len() {
+        return Err(USAGE.into());
+    }
+    let revision = args.remove(since);
+    let measure = Measure::from_args(args.into_iter())?;
+    let Source::Cargo(target) = &measure.source else {
+        return Err("`--since` builds what it measures: name an `--example` or a `--bin`".into());
+    };
+    if measure.format == Format::Sarif || measure.file.is_some() {
+        return Err(USAGE.into());
+    }
+    Ok(Compare {
+        format: measure.format,
+        versions: Versions::Since {
+            revision,
+            target: target.clone(),
+            measure: Box::new(measure),
+        },
+    })
+}
+
+fn compare_reports_args(mut args: impl Iterator<Item = String>) -> Result<Compare, Failure> {
+    let mut format = Format::Text;
+    let mut reports = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--format" {
+            let chosen = args.next().as_deref().and_then(Format::read);
+            format = chosen.filter(|it| *it != Format::Sarif).ok_or(USAGE)?;
+        } else {
+            reports.push(PathBuf::from(arg));
+        }
+    }
+    let [before, after] = <[PathBuf; 2]>::try_from(reports).map_err(|_| USAGE)?;
+    Ok(Compare {
+        versions: Versions::Reports { before, after },
+        format,
     })
 }
 

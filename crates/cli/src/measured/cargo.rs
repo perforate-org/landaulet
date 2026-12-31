@@ -1,5 +1,6 @@
 //! Building a Cargo driver target (`--example` or `--bin`) and locating its executable.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Deserialize;
@@ -15,6 +16,7 @@ pub(crate) enum TargetKind {
 }
 
 /// A Cargo target built on demand as a driver.
+#[derive(Clone)]
 pub(crate) struct CargoTarget {
     kind: TargetKind,
     name: String,
@@ -38,6 +40,15 @@ struct Target {
     kind: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct Metadata {
+    target_directory: PathBuf,
+}
+
+fn cargo() -> Command {
+    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+}
+
 impl CargoTarget {
     pub(crate) fn new(
         kind: TargetKind,
@@ -55,8 +66,29 @@ impl CargoTarget {
 
     /// Builds the target with Cargo and returns the resulting driver executable.
     pub(crate) fn build(&self) -> Result<Driver, Failure> {
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let mut command = Command::new(cargo);
+        self.build_by(cargo())
+    }
+
+    /// The same from the files of another version in another directory. What is built is kept apart:
+    /// Cargo takes a workspace for the same wherever it is, and would not build again what it has of
+    /// one with older files.
+    pub(crate) fn build_in(&self, directory: &Path) -> Result<Driver, Failure> {
+        let output = cargo()
+            .args(["metadata", "--format-version=1", "--no-deps"])
+            .output()?;
+        let metadata: Metadata = serde_json::from_slice(&output.stdout).map_err(|_| {
+            let said = String::from_utf8_lossy(&output.stderr);
+            format!("`cargo metadata` failed:\n{said}")
+        })?;
+        let mut command = cargo();
+        command.current_dir(directory).env(
+            "CARGO_TARGET_DIR",
+            metadata.target_directory.join("landaulet-since"),
+        );
+        self.build_by(command)
+    }
+
+    fn build_by(&self, mut command: Command) -> Result<Driver, Failure> {
         command.args(["build", "--message-format=json-render-diagnostics"]);
         let profile = self.profile.as_deref().unwrap_or("release");
         command.args(["--profile", profile]);

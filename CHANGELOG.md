@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Data gone through again**: `landaulet measure` tells which functions, and in Python which loops and calls such as `in` and `max`, go through much the same data in each of many calls, though it may change a little in between, and in Python what it could be kept as instead (`crates/cli/tests/rescans.md`).
 - **Switches out of place**: `landaulet measure` finds where a function goes another way for larger inputs, and tells where that is too late or too early, with the size or the value of the constant that would do better, in text, JSON, SARIF (a warning) and HTML. `keep(CONSTANT): "..."` says that it is on purpose.
 - **Leaning on what is not declared**: `landaulet measure` tells which functions cost what they declare only because one that they call costs less than it declares, or because no input measured makes a call that the code can, in text, JSON, SARIF (a warning) and HTML, for compiled programs on x86-64 Linux with debug information (`crates/cli/tests/leaning.md`).
+- **Promises kept**: `landaulet compare` tells whether every function still keeps what an earlier version of it declared, which functions newly lean on what nobody declares, and which change of a function called may be why, in text and JSON (`crates/cli/tests/compare.md`). It reads two JSON reports, which now hold the `facts` for that, or with `--since REVISION` measures both versions of a Cargo target.
 
 ### Fixed
 

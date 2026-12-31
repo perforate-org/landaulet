@@ -126,10 +126,10 @@ Goal: turn `landaulet` into a foundational complexity verifier for both human de
   - ⬜ Broaden `--guess` beyond the default decision-model endpoint to support standard LLM APIs and local models.\
     _Status:_ `--guess` runs any program that answers the same questions. The one that comes along speaks to decision models only.
   - 🚧 Expose structured diagnostics (bottleneck functions, dominant callees, runtime signatures, faster known algorithms, worst-case counterexamples) and a `landaulet compare` / MCP interface so coding agents can propose rewrites and only accept changes that deterministically improve order, constants, or space without breaking tests.\
-    _Status:_ JSON has the verdicts, the costs, the signatures and the faster ways known. `landaulet compare`, an MCP interface and counterexamples are missing.
+    _Status:_ JSON has the verdicts, the costs, the signatures and the faster ways known. `landaulet compare` tells whether a rewrite keeps every order and limit declared, but not yet whether it improves one. An MCP interface and counterexamples are missing.
 - 🚧 **Gradual complexity checking**
   Combine measured leaf costs (data structures and standard library calls) with static call-graph and loop propagation (e.g., via `rust-analyzer` / MIR or Python AST) to surface complexity regressions—such as introducing an $O(n)$ call inside an $O(n)$ loop—directly in editors and pull requests before running a full measurement suite. Use [`lara-graph`](https://github.com/perforate-org/lara) as the persistent call-graph store so large repositories can incrementally propagate cost changes from modified leaves to callers.\
-  _Status:_ in compiled programs, `measure` charges the calls of declared functions what these declare, and finds in the machine code calls that no input measured makes. Nothing is told before a measurement, nor in an editor.
+  _Status:_ in compiled programs, `measure` charges the calls of declared functions what these declare, and finds in the machine code calls that no input measured makes. `compare` tells which callers a weaker declaration affects. Nothing is told before a measurement, nor in an editor.
 
 ---
 

@@ -160,9 +160,13 @@ pub(super) fn print_of(bytes: &[u8]) -> String {
 
 /// The file for a driver, by the words that run it. None without a home to keep it in.
 pub(super) fn file(words: &[String]) -> Option<PathBuf> {
+    Some(place(&words.join("\0"))?.with_extension("json"))
+}
+
+/// Where to keep what belongs to `name`. None without a home for it.
+pub(crate) fn place(name: &str) -> Option<PathBuf> {
     let set =
         |name: &str| Some(PathBuf::from(std::env::var_os(name)?)).filter(|it| it.is_absolute());
     let cache = set("XDG_CACHE_HOME").or_else(|| Some(set("HOME")?.join(".cache")));
-    let name = print_of(words.join("\0").as_bytes());
-    Some(cache?.join("landaulet").join(name).with_extension("json"))
+    Some(cache?.join("landaulet").join(print_of(name.as_bytes())))
 }

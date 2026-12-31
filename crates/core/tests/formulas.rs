@@ -538,6 +538,7 @@ fn a_cost_can_change_with_a_remainder() {
     assert_eq!(classes(1), ["n ≡ 1 (mod 2)"]);
     assert_eq!(classes(2), ["n ≡ 1 (mod 4)"]);
     assert_eq!(classes(3), ["n ≡ 1 (mod 2)", "n ≢ 1 (mod 4)"]);
+    assert_eq!(average.large().collect::<Vec<_>>(), [0, 2, 3]);
     let shares: Vec<_> = [0, 2, 3]
         .iter()
         .map(|part| Class::share(&average.classes(*part)))

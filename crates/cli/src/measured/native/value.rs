@@ -1,10 +1,8 @@
 //! What a value holds, whatever it takes to get there.
 
 use super::process::{MOST, Process};
-use super::types::{Field, Shape, Tree, Type, TypeId, Types};
+use super::types::{DEEPEST, Field, Shape, Tree, Type, TypeId, Types};
 
-/// How far to follow what points to something that points on.
-const DEEPEST: usize = 24;
 /// The most keys that a node of Rust's B-tree holds.
 const KEYS: u64 = 11;
 
@@ -30,12 +28,22 @@ pub(super) enum Seen {
     Partly,
 }
 
+/// What a value holds.
+pub(super) struct Held {
+    /// The same bytes for values that hold the same.
+    pub(super) bytes: Vec<u8>,
+    pub(super) seen: Seen,
+    /// How many numbers.
+    pub(super) elements: u64,
+}
+
 /// Collects what a value holds, the same for values that hold the same.
 pub(super) struct Contents<'a> {
     types: &'a Types,
     process: &'a Process,
     held: Vec<u8>,
     seen: Seen,
+    elements: u64,
     depth: usize,
 }
 
@@ -46,16 +54,21 @@ impl<'a> Contents<'a> {
         process: &'a Process,
         id: TypeId,
         bytes: &[u8],
-    ) -> Option<(Vec<u8>, Seen)> {
+    ) -> Option<Held> {
         let mut contents = Self {
             types,
             process,
             held: Vec::new(),
             seen: Seen::All,
+            elements: 0,
             depth: 0,
         };
         contents.add(id, bytes)?;
-        Some((contents.held, contents.seen))
+        Some(Held {
+            bytes: contents.held,
+            seen: contents.seen,
+            elements: contents.elements,
+        })
     }
 
     fn add(&mut self, id: TypeId, bytes: &[u8]) -> Option<()> {
@@ -68,7 +81,10 @@ impl<'a> Contents<'a> {
 
     fn add_type(&mut self, it: &Type, bytes: &[u8]) -> Option<()> {
         match &it.shape {
-            Shape::Plain(_) => self.held.extend(part(bytes, 0, it.size)?),
+            Shape::Plain(_) => {
+                self.elements = self.elements.saturating_add(1);
+                self.held.extend(part(bytes, 0, it.size)?);
+            }
             Shape::Address => {
                 self.seen = Seen::Partly;
                 self.held.extend(part(bytes, 0, it.size)?);
@@ -148,6 +164,7 @@ impl<'a> Contents<'a> {
     fn add_each(&mut self, of: TypeId, count: u64, bytes: &[u8]) -> Option<()> {
         let size = self.types.size(of);
         if matches!(self.types.get(of)?.shape, Shape::Plain(_)) {
+            self.elements = self.elements.saturating_add(count);
             self.held.extend(part(bytes, 0, size.checked_mul(count)?)?);
             return Some(());
         }

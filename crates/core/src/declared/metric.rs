@@ -29,6 +29,10 @@ pub enum Metric {
     Nodes,
     /// How many of those led to a result, or are on the way to one that did.
     Live,
+    /// How many elements the calls of a function went through in data that was the same for several.
+    Scanned,
+    /// How many elements that data holds.
+    Elements,
     /// Any user-defined deterministic domain metric (e.g. `message_bytes`, `queries`, `pages_read`).
     Custom(String),
 }
@@ -49,6 +53,8 @@ impl Metric {
             "solved" => Some(Self::Solved),
             "nodes" => Some(Self::Nodes),
             "live" => Some(Self::Live),
+            "scanned" => Some(Self::Scanned),
+            "elements" => Some(Self::Elements),
             _ => None,
         }
     }
@@ -82,6 +88,8 @@ impl Metric {
             Self::Solved => "solved",
             Self::Nodes => "nodes",
             Self::Live => "live",
+            Self::Scanned => "scanned",
+            Self::Elements => "elements",
             Self::Custom(name) => name.as_str(),
         }
     }

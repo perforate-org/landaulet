@@ -646,6 +646,51 @@ fn what_a_function_solves_again_is_seen_though_it_does_not_say() {
     assert!(!right.contains("overlap"), "{right}");
 }
 
+/// The functions of `python/examples/scans.py`, all at once.
+#[test]
+fn what_python_goes_through_again_is_seen() {
+    let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/examples/scans.py");
+    let args = ["--backend", "driver", "--format", "json"];
+    let output = measure(&args, &[Path::new("python3"), &driver]);
+    let told: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        rescans(&told),
+        [
+            ("common", "common.<genexpr>, in theirs", "theirs"),
+            ("pairs", "pairs, in numbers", "numbers"),
+            ("range_sums", "_between", "numbers"),
+            ("shares", "shares, max numbers", "numbers"),
+        ]
+    );
+    let report = file("scans.json");
+    std::fs::write(&report, &output.stdout).unwrap();
+    let tool = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+        .arg("report")
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(said(&tool).contains("The same data gone through again"));
+}
+
+/// Which functions are said to go through the same again: the one measured, the one within it, and
+/// the data.
+fn rescans(told: &serde_json::Value) -> Vec<(&str, &str, &str)> {
+    let mut found = Vec::new();
+    for function in told["functions"].as_array().unwrap() {
+        for within in function["within"].as_array().into_iter().flatten() {
+            let rescan = &within["rescan"];
+            if rescan["verdict"] == "rescanned" {
+                assert_eq!(rescan["scanned"], "O(n²)");
+                assert_eq!(rescan["elements"], "O(n)");
+                let names = [&function["name"], &within["function"], &within["scanned"]];
+                let [name, of, data] = names.map(|it| it.as_str().unwrap());
+                found.push((name, of, data));
+            }
+        }
+    }
+    found
+}
+
 #[test]
 fn what_is_searched_in_vain_is_seen_though_it_does_not_say() {
     let reach = unsaid("reach", &[]);
@@ -676,7 +721,7 @@ mod compiled {
     use std::path::Path;
     use std::process::Command;
 
-    use super::{file, measure, said};
+    use super::{file, measure, rescans, said};
 
     /// `crates/cli/examples/unsaid.rs`, built by the tool itself, which asks for debug information.
     fn of_rust(name: &str) -> String {
@@ -729,6 +774,25 @@ mod compiled {
     }
 
     #[test]
+    fn what_rust_goes_through_again_is_seen() {
+        let output = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+            .args(["measure", "--anew", "--format", "json"])
+            .args(["--example", "scans", "--package", "landaulet-cli"])
+            .env("XDG_CACHE_HOME", file("cache-scans"))
+            .output()
+            .unwrap();
+        let told = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            rescans(&told),
+            [
+                ("search_each", "scans::among", "all"),
+                ("sum_ranges", "scans::sum_of", "all"),
+                ("rank_each", "scans::rank", "all"),
+            ]
+        );
+    }
+
+    #[test]
     fn what_c_searches_in_vain_is_seen() {
         let program = built("cc", "c", "-std=c11");
         let reach = said(&measure(&["--only", "reach"], &[&program]));
@@ -755,6 +819,11 @@ mod compiled {
         let right = said(&measure(&["--only", "cut"], &[&program]));
         assert!(right.contains("as declared"), "{right}");
         assert!(!right.contains("overlap"), "{right}");
+        let search = said(&measure(&["--only", "search_each"], &[&program]));
+        assert!(
+            search.contains("among: GOES THROUGH THE SAME AGAIN"),
+            "{search}"
+        );
     }
 
     #[test]
@@ -764,5 +833,10 @@ mod compiled {
         let told = "wrong_key: SOLVES THE SAME AGAIN: O(2^n) solutions for O(n) states";
         assert!(wrong.contains(told), "{wrong}");
         assert!(wrong.contains("did not change the result: cuts"), "{wrong}");
+        let search = said(&measure(&["--only", "search_each"], &[&program]));
+        assert!(
+            search.contains("among: GOES THROUGH THE SAME AGAIN"),
+            "{search}"
+        );
     }
 }

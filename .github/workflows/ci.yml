@@ -31,7 +31,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p landaulet --no-default-features --all-targets -- -D warnings
-      - run: cargo doc --workspace --no-deps
+      # The command has the name of the library: documented at once, one deletes the other's files.
+      - run: cargo doc --workspace --exclude landaulet-cli --no-deps
+      - run: cargo doc -p landaulet-cli --no-deps
       - run: cargo doc -p landaulet --no-default-features --no-deps
 
   test:

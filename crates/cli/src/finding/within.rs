@@ -4,6 +4,7 @@ use landaulet_core::{Monomial, Order};
 
 use crate::finding::MetricFinding;
 use crate::finding::signature::{Growth, Kind, Signature};
+use crate::measured::observed::Behaviour;
 
 /// How many times as many there have to be to say that the measurements do not tell whether there
 /// are ever more.
@@ -16,6 +17,8 @@ pub(crate) struct Within {
     pub(crate) function: String,
     /// The inputs that did not matter to its result, though they told states apart.
     pub(crate) without: Vec<String>,
+    /// The input that many calls go through though it is the same.
+    pub(crate) scanned: Option<String>,
     pub(crate) signatures: Vec<Signature>,
 }
 
@@ -23,8 +26,7 @@ impl Within {
     /// None if there is nothing worth a word. `counted` are the kinds that the function says itself
     /// what to count for.
     pub(crate) fn of(
-        function: String,
-        without: Vec<String>,
+        behaviour: Behaviour,
         metrics: &[MetricFinding],
         counted: &[Signature],
     ) -> Option<Self> {
@@ -33,8 +35,9 @@ impl Within {
             is_notable(signature) && counted.iter().all(|it| it.kind != signature.kind)
         });
         (!signatures.is_empty()).then_some(Self {
-            function,
-            without,
+            function: behaviour.name,
+            without: behaviour.without,
+            scanned: behaviour.scanned,
             signatures,
         })
     }
@@ -43,12 +46,12 @@ impl Within {
 /// Nobody asked, so what is as it should be is not told.
 fn is_notable(signature: &Signature) -> bool {
     match (signature.kind, &signature.growth) {
-        (Kind::Overlap, Growth::Faster(..)) => true,
+        (Kind::Overlap | Kind::Rescan, Growth::Faster(..)) => true,
         (Kind::Overlap, Growth::Unclear) => signature.all >= NOTABLE * signature.needed,
         // A recursion that visits all of its input is no search.
         (Kind::Headroom, Growth::Faster(all, _)) => is_exponential(all),
         (Kind::Headroom, Growth::Unclear) => signature.all >= NOTABLE_IN_VAIN * signature.needed,
-        (Kind::Overlap | Kind::Headroom, Growth::Bounded | Growth::NoneNeeded) => false,
+        (Kind::Rescan, Growth::Unclear) | (_, Growth::Bounded | Growth::NoneNeeded) => false,
     }
 }
 

@@ -116,6 +116,58 @@ fn reach(told: &mut Told, within: Option<usize>, left: u32, taken: u32) -> u32 {
     })
 }
 
+/// Looks for as many numbers as the data holds, at a cost for each. `other` is how many elements
+/// what is looked for holds.
+fn looks(n: u32, cost: impl Fn(u32) -> u32, data: impl Fn(u32) -> u32, other: u32) -> Observed {
+    let look = |at: u32| json!([1, 0, [data(at), 1_000 + at], 2, false, cost(n)]);
+    let mut calls = vec![json!([0, null, [], 3, false, n * cost(n)])];
+    calls.extend((0..n).map(look));
+    let mut held: serde_json::Map<_, _> =
+        (0..n).map(|at| (data(at).to_string(), json!(n))).collect();
+    held.extend((0..n).map(|at| ((1_000 + at).to_string(), json!(other))));
+    let functions =
+        json!([{ "name": "all", "inputs": [] }, { "name": "look", "inputs": ["data", "wanted"] }]);
+    serde_json::from_value(json!({ "functions": functions, "calls": calls, "held": held })).unwrap()
+}
+
+fn on_more(observe: impl Fn(u32) -> Observed) -> Vec<Behaviour> {
+    let on = [32, 64, 96, 128, 192, 256].map(|n| {
+        let sizes: Sizes = [("n", f64::from(n))].into_iter().collect();
+        (sizes, observe(n))
+    });
+    let mut seen = behaviours(&on);
+    seen.retain(|it| it.scanned.is_some());
+    seen
+}
+
+#[test]
+fn the_same_data_gone_through_in_each_call_is_seen() {
+    let seen = on_more(|n| looks(n, |n| 5 * n + 20, |_| 7, 1));
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].name, "look");
+    assert_eq!(seen[0].scanned.as_deref(), Some("data"));
+    assert_eq!(last(&seen[0], &Metric::Scanned), 256.0 * 256.0);
+    assert_eq!(last(&seen[0], &Metric::Elements), 256.0);
+}
+
+#[test]
+fn what_does_not_go_through_all_of_the_data_is_no_scan() {
+    let halves = |n: u32| 200 * n.ilog2() + 20;
+    assert!(on_more(|n| looks(n, halves, |_| 7, 1)).is_empty());
+    assert!(on_more(|n| looks(n, |_| 900, |_| 7, 1)).is_empty());
+}
+
+#[test]
+fn a_call_that_is_given_as_much_more_goes_through_that_too() {
+    assert!(on_more(|n| looks(n, |n| 5 * n + 20, |_| 7, n)).is_empty());
+}
+
+#[test]
+fn data_that_changes_is_not_the_same_again() {
+    let seen = on_more(|n| looks(n, |n| 5 * n + 20, |at| 10_000 + at, 1));
+    assert!(seen.is_empty());
+}
+
 #[test]
 fn a_function_that_says_only_yes_or_no_is_searched_and_keeps_its_inputs() {
     let seen = on([6, 7, 8], |n| {

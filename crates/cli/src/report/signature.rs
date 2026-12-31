@@ -44,10 +44,24 @@ const HEADROOM: Words = Words {
              order of choices that fails sooner",
 };
 
+const RESCAN: Words = Words {
+    label: "rescan",
+    title: "The same data gone through again",
+    rule: "landaulet/repeated-scans",
+    verdict: "rescanned",
+    found: "GOES THROUGH THE SAME AGAIN",
+    all: "elements read",
+    needed: "elements held",
+    advice: "keep what one pass can tell: a hash table or sorted elements, if each looks for some; \
+             prefix sums, if it adds up a range; a sparse table or a segment tree, if it wants the \
+             least or the most of one; the result, if it is the same each time",
+};
+
 pub(super) const fn words(kind: Kind) -> &'static Words {
     match kind {
         Kind::Overlap => &OVERLAP,
         Kind::Headroom => &HEADROOM,
+        Kind::Rescan => &RESCAN,
     }
 }
 
@@ -92,7 +106,8 @@ fn seen(signature: &Signature) -> String {
         (Kind::Overlap, Some(times)) => {
             format!("each state was solved {} times at {at}", tenth(times))
         }
-        (Kind::Overlap | Kind::Headroom, _) => {
+        (Kind::Rescan, Some(times)) => format!("gone through {} times at {at}", tenth(times)),
+        (Kind::Overlap | Kind::Headroom | Kind::Rescan, _) => {
             // Rounded down: all but a few is not all.
             let spare = ((1.0 - signature.needed / signature.all) * 1000.0).floor() / 10.0;
             format!("{}% led to none at {at}", number(spare))
@@ -111,6 +126,10 @@ pub(super) fn within(within: &Within, signature: &Signature) -> Vec<String> {
         lines.push(format!(
             "told apart by what did not change the result: {without}"
         ));
+    }
+    if signature.kind == Kind::Rescan {
+        let scanned = within.scanned.iter();
+        lines.extend(scanned.map(|input| format!("the same each time: {input}")));
     }
     lines
 }

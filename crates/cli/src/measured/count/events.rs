@@ -37,6 +37,8 @@ impl Metrics {
                     | Metric::Solved
                     | Metric::Nodes
                     | Metric::Live
+                    | Metric::Scanned
+                    | Metric::Elements
                     | Metric::Custom(_)
             )
         })

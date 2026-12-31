@@ -327,6 +327,35 @@ To try: [`unsaid.py`](python/examples/unsaid.py), [`unsaid.rs`](crates/cli/examp
 [`unsaid.c`](c/examples/unsaid.c), [`unsaid.cpp`](cpp/examples/unsaid.cpp),
 [`unsaid/main.go`](go/examples/unsaid/main.go) and [`unsaid.mjs`](wasm/examples/unsaid.mjs).
 
+### Going through the same again
+
+What is seen from outside also tells which function goes through all of the same data in each of many
+calls. Nothing has to be written for it here either:
+
+```text
+search_each
+  rescan    among: GOES THROUGH THE SAME AGAIN: O(n²) elements read for O(n) elements held, gone through 384 times at n = 384
+            keep what one pass can tell: a hash table or sorted elements, if each looks for some; ...
+            the same each time: all
+```
+
+- The data is the same if it holds the same when each call starts. A list that something is added to
+  between the calls is another one each time.
+- That a call goes through all of it shows in what it costs: at least so much for each element, over the
+  sizes measured. A binary search does not, nor does a look at one place.
+- It is told only of data of 32 elements or more, and only where the rest that a call is given is a
+  quarter of that at most: each product of a row and a column has to go through both. Nothing is
+  told of a function that calls itself, nor where fewer than five sizes of the data were measured.
+- Whether it can be saved is yours to judge: a call may need all of the data for what it computes, as
+  the value of a polynomial does.
+- In Python, `in`, `index`, `count`, `min`, `max`, `sum` and `sorted` on a list, a tuple or a deque of
+  numbers or texts are looked at as well, if what they are given is a variable, an attribute, an element
+  or a sum of such. In Rust, C++ and Go only functions are, that the compiler did not put into others.
+- It takes the length of the data, so nothing is told of what lies behind a pointer in C, nor of
+  WebAssembly.
+
+To try: [`scans.py`](python/examples/scans.py) and [`scans.rs`](crates/cli/examples/scans.rs).
+
 ### Searching in vain
 
 A search can say where a node begins and ends, first thing in each call, and where it found something:

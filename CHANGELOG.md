@@ -36,9 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Signatures without annotations**: Added the optional `driver observe` to the protocol, which tells the calls within a function, their inputs and results. `landaulet measure` finds overlapping subproblems, broken memo keys and pruning headroom from it with nothing written in the function. The Python driver observes with `sys.monitoring`. Programs in Rust, C, C++ and Go are watched by `landaulet` itself on x86-64 Linux, with their debug information, which `cargo landaulet` now builds with. The WebAssembly driver adds hooks to the module.
 - **Signatures next to a threshold**: Added recursions and searches of which it is known whether there is something to save, and a test that sets the signatures and a threshold on a single input against that (`crates/cli/tests/signatures.md`).
 - **Data gone through again**: `landaulet measure` tells which functions, and in Python which loops and calls such as `in` and `max`, go through much the same data in each of many calls, though it may change a little in between, and in Python what it could be kept as instead (`crates/cli/tests/rescans.md`).
+- **Switches out of place**: `landaulet measure` finds where a function goes another way for larger inputs, and tells where that is too late or too early, with the size or the value of the constant that would do better, in text, JSON, SARIF (a warning) and HTML. `keep(CONSTANT): "..."` says that it is on purpose.
 
 ### Fixed
 
+- **Batch measurement of Rust drivers**: the first run in each process was counted with what the driver readies only once, up to some 400 instructions.
 - **Growth taken for a peak**: The largest size measured is no longer reported as "dearer at single sizes" where the growth up to it explains its cost, as among small sizes or with exponential growth.
 
 ### Changed

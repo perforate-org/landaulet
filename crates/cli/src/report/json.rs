@@ -14,6 +14,7 @@ use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
 use crate::report::Checked;
 use crate::report::signature::{how, times, way_str, words};
+use crate::report::switch::Told;
 
 const VERSION: u32 = 1;
 
@@ -64,6 +65,8 @@ struct FunctionJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     recurring: Option<RecurringJson>,
     advice: Vec<AdviceJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    switches: Vec<Told>,
     kept: Vec<KeptJson>,
 }
 
@@ -283,6 +286,7 @@ fn function_json(checked: &Checked) -> FunctionJson {
         limits,
         recurring,
         advice,
+        switches: checked.advised.switches.iter().map(Told::of).collect(),
         kept,
     }
 }

@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::Failure;
 use crate::advice::problems::{Problems, Solved};
+use crate::advice::switch::Switch;
 use crate::advice::way::{Advice, Way, is_lower};
 use crate::finding::Finding;
 use crate::known::Known;
@@ -31,8 +32,9 @@ struct Written {
 /// What to say of the calls that could cost less.
 pub(crate) struct Advised {
     pub(crate) faster: Vec<Advice>,
+    pub(crate) switches: Vec<Switch>,
     pub(crate) problem: Solved,
-    /// The functions called all the same, on purpose.
+    /// The functions called all the same, and the constants left as they are, on purpose.
     pub(crate) kept: Vec<Kept>,
     /// Those said to be called on purpose for which nothing better is known any more.
     pub(crate) stale: Vec<Kept>,
@@ -77,13 +79,20 @@ impl Advisor {
         findings: &[Finding],
         guess: Option<&Guess>,
     ) -> Advised {
+        let mut switches = Switch::all(known, declaration, findings);
         let (mut faster, problem) = self.problems.advise(declaration, findings, guess);
         faster.extend(self.of_calls(known, declaration, findings));
-        let dear: Vec<_> = faster.iter().map(|it| it.call.name()).collect();
+        let dear = faster.iter().map(|it| it.call.name());
+        let dear: Vec<_> = dear
+            .chain(switches.iter().filter_map(Switch::misplaced))
+            .collect();
         let (kept, stale) = declaration.kept_among(&dear);
-        faster.retain(|it| !kept.iter().any(|kept| kept.callee() == it.call.name()));
+        let is_kept = |name: &str| kept.iter().any(|kept| kept.callee() == name);
+        faster.retain(|it| !is_kept(it.call.name()));
+        switches.retain(|it| !it.misplaced().is_some_and(is_kept));
         Advised {
             faster,
+            switches,
             problem,
             kept,
             stale,

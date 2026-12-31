@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::finding::signature::Kind;
 use crate::report::signature::words;
 use crate::report::svg::{escape, plot};
+use crate::report::switch::Told;
 
 const STYLE: &str = r"
 :root {
@@ -77,6 +78,8 @@ struct FunctionDoc {
     within: Vec<WithinDoc>,
     #[serde(default)]
     advice: Vec<AdviceDoc>,
+    #[serde(default)]
+    switches: Vec<Told>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +247,7 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         write_signature(out, Kind::Rescan, within.rescan.as_ref(), Some(within));
     }
     write_advice(out, &function.advice);
+    write_switches(out, &function.switches);
     out.push_str("</section>\n");
 }
 
@@ -405,6 +409,19 @@ fn write_advice(out: &mut String, advice: &[AdviceDoc]) {
             escape(&item.call),
             escape(&item.how),
         );
+    }
+    out.push_str("  </ul>\n");
+}
+
+fn write_switches(out: &mut String, switches: &[Told]) {
+    if switches.is_empty() {
+        return;
+    }
+    out.push_str("  <h3>Where it goes another way</h3>\n  <ul>\n");
+    for told in switches {
+        let advice = told.advice.as_deref();
+        let advice = advice.map_or_else(String::new, |it| format!(": {}", escape(it)));
+        _ = writeln!(out, "    <li>{}{advice}</li>", escape(&told.found));
     }
     out.push_str("  </ul>\n");
 }

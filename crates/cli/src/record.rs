@@ -143,6 +143,20 @@ impl Entry {
         self.range(case, sizes).map(|range| range.cost.clone())
     }
 
+    /// Whether it was measured at sizes both as small and as large as these.
+    pub(crate) fn reaches(&self, case: Case, sizes: &Sizes) -> bool {
+        let measured: Vec<Sizes> = self
+            .costs(case)
+            .measured
+            .keys()
+            .map(|it| read(it))
+            .collect();
+        sizes.iter().all(|(name, size)| {
+            let named = || measured.iter().filter_map(|it| it.get(name));
+            named().any(|it| it <= size) && named().any(|it| it >= size)
+        })
+    }
+
     /// What it was measured to cost at just these sizes.
     pub(crate) fn measured(&self, case: Case, sizes: &Sizes) -> Option<f64> {
         self.costs(case).measured.get(&sizes.to_string()).copied()
@@ -160,6 +174,15 @@ impl Entry {
         let first = ranges.iter().copied().find(reaches);
         first.or(ranges.last().copied())
     }
+}
+
+/// The sizes that a measurement is kept under: `m = 4, n = 16`.
+fn read(sizes: &str) -> Sizes {
+    let each = sizes.split(", ").filter_map(|size| {
+        let (name, size) = size.split_once(" = ")?;
+        Some((name, size.parse().ok()?))
+    });
+    each.collect()
 }
 
 impl Range {

@@ -37,7 +37,8 @@ impl Point {
 }
 
 /// The sizes that are not the same at every point.
-pub(crate) fn varying(points: &[Point]) -> Vec<String> {
+#[must_use]
+pub fn varying(points: &[Point]) -> Vec<String> {
     let mut names = BTreeSet::new();
     if let Some(first) = points.first() {
         for point in points {

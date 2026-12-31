@@ -669,3 +669,81 @@ fn what_is_searched_in_vain_is_seen_though_it_does_not_say() {
         .unwrap();
     assert!(said(&tool).contains("Pruning headroom"));
 }
+
+/// Compiled programs that say nothing of what they do, looked at from outside.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod compiled {
+    use std::path::Path;
+    use std::process::Command;
+
+    use super::{file, measure, said};
+
+    /// `crates/cli/examples/unsaid.rs`, built by the tool itself, which asks for debug information.
+    fn of_rust(name: &str) -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_landaulet"))
+            .args(["measure", "--anew", "--only", name])
+            .args(["--example", "unsaid", "--package", "landaulet-cli"])
+            .env("XDG_CACHE_HOME", file("cache-unsaid"))
+            .output()
+            .unwrap();
+        let said = said(&output);
+        assert_eq!(output.status.code(), Some(0), "{said}");
+        said
+    }
+
+    /// Those of another language, built with its usual compiler.
+    fn built(compiler: &str, language: &str, standard: &str) -> std::path::PathBuf {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = format!("{language}/examples/unsaid.{language}");
+        let program = file(&format!("unsaid-{language}"));
+        let built = Command::new(compiler)
+            .current_dir(root)
+            .args([standard, "-O2", "-g", "-I", language, &source, "-o"])
+            .arg(&program)
+            .arg("-lm")
+            .status();
+        assert!(built.unwrap().success());
+        program
+    }
+
+    #[test]
+    fn what_rust_solves_again_is_seen() {
+        let fibonacci = of_rust("fibonacci");
+        let told = "fibonacci: SOLVES THE SAME AGAIN: O(1.618^n) solutions for O(n) states";
+        assert!(fibonacci.contains(told), "{fibonacci}");
+
+        let wrong = of_rust("cut_with_a_wrong_key");
+        let told = "wrong_key: SOLVES THE SAME AGAIN: O(2^n) solutions for O(n) states";
+        assert!(wrong.contains(told), "{wrong}");
+        assert!(wrong.contains("did not change the result: cuts"), "{wrong}");
+
+        let right = of_rust("cut");
+        assert!(!right.contains("overlap"), "{right}");
+    }
+
+    #[test]
+    fn what_rust_searches_in_vain_is_seen() {
+        let reach = of_rust("reach");
+        let told = "reach: SEARCHES MOSTLY IN VAIN: O(2^n) nodes for O(1) nodes";
+        assert!(reach.contains(told), "{reach}");
+    }
+
+    #[test]
+    fn what_c_searches_in_vain_is_seen() {
+        let program = built("cc", "c", "-std=c11");
+        let reach = said(&measure(&["--only", "reach"], &[&program]));
+        assert!(reach.contains("reach: SEARCHES MOSTLY IN VAIN"), "{reach}");
+        let right = said(&measure(&["--only", "cut"], &[&program]));
+        assert!(right.contains("as declared"), "{right}");
+        assert!(!right.contains("overlap"), "{right}");
+    }
+
+    #[test]
+    fn what_cpp_solves_again_is_seen() {
+        let program = built("c++", "cpp", "-std=c++17");
+        let wrong = said(&measure(&["--only", "cut_with_a_wrong_key"], &[&program]));
+        let told = "wrong_key: SOLVES THE SAME AGAIN: O(2^n) solutions for O(n) states";
+        assert!(wrong.contains(told), "{wrong}");
+        assert!(wrong.contains("did not change the result: cuts"), "{wrong}");
+    }
+}

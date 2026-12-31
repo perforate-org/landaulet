@@ -5,15 +5,18 @@ use serde::Deserialize;
 /// What `driver observe` prints: the calls within one call of a function, itself among them.
 ///
 /// Values are told by numbers, the same for those that hold the same.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub(crate) struct Observed {
     functions: Vec<ObservedFunction>,
     /// None if there were too many to look at.
     calls: Option<Vec<ObservedCall>>,
+    /// What the function called costs, if not all that it runs is that of the calls.
+    #[serde(skip)]
+    cost: Option<f64>,
 }
 
 /// A function that was called.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct ObservedFunction {
     name: String,
     /// What its result may depend on: the names of its parameters, and of the variables outside
@@ -23,17 +26,39 @@ pub(crate) struct ObservedFunction {
 
 /// One call: `[function, within, inputs, result, changed, instructions]`, in the order in which
 /// they started.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct ObservedCall(
     usize,
     Option<usize>,
     Vec<Option<u32>>,
     Option<u32>,
     Option<bool>,
-    u64,
+    f64,
 );
 
 impl Observed {
+    pub(crate) fn new(functions: Vec<ObservedFunction>, calls: Vec<ObservedCall>) -> Self {
+        Self {
+            functions,
+            calls: Some(calls),
+            cost: None,
+        }
+    }
+
+    pub(crate) fn with_cost(self, cost: Option<f64>) -> Self {
+        Self { cost, ..self }
+    }
+
+    /// The instructions of the whole.
+    pub(crate) fn cost(&self) -> f64 {
+        let calls = self.calls.iter().flatten();
+        let outermost = calls.filter(|call| call.within().is_none());
+        let of_calls = || outermost.map(ObservedCall::instructions).sum();
+        self.cost
+            .filter(|cost| *cost > 0.0)
+            .unwrap_or_else(of_calls)
+    }
+
     /// The functions called.
     pub(crate) fn functions(&self) -> &[ObservedFunction] {
         &self.functions
@@ -46,6 +71,13 @@ impl Observed {
 }
 
 impl ObservedFunction {
+    pub(crate) fn new(name: &str, inputs: Vec<String>) -> Self {
+        Self {
+            name: name.to_owned(),
+            inputs,
+        }
+    }
+
     /// The function's name.
     pub(crate) fn name(&self) -> &str {
         &self.name
@@ -60,6 +92,24 @@ impl ObservedFunction {
 impl ObservedCall {
     /// The number of a call that returns nothing.
     pub(crate) const NOTHING: u32 = 0;
+
+    pub(crate) fn new(
+        function: usize,
+        within: Option<usize>,
+        inputs: Vec<Option<u32>>,
+        instructions: f64,
+    ) -> Self {
+        Self(function, within, inputs, None, None, instructions)
+    }
+
+    pub(crate) fn returning(mut self, result: Option<u32>, changed: Option<bool>) -> Self {
+        (self.3, self.4) = (result, changed);
+        self
+    }
+
+    pub(crate) fn add_instructions(&mut self, of_within: f64) {
+        self.5 += of_within;
+    }
 
     /// Which of the functions it calls.
     pub(crate) fn function(&self) -> usize {
@@ -87,7 +137,7 @@ impl ObservedCall {
     }
 
     /// The instructions of the call, with those of the calls within it.
-    pub(crate) fn instructions(&self) -> u64 {
+    pub(crate) fn instructions(&self) -> f64 {
         self.5
     }
 }

@@ -277,9 +277,9 @@ fibonacci
 
 ### Without saying anything
 
-Neither has to be said in Python 3.12 and later. `landaulet measure` runs each function once more on
-its inputs and looks from outside at what every call is given and returns, of the function and of those
-of your own that it calls:
+Neither has to be said in Python 3.12 and later, nor in Rust, C and C++ on x86-64 Linux. `landaulet
+measure` runs each function once more on its inputs and looks from outside at what every call is given
+and returns, of the function and of those of your own that it calls:
 
 ```text
 cut_with_a_wrong_key
@@ -295,10 +295,29 @@ cut_with_a_wrong_key
   or changed nothing if it returns nothing. In a search for the best, as a maximum, every call returns
   something, so say there what is `useful`.
 - It is told only where something is found. A function whose result depends on more than can be seen,
-  as a clock or a file, is not told of, nor one with over 100,000 calls on an input.
+  as a clock or a file, is not told of, nor one with over 100,000 calls on an input (20,000 of a
+  single function in a compiled program).
 - What the function says itself with `state`, `node` and `useful` goes first.
 
-[`python/examples/unsaid.py`](python/examples/unsaid.py) has some to try.
+A compiled program is run as it is, the optimized build, and stopped where its functions start and
+return. That takes its debug information, which changes no machine code:
+
+| | How to build it |
+| --- | --- |
+| Rust | `cargo landaulet measure --example NAME` asks for it. For a program that you build yourself, set `debug = true` in its profile |
+| C, C++ | `-O2 -g` |
+
+- What a reference, `Box`, `Vec`, `HashMap`, `BTreeMap` and the like hold is read through, as are
+  `std::vector` and `std::string`. A raw pointer is an address: what is there is not looked at, and
+  other containers of C++ are made of such.
+- A call that the compiler put the body of in place of is not seen. GCC does so with several levels of
+  a small recursion at once. What is told is then unsettled, or nothing.
+- Variables outside a function are not seen, so a function whose result depends on them may be told to
+  solve the same again.
+- Nothing is told of a program that starts threads, or where watching another program is not allowed.
+
+To try: [`unsaid.py`](python/examples/unsaid.py), [`unsaid.rs`](crates/cli/examples/unsaid.rs),
+[`unsaid.c`](c/examples/unsaid.c) and [`unsaid.cpp`](cpp/examples/unsaid.cpp).
 
 ### Searching in vain
 

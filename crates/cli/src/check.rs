@@ -12,7 +12,7 @@ use crate::finding::limits::Limit;
 use crate::finding::signature::{Kind, Signature};
 use crate::finding::within::Within;
 use crate::known::Known;
-use crate::measured::count::Backend;
+use crate::measured::count::{Backend, Counting, Manner};
 use crate::measured::observed::behaviours;
 use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
@@ -32,12 +32,15 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     let advisor = Advisor::of_language(description.language())?;
     let functions = declared(&description, measure.only.as_deref(), &mut known)?;
     let metrics = requested_metrics(measure, &functions);
-    let counting = driver.counting(
+    let counting = Counting::new(
+        &driver,
         &description,
-        measure.before,
-        measure.isolation,
-        measure.backend,
-        metrics,
+        Manner {
+            backend: measure.backend,
+            isolation: measure.isolation,
+            before: measure.before,
+            metrics,
+        },
     )?;
     let measured = measured::all(&counting, &functions)?;
     if let Err(error) = counting.keep() {
@@ -58,7 +61,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let metrics = known.find_metrics(declaration, &measured)?;
         let signatures = Signature::all(&metrics);
         let mut within = Vec::new();
-        for behaviour in behaviours(&counting.observe(function)?) {
+        for behaviour in behaviours(&counting.observe(function, &measured.average)?) {
             let metrics = known.fit_metrics(&behaviour.metrics)?;
             let (name, without) = (behaviour.name, behaviour.without);
             within.extend(Within::of(name, without, &metrics, &signatures));

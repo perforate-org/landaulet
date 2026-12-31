@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildSuite } from "../examples/algo.mjs";
+import { buildSuite as unsaidSuite } from "../examples/unsaid.mjs";
 import { Bench, Suite, at, enterNode, instantiateWithFuel, leaveNode, record, state, useful } from "../landaulet.mjs";
 import { concatBytes, encodeName, encodeSection } from "../leb128.mjs";
 
@@ -146,4 +147,43 @@ test("nodes on the way to a result are live", () => {
   );
   const counted = JSON.parse(suite.answer(["count", "search", "average", "work", "2", "n=3"]));
   assert.deepEqual(counted.metrics, { nodes: 32, live: 8 });
+});
+
+const observed = (name, n) => JSON.parse(unsaidSuite().answer(["observe", name, "average", "work", "1", `n=${n}`]));
+
+test("observe tells the calls within a function that says nothing", () => {
+  const { functions, calls } = observed("fibonacci", 3);
+  assert.deepEqual(functions, [{ name: "fibonacci", inputs: ["parameter 1"] }]);
+  // Of 3: of 2, with 1 and 0, and of 1.
+  assert.deepEqual(calls.map(([, within]) => within), [null, 0, 1, 1, 0]);
+  const [three, two, one, zero, oneAgain] = calls;
+  assert.deepEqual(one.slice(2), oneAgain.slice(2));
+  // It gives 1 for 1 and for 2, which is as a number the same as what 1 is given.
+  assert.equal(one[3], one[2][0]);
+  assert.equal(two[3], one[3]);
+  assert.equal(three[3], two[2][0]);
+  assert.notEqual(zero[3], one[3]);
+  assert.equal(three[5], JSON.parse(unsaidSuite().answer(["count", "fibonacci", "average", "work", "1", "n=3"])).instructions);
+});
+
+test("observe sees each way out of a function", () => {
+  const { calls } = observed("reach", 4);
+  // All but one of a tree of 5 steps: the last way taken is the one that fits.
+  assert.equal(calls.length, 2 ** 6 - 2);
+  assert.ok(calls.every(([, , inputs, result]) => inputs.length === 2 && result !== null));
+  assert.equal(observed("fibonacci_kept", 8).calls.length, 15);
+});
+
+test("observe tells no calls where there are too many", () => {
+  assert.equal(observed("fibonacci", 25).calls, null);
+});
+
+test("a module without a call to look at is measured as it is", () => {
+  const suite = new Suite().with(
+    new Bench({ name: "none", cost: "1", points: at("n", [1]), build: () => null, work: () => {} }),
+  );
+  assert.deepEqual(JSON.parse(suite.answer(["observe", "none", "average", "work", "1", "n=1"])), {
+    functions: [],
+    calls: [],
+  });
 });

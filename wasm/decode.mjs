@@ -1,8 +1,10 @@
-// WebAssembly opcode immediate skipper and import-section global counter.
+// WebAssembly opcode immediate skipper and import-section counter.
 
 import { readU32, skipSleb } from "./leb128.mjs";
 
 const SECTION_IMPORT = 2;
+/** The kinds of what a module imports. */
+export const IMPORTED = { function: 0x00, table: 0x01, memory: 0x02, global: 0x03 };
 const BLOCK_OPS = new Set([0x02, 0x03, 0x04]);
 const ONE_ULEB = new Set([0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24, 0x3f, 0x40]);
 const SLEB_CONSTS = new Set([0x41, 0x42]);
@@ -49,38 +51,33 @@ function skipLimits(payload, state) {
   if (flags & 1) readU32(payload, state);
 }
 
+/** Skips what an import is, and returns its kind. */
 function skipImportDesc(payload, state) {
   const kind = payload[state.pos++];
-  if (kind === 0x00) {
+  if (kind === IMPORTED.function) {
     readU32(payload, state);
-    return 0;
-  }
-  if (kind === 0x01) {
+  } else if (kind === IMPORTED.table) {
     state.pos++;
     skipLimits(payload, state);
-    return 0;
-  }
-  if (kind === 0x02) {
+  } else if (kind === IMPORTED.memory) {
     skipLimits(payload, state);
-    return 0;
-  }
-  if (kind === 0x03) {
+  } else if (kind === IMPORTED.global) {
     state.pos += 2;
-    return 1;
   }
-  return 0;
+  return kind;
 }
 
-export function countImportedGlobals(sections) {
+/** How many of a kind a module imports: they come before its own. */
+export function countImported(sections, wanted) {
   const sec = sections.find((s) => s.id === SECTION_IMPORT);
   if (!sec) return 0;
   const state = { pos: 0 };
   const count = readU32(sec.payload, state);
-  let globals = 0;
+  let found = 0;
   for (let i = 0; i < count; i++) {
     state.pos += readU32(sec.payload, state);
     state.pos += readU32(sec.payload, state);
-    globals += skipImportDesc(sec.payload, state);
+    if (skipImportDesc(sec.payload, state) === wanted) found++;
   }
-  return globals;
+  return found;
 }

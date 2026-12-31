@@ -46,7 +46,8 @@ protocol, and a file in `costs/` and in `advice/`.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                       # needs Valgrind
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude landaulet-cli --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc -p landaulet-cli --no-deps    # apart: it has the library's name
 (cd python && python3 -m unittest discover -s tests)
 (cd guess && python3 -m unittest discover -s tests)
 cargo build --release --workspace --bins --examples

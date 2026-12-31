@@ -123,8 +123,8 @@ pub(super) fn text(comparison: &Comparison) -> String {
     if comparison.unseen > 0 {
         _ = writeln!(
             out,
-            "what {} of them lean on was not looked at: that needs an optimized program with debug \
-             information on x86-64 Linux",
+            "what {} of them lean on cannot be told: that needs an optimized program with debug \
+             information on x86-64 Linux, in which the function was not put into its callers",
             comparison.unseen
         );
     }

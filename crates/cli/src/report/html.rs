@@ -7,10 +7,10 @@ use landaulet_core::Metric;
 use serde::Deserialize;
 
 use crate::finding::signature::Kind;
-use crate::report::leaning;
 use crate::report::signature::words;
 use crate::report::svg::{escape, plot};
 use crate::report::switch::Told;
+use crate::report::{adversary, leaning};
 
 const STYLE: &str = r"
 :root {
@@ -77,6 +77,7 @@ struct FunctionDoc {
     rescan: Option<SignatureDoc>,
     #[serde(default)]
     within: Vec<WithinDoc>,
+    search: Option<adversary::Told>,
     #[serde(default)]
     advice: Vec<AdviceDoc>,
     #[serde(default)]
@@ -248,6 +249,13 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         write_signature(out, Kind::Overlap, within.overlap.as_ref(), Some(within));
         write_signature(out, Kind::Headroom, within.headroom.as_ref(), Some(within));
         write_signature(out, Kind::Rescan, within.rescan.as_ref(), Some(within));
+    }
+    if let Some(told) = &function.search {
+        out.push_str("  <h3>Search for dearer inputs</h3>\n  <ul>\n");
+        for line in told.lines() {
+            _ = writeln!(out, "    <li>{}</li>", escape(&line));
+        }
+        out.push_str("  </ul>\n");
     }
     write_advice(out, &function.advice);
     let leans = function.leans.iter();

@@ -1,0 +1,65 @@
+# Dearer inputs than your own
+
+How often `landaulet measure --search` finds inputs on which a function costs more than it declares,
+where there are some, and finds none where there are none. The programs say themselves which it is. They
+are small and were written for this, so how many are right says little of how many would be elsewhere.
+
+What is found stands as how the cost grows on it. `more than declared` is a function of several sizes,
+where only that is told, and `on unusual values` one whose inputs hold something that the driver's own
+never do: that is a warning. `not settled` is what the measurements do not tell for sure.
+
+`cargo test -p landaulet-cli --test adversaries` searches again and fails if a table is no longer what
+comes out.
+
+## What it was made for
+
+The programs are in [`adversaries.py`](../../../python/examples/adversaries.py).
+
+| Program | Costs more on some | Found | |
+| --- | --- | --- | --- |
+| `quicksort_by_the_first` | yes | O(n²) | right |
+| `quicksort_by_the_middle` | yes | O(n²) | right |
+| `three_way_quicksort_by_the_first` | yes | O(n²) | right |
+| `three_way_quicksort_by_the_middle` | yes | O(n²) | right |
+| `three_way_quicksort_by_the_median` | yes | O(n²) | right |
+| `tree_insert` | yes | O(n²) | right |
+| `find` | yes | more than declared | right |
+| `count_different` | yes | O(n²), on unusual values | right |
+| `spans` | yes | O(n²) | right |
+| `longest_palindrome` | yes | O(n²) | right |
+| `median` | yes | O(n²) | right |
+| `merge_sort` | no | nothing | right |
+| `heap_sort` | no | nothing | right |
+| `insertion_sort` | no | nothing | right |
+| `find_by_borders` | no | nothing | right |
+| `next_greater` | no | nothing | right |
+| `best_sum` | no | nothing | right |
+| `search_by_halves` | no | nothing | right |
+
+## What it was not made for
+
+Those in [`adversaries_more.py`](../../../python/examples/adversaries_more.py) were written when the
+search was done. The first time, 4 of the 7 that can be beaten were found, `join_all` was not settled,
+`bucket_sort` and `wrap` were missed, and there was no false alarm. An eighth, `rain`, had a wrong
+declaration then, and does not count. Values close to each other were added to the search for
+`bucket_sort` after that, so that it is found now says nothing of others.
+
+| Program | Costs more on some | Found | |
+| --- | --- | --- | --- |
+| `bucket_sort` | yes | O(n²) | right |
+| `join_all` | yes | not settled | unsettled |
+| `wrap` | yes | nothing | WRONG |
+| `suffixes` | yes | O(n² log n) | right |
+| `find_by_the_last_letter` | yes | O(n²) | right |
+| `records_first` | yes | O(n²) | right |
+| `quicksort_by_the_last_of_lists` | yes | O(n²) | right |
+| `rain` | yes | O(n²) | right |
+| `bitonic_sort` | no | nothing | right |
+| `inversions` | no | nothing | right |
+| `longest_rising` | no | nothing | right |
+| `palindromes` | no | nothing | right |
+| `join_all_by_size` | no | nothing | right |
+| `selection_sort` | no | nothing | right |
+
+`wrap` is slow only where all points lie around a circle: two sequences have to fit each other, and no
+step of the search does that.

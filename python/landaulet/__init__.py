@@ -213,39 +213,63 @@ class Bench:
         return self.function if part == "work" else _noop_for(len(arguments))
 
     def _loop(
-        self, target: Callable[..., Any], rounds: int, arguments: tuple[Any, ...]
+        self,
+        target: Callable[..., Any],
+        rounds: int,
+        arguments: tuple[Any, ...],
+        given: Given | None = None,
     ) -> None:
         fresh = self.fresh
+        if given is not None:
+            for _ in range(rounds):
+                fresh(*arguments)
+                target(*replaced(self.function, arguments, given))
+            return
         for _ in range(rounds):
             fresh(*arguments)
             target(*arguments)
 
-    def run(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
+    def run(
+        self, case: str, part: str, rounds: int, sizes: Sizes, given: Given | None = None
+    ) -> None:
         arguments = self._build_input(case, sizes)
         # When the collector runs depends on everything allocated before.
         gc.disable()
-        self._loop(self._target(part, arguments), rounds, arguments)
+        self._loop(self._target(part, arguments), rounds, arguments, given)
 
-    def run_marked(self, case: str, part: str, rounds: int, sizes: Sizes) -> None:
+    def run_marked(
+        self, case: str, part: str, rounds: int, sizes: Sizes, given: Given | None = None
+    ) -> None:
         arguments = self._build_input(case, sizes)
         gc.disable()
         boundary = getattr(os, "getsid", None)
         if boundary is not None:
             boundary(0)
-        self._loop(self._target(part, arguments), rounds, arguments)
+        self._loop(self._target(part, arguments), rounds, arguments, given)
         if boundary is not None:
             boundary(0)
 
-
-    def count(self, case: str, part: str, rounds: int, sizes: Sizes) -> dict[str, Any]:
+    def count(
+        self, case: str, part: str, rounds: int, sizes: Sizes, given: Given | None = None
+    ) -> dict[str, Any]:
         arguments = self._build_input(case, sizes)
         gc.disable()
         target = each_alone(self._target(part, arguments))
-        instructions, metrics = count_run(lambda: self._loop(target, rounds, arguments))
+        # An input that the function was not made for may keep it busy forever.
+        most = None if given is None else _MOST_STEPS
+        instructions, metrics = count_run(
+            lambda: self._loop(target, rounds, arguments, given), most
+        )
         payload: dict[str, Any] = {"instructions": instructions}
         if metrics:
             payload["metrics"] = metrics
         return payload
+
+    def given(self, case: str, sizes: Sizes) -> Given:
+        """The sequences in what the function is given."""
+        arguments = self._build_input(case, sizes)
+        self.fresh(*arguments)
+        return read(self.function, arguments)
 
     def observe(self, case: str, part: str, sizes: Sizes) -> Mapping[str, Any]:
         """The calls within one call of the function."""
@@ -253,6 +277,10 @@ class Bench:
         gc.disable()
         target = self._target(part, arguments)
         return observe(lambda: self.fresh(*arguments), lambda: target(*arguments))
+
+
+# The most steps to count of a call on an input that the driver did not make.
+_MOST_STEPS = 3_000_000
 
 
 def _whole(size: float) -> float:
@@ -276,7 +304,11 @@ class Suite:
 
     def _parse_run(
         self, arguments: list[str]
-    ) -> tuple[Bench, str, str, int, Sizes]:
+    ) -> tuple[Bench, str, str, int, Sizes, Given | None]:
+        given = None
+        if arguments[-2:-1] == ["with"]:
+            given = json.loads(arguments[-1])
+            arguments = arguments[:-2]
         match arguments:
             case [
                 "run",
@@ -289,12 +321,13 @@ class Suite:
                 if name not in self._benches:
                     raise SystemExit(f"no function `{name}`")
                 pairs = (size.partition("=") for size in sizes)
-                given = {size: float(value) for size, _, value in pairs}
-                return self._benches[name], case, part, int(rounds), given
+                named = {size: float(value) for size, _, value in pairs}
+                return self._benches[name], case, part, int(rounds), named, given
             case _:
                 raise SystemExit(
                     "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> "
-                    "[<size>=<value> ...]`, `count ...`, `observe ...`, `batch`, or `describe`"
+                    "[<size>=<value> ...] [with <JSON>]`, `count ...`, `observe ...`, `given ...`, "
+                    "`counts`, `batch`, or `describe`"
                 )
 
     def _run_batch(self, lines: Iterable[str]) -> None:
@@ -303,8 +336,17 @@ class Suite:
             for line in lines
             if (stripped := line.strip())
         ]
-        for bench, case, part, rounds, given in plan:
-            bench.run_marked(case, part, rounds, given)
+        for bench, case, part, rounds, sizes, given in plan:
+            bench.run_marked(case, part, rounds, sizes, given)
+
+    def _count_each(self, lines: Iterable[str]) -> Iterable[str]:
+        """What each run counts, or null for one that fails."""
+        for line in filter(str.strip, lines):
+            bench, *run = self._parse_run(json.loads(line))
+            try:
+                yield json.dumps(bench.count(*run)) + "\n"
+            except (Exception, TooLong):
+                yield "null\n"
 
     def _describe(self) -> str:
         functions = [bench.describe() for bench in self._benches.values()]
@@ -316,8 +358,16 @@ class Suite:
         if hasattr(os, "getsid"):
             described["batch_marker"] = "getsid"
         if (name := counter_name()) is not None:
-            described["counter"] = described["observer"] = name
+            described["counter"] = described["observer"] = described["giver"] = name
         return json.dumps(described)
+
+    def _tell(self, command: str, arguments: list[str]) -> Mapping[str, Any]:
+        bench, case, part, rounds, sizes, given = self._parse_run(arguments)
+        if command == "count":
+            return bench.count(case, part, rounds, sizes, given)
+        if command == "observe":
+            return bench.observe(case, part, sizes)
+        return bench.given(case, sizes)
 
     def answer(
         self, arguments: list[str], *, batch_input: Iterable[str] | None = None
@@ -329,15 +379,14 @@ class Suite:
             case ["batch"]:
                 self._run_batch(sys.stdin if batch_input is None else batch_input)
                 return ""
-            case ["count", *rest]:
-                bench, case, part, rounds, given = self._parse_run(["run", *rest])
-                return json.dumps(bench.count(case, part, rounds, given)) + "\n"
-            case ["observe", *rest]:
-                bench, case, part, _, given = self._parse_run(["run", *rest])
-                return json.dumps(bench.observe(case, part, given)) + "\n"
+            case ["counts"]:
+                lines = sys.stdin if batch_input is None else batch_input
+                return "".join(self._count_each(lines))
+            case [("count" | "observe" | "given") as command, *rest]:
+                return json.dumps(self._tell(command, ["run", *rest])) + "\n"
             case _:
-                bench, case, part, rounds, given = self._parse_run(arguments)
-                bench.run(case, part, rounds, given)
+                bench, *run = self._parse_run(arguments)
+                bench.run(*run)
                 return ""
 
     def main(self) -> None:
@@ -351,6 +400,7 @@ from landaulet.adapters import (  # noqa: E402
     parametrize_points,
 )
 from landaulet.counter import (  # noqa: E402
+    TooLong,
     count_run,
     counter_name,
     each_alone,
@@ -363,3 +413,4 @@ from landaulet.counter import (  # noqa: E402
     useful,
 )
 from landaulet.observer import observe  # noqa: E402
+from landaulet.sequences import Given, read, replaced  # noqa: E402

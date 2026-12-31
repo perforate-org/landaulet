@@ -25,6 +25,8 @@ measure       counts the instructions of the driver's functions with Valgrind, a
   --only NAME      measures this function, taking the cost of what it calls from the file
   --guess COMMAND  runs COMMAND to learn which known problem a function solves whose name does not
                    tell. It is given the function's code: see the README
+  --search         looks for inputs that cost more than those of the driver, and fails when some
+                   that are like them make a function grow faster than it declares at worst
   --format FORMAT  writes the result as `text` (default), `json` or `sarif`
   --backend NAME   counting backend: `valgrind` (default) or `driver` (driver's own `count` command)
   --metric NAME    also measures a metric (`l1_misses`, `ll_misses`, `branches`, `mispredicts`,
@@ -123,11 +125,21 @@ pub(crate) struct Measure {
     pub(crate) file: Option<File>,
     pub(crate) only: Option<String>,
     pub(crate) guesser: Option<Guesser>,
+    pub(crate) inputs: Inputs,
     pub(crate) before: Before,
     pub(crate) isolation: Isolation,
     pub(crate) backend: Backend,
     pub(crate) metrics: Metrics,
     pub(crate) format: Format,
+}
+
+/// Which inputs to look at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Inputs {
+    /// Those that the driver makes.
+    Own,
+    /// Dearer ones too, if there are any.
+    Searched,
 }
 
 /// The file of recorded costs.
@@ -213,6 +225,9 @@ fn compare_args(mut args: Vec<String>) -> Result<Compare, Failure> {
     let Source::Cargo(target) = &measure.source else {
         return Err("`--since` builds what it measures: name an `--example` or a `--bin`".into());
     };
+    if measure.inputs == Inputs::Searched {
+        return Err("what `--search` finds is not compared: give it to `measure`".into());
+    }
     if measure.format == Format::Sarif || measure.file.is_some() {
         return Err(USAGE.into());
     }
@@ -291,6 +306,7 @@ impl Measure {
             file: None,
             only: None,
             guesser: None,
+            inputs: Inputs::Own,
             before: Before::Used,
             isolation: Isolation::Auto,
             backend: Backend::Valgrind,
@@ -320,6 +336,7 @@ impl Measure {
     fn take_flag(&mut self, option: &str) -> bool {
         match option {
             "--anew" => self.before = Before::Forgotten,
+            "--search" => self.inputs = Inputs::Searched,
             "--batch" => self.isolation = Isolation::Batch,
             "--no-batch" => self.isolation = Isolation::PerRun,
             _ => return false,

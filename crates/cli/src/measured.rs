@@ -1,5 +1,6 @@
 //! What functions cost, measured where it says the most.
 
+pub(crate) mod adversary;
 pub(crate) mod cargo;
 pub(crate) mod checkout;
 pub(crate) mod conformance;

@@ -485,6 +485,42 @@ everything
 - It counts nodes, not what each costs.
 - This fails no check. Declare `nodes: 1.6^n` to have one fail when a bound stops working.
 
+### Dearer inputs than your own
+
+A driver measures a function on the inputs that somebody thought of. `landaulet measure --search` looks for
+others that cost more, with nothing written for it:
+
+```text
+three_way_quicksort_by_the_median
+  average   T(n) = 24.4 n log₂ n + 178  (±1.2%, n½ = 3.79)
+            T(n) ∈ O(n log n), as declared
+  search    GROWS FASTER than T(n) ∈ O(n log n), as declared, where xs is in ascending order, then with every other one moved to the front: T(n) ∈ O(n²)
+            6.7 times the usual at n = 256
+            1.7 times the usual already at n = 32: xs = [1564, 42151, 73732, 103457, 162365, 210208, …]
+```
+
+- It takes the sequences in what the function is given, as lists and texts, also within objects, and puts
+  others of the same length in their place: the same values sorted and then rearranged in a few steps, one
+  value again and again, multiples of 65536, which fall on the same place in many a hash table, and values close to
+  each other. From the dearest it goes on, step by step.
+- So what it finds is a recipe that makes such an input of any size. That is measured on up to 13 sizes, 256 at
+  most, and set against what you declare of the worst: `worst: ...`, or else the average.
+- Several sizes grow side by side there, as in the input of yours where they are closest to each other.
+- What is sorted in all of your inputs stays sorted, as for a search by halves. What else they have in common,
+  no value twice and none out of some range, may go, but then landaulet says so, and it is a warning: whether the
+  function is meant for such inputs is yours to know. If it grows too fast on inputs like yours, the check fails.
+- If that is as it should be, declare it: `#[cost(n * log(n), worst: n^2)]`. With `worst: ?` you are told how
+  the dearest inputs found grow.
+- That nothing was found does not show that there is nothing. Numbers that stand alone are not changed, nor how
+  long a sequence is, and what two parts of an input have to do with each other is not looked for, as where points
+  have to lie on a circle. [How often it is right](crates/cli/tests/adversaries.md).
+- `--format json` has the whole example, which the driver can be run on: `run ... with '{"xs": ...}'`.
+
+It needs a driver in Python 3.12 or later so far. The others cannot put values into their inputs yet.
+
+To try: `landaulet measure --search --backend driver -- python3 python/examples/adversaries.py`
+([source](python/examples/adversaries.py)), which counts steps of Python, as above.
+
 ## Checking for changes
 
 ```sh

@@ -31,5 +31,5 @@ what comes out.
 | `added` | leans | leans |  | right |
 | `added_too` | keeps | keeps |  | right |
 
-`landaulet measure` alone passes `look`, `counts`, `tag`, `nobody_knows`, `worse` and `longer`: each costs
+`landaulet measure` of the later version alone passes `look`, `counts`, `tag`, `nobody_knows`, `worse` and `longer`: each costs
 what it now declares.

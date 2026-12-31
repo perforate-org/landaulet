@@ -397,7 +397,8 @@ seldom
   x86-64 Linux, [built with debug information and optimized](#without-saying-anything).
 - One that the compiler put into its callers is not seen. It also keeps only one of two functions that do
   the same, and then takes the calls of either for those of that one.
-- It fails no check, but is a warning in SARIF.
+- It fails no check, but is a warning in SARIF. [`own.sh`](crates/rust/own.sh) has how landaulet's own CI
+  fails on it.
 
 To try: [`leaning.rs`](crates/cli/examples/leaning.rs). [`leaning.md`](crates/cli/tests/leaning.md) has how
 often it is right on small programs of which that is known.

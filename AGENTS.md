@@ -53,7 +53,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p landaulet-cli --no-deps    # apart: it h
 cargo build --release --workspace --bins --examples
 drivers/check.sh target/release/landaulet    # C, C++, Go and WebAssembly; needs gcc, clang, Go and Node
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std
-target/release/landaulet measure -- target/release/examples/own    # what landaulet itself costs
+crates/rust/own.sh target/release/landaulet    # what landaulet itself costs, and leans on
 deslop-please                                # cargo install --locked deslop-please@0.1.4
 qlty smells --all                            # must find nothing
 cargo deny check

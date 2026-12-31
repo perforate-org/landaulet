@@ -3,6 +3,7 @@
 
 mod html;
 mod json;
+mod leaning;
 mod sarif;
 mod signature;
 mod svg;
@@ -16,6 +17,7 @@ use landaulet_core::{
 };
 
 use crate::advice::advisor::Advised;
+use crate::advice::leaning::Leaning;
 use crate::advice::problems::Solved;
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
@@ -35,6 +37,7 @@ pub(crate) struct Checked {
     pub(crate) metrics: Vec<MetricFinding>,
     pub(crate) signatures: Vec<Signature>,
     pub(crate) within: Vec<Within>,
+    pub(crate) leanings: Vec<Leaning>,
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
     pub(crate) advised: Advised,
@@ -127,6 +130,9 @@ pub(crate) fn checked(item: &Checked) -> String {
             let words = signature::words(signature.kind);
             write(&mut out, words.label, &signature::within(within, signature));
         }
+    }
+    for leaning in &item.leanings {
+        write(&mut out, "leans", &leaning::Told::of(leaning).lines());
     }
     let sizes = declaration.sizes().iter().map(String::as_str);
     let extra = format!("Δ{}", cost_of(sizes));

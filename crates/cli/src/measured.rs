@@ -17,7 +17,7 @@ pub(crate) mod row;
         reason = "only what a compiled program does is put together here"
     )
 )]
-mod seen;
+pub(crate) mod seen;
 
 use std::collections::BTreeMap;
 

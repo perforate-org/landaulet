@@ -5,7 +5,7 @@ mod dhat;
 mod events;
 mod history;
 mod image;
-mod looking;
+pub(crate) mod looking;
 mod memory;
 mod past;
 mod trace;

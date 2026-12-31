@@ -14,7 +14,7 @@ use std::fmt::Write;
 use serde::{Deserialize, Serialize};
 
 use print::print;
-use program::Program;
+use program::{Program, Target, Thing};
 
 /// The code of a function that a run went through.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +54,41 @@ impl Image {
             print: print(&self.0, function, &parts)?,
             parts,
         })
+    }
+
+    pub(super) fn symbols(&self) -> impl Iterator<Item = &str> {
+        self.0.symbols()
+    }
+
+    /// The functions that the code of one leads to: those that it calls or jumps to, and those whose
+    /// address it takes or finds in data that it reads, as in a table of methods.
+    pub(super) fn leads_to(&self, symbol: &str) -> BTreeSet<&str> {
+        let mut found = BTreeSet::new();
+        for (from, to) in self.0.functions(symbol) {
+            let mut next = Some(from);
+            while let Some(step) = next.filter(|at| *at < to).and_then(|at| self.0.step(at)) {
+                let targets = step.targets.iter();
+                found.extend(targets.flat_map(|target| self.functions_at(*target)));
+                next = Some(step.next);
+            }
+        }
+        found.remove(symbol);
+        found
+    }
+
+    /// The function that starts at an address, or those that the data there points to.
+    fn functions_at(&self, target: Target) -> Vec<&str> {
+        let start = |thing| match thing {
+            Some(Thing::Function(name, 0)) => Some(name),
+            _ => None,
+        };
+        match self.0.thing(target) {
+            Some(Thing::Data(data)) => {
+                let things = data.targets.into_iter().map(|(_, to)| self.0.thing(to));
+                things.filter_map(start).collect()
+            }
+            thing => start(thing).into_iter().collect(),
+        }
     }
 
     /// Whether the program holds the same code, wherever it lies.
@@ -123,6 +158,16 @@ mod tests {
             let code = before.whole(name);
             assert!(before.has(&code) && !after.has(&code), "{name}");
         }
+    }
+
+    #[test]
+    fn the_code_tells_what_it_leads_to() {
+        let image = image("leads", &[]);
+        assert_eq!(
+            image.leads_to("leads_on"),
+            BTreeSet::from(["body", "steps"])
+        );
+        assert!(image.leads_to("table").is_empty());
     }
 
     #[test]

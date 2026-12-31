@@ -159,11 +159,21 @@ impl<I, R, F: Fn(&mut I) -> R> Runner for Task<I, F> {
         let mut input = black_box(self.build(run));
         // The first time in a process readies more, which is no part of the first run.
         forget_states();
+        if run.instead().is_some() {
+            tidy_up();
+        }
         landaulet_batch_boundary(0);
         self.rounds(&mut input, run);
         landaulet_batch_boundary(1);
         drop(input);
     }
+}
+
+/// Has the allocator tidy up what was freed when it was told what to put into the inputs. It leaves
+/// that until something large is asked for, which may be in the function measured.
+fn tidy_up() {
+    const LARGE: usize = 1 << 16;
+    drop(black_box(Vec::<u8>::with_capacity(LARGE)));
 }
 
 /// Boundary function matched by Callgrind's `--dump-before` / `--zero-before` in `batch` mode.

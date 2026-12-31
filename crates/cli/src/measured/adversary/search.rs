@@ -117,20 +117,24 @@ impl<'a, F: Fn(&[Given]) -> Result<Vec<Option<f64>>, Failure>> Search<'a, F> {
     pub(super) fn bests(&mut self, usual: f64) -> Result<Vec<Plan>, Failure> {
         let mut plans = Vec::new();
         for kind in [Kind::Like, Kind::Any] {
-            plans.extend(self.best(kind, usual)?);
-            let mut sorted = self.dearest(kind).filter(|(plan, _)| plan.is_sorted());
-            let sorted = sorted.next().filter(|(_, cost)| *cost > usual * DEARER);
-            plans.extend(sorted.map(|(plan, _)| plan.clone()));
+            plans.extend(self.best(kind, |_| true, usual)?);
+            plans.extend(self.best(kind, Plan::is_sorted, usual)?);
         }
         let mut seen = BTreeSet::new();
         plans.retain(|plan| seen.insert(plan.clone()));
         Ok(plans)
     }
 
-    /// The simplest of the plans that are about as dear as the dearest, if that costs more than the
-    /// usual input.
-    fn best(&mut self, kind: Kind, usual: f64) -> Result<Option<Plan>, Failure> {
-        let Some((_, most)) = self.dearest(kind).next() else {
+    /// The simplest of some plans that are about as dear as the dearest of them, if that costs more
+    /// than the usual input.
+    fn best(
+        &mut self,
+        kind: Kind,
+        is_one: impl Fn(&Plan) -> bool,
+        usual: f64,
+    ) -> Result<Option<Plan>, Failure> {
+        let of = |(plan, _): &(&Plan, f64)| is_one(plan);
+        let Some((_, most)) = self.dearest(kind).find(of) else {
             return Ok(None);
         };
         if most <= usual * DEARER {
@@ -139,7 +143,8 @@ impl<'a, F: Fn(&[Given]) -> Result<Vec<Option<f64>>, Failure>> Search<'a, F> {
         let least = (most * ABOUT_AS_DEAR).max(usual * DEARER);
         let mut length = usize::MAX;
         loop {
-            let about = self.dearest(kind).filter(|(_, cost)| *cost >= least);
+            let about = self.dearest(kind).filter(of);
+            let about = about.filter(|(_, cost)| *cost >= least);
             let Some((plan, _)) = about.min_by_key(|(plan, _)| plan.length()) else {
                 return Ok(None);
             };

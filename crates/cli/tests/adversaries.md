@@ -86,7 +86,10 @@ The programs are in [`adversaries.rs`](../../rust/examples/adversaries.rs).
 ## Rust: what it was not made for
 
 Those in [`adversaries_more.rs`](../../rust/examples/adversaries_more.rs) were written when the search
-was done, and nothing was added to it for them.
+was done. The first time, 5 of the 7 that can be beaten were found, `best_points` was not settled,
+`chained` was missed, and there was no false alarm. `best_points` led to a mistake in how a call is
+counted, and its usual input was changed, as what it cost went up and down at random. So that it is
+found now says nothing of others.
 
 | Program | Costs more on some | Found | |
 | --- | --- | --- | --- |
@@ -96,13 +99,11 @@ was done, and nothing was added to it for them.
 | `runs` | yes | O(n²) | right |
 | `bubble_sort` | yes | O(n²) | right |
 | `colder_before` | yes | O(n²) | right |
-| `best_points` | yes | not settled | unsettled |
+| `best_points` | yes | O(n²) | right |
 | `merge_sort` | no | nothing | right |
 | `most_water` | no | nothing | right |
 | `radix_sort` | no | nothing | right |
 | `letters` | no | nothing | right |
 | `heap` | no | nothing | right |
 
-`chained` is slow where the bytes of all words add up to the same, which no recipe sees to. For
-`best_points` an input is found that costs 45 times as much as the usual one, but no formula follows it
-closely enough to say how the cost grows.
+`chained` is slow where the bytes of all words add up to the same, which no recipe sees to.

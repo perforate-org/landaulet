@@ -154,6 +154,15 @@ impl Counting<'_> {
         Some(Instead::Bytes(patches.concat()))
     }
 
+    /// What to tell the driver to leave an input as it is. Where it writes into memory, it is told
+    /// so too, as it readies more then: only what is counted in the same way can be compared.
+    const fn nothing(&self) -> Option<Instead> {
+        match self.varying.way {
+            Some(Varying::Marker(_)) => Some(Instead::Bytes(Vec::new())),
+            Some(Varying::Giver(_)) | None => None,
+        }
+    }
+
     /// What a call costs on each input of some sizes, in which the sequences given took the place of
     /// its own. None where the function fails or does not end soon.
     pub(crate) fn costs_with(
@@ -165,7 +174,7 @@ impl Counting<'_> {
         let runs = inputs.iter().map(|(sizes, given)| {
             let instead = match given {
                 Some(given) => Some(self.instead(function, sizes, given)?),
-                None => None,
+                None => self.nothing(),
             };
             Some(Runs::once(function, sizes, instead))
         });

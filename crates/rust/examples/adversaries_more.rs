@@ -274,7 +274,13 @@ fn main() -> ExitCode {
         bench(
             "best_points",
             "n * log(n)",
-            |sizes| many(sizes, |state| (small(state), small(state))),
+            |sizes| {
+                // Along a line, so that a few of them beat all others.
+                many(sizes, |state| {
+                    let at = small(state);
+                    (at, at + small(state) % 100)
+                })
+            },
             |it| best_points(it),
         ),
     );

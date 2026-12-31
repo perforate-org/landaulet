@@ -137,7 +137,8 @@ fn found(
     let at = |pointer: &str| told.pointer(pointer).and_then(Value::as_str);
     let orders = "/functions/0/search/orders/0";
     let order = at(orders).unwrap_or("more than declared");
-    let verdict = at("/functions/0/search/verdict").unwrap();
+    let verdict = at("/functions/0/search/verdict");
+    let verdict = verdict.unwrap_or_else(|| panic!("no search of {name}: {told}"));
     let is_beaten = *known == Known::Beaten;
     let judged = |is_right| if is_right { "right" } else { "WRONG" };
     match verdict {

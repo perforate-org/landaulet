@@ -197,16 +197,21 @@ impl Recipe {
         self.steps.len().saturating_add(fill).saturating_add(1)
     }
 
-    /// The same without one of its steps.
+    /// The same without one of its steps, and of the values that were there.
     pub(crate) fn simpler(&self) -> impl Iterator<Item = Self> {
-        (0..self.steps.len()).map(|left_out| {
+        let fewer = (0..self.steps.len()).map(|left_out| {
             let steps = self.steps.iter().enumerate();
             let kept = steps.filter(|(at, _)| *at != left_out);
             Self {
                 steps: kept.map(|(_, step)| *step).collect(),
                 ..*self
             }
-        })
+        });
+        let own = (self.fill != Fill::Own).then(|| Self {
+            fill: Fill::Own,
+            steps: self.steps.clone(),
+        });
+        fewer.chain(own)
     }
 
     /// As many values as there were. None where there are none of this kind.

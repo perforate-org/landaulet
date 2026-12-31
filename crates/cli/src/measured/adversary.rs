@@ -43,8 +43,18 @@ pub(crate) struct Hard {
     /// What they cost.
     pub(crate) points: Vec<Point>,
     pub(crate) most: Times,
+    pub(crate) lead: Lead,
     /// The smallest that shows it, if one does.
     pub(crate) example: Option<Example>,
+}
+
+/// How what they cost moves away from what the usual inputs of the same sizes cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lead {
+    /// The larger they are, the more times as much they cost.
+    Grows,
+    /// About as many times as much at any size, as where the cost goes up and down by chance.
+    Stays,
 }
 
 /// How many times as much as the usual input of the same sizes one costs.
@@ -67,6 +77,24 @@ struct Own {
     cost: f64,
     /// The same as the driver counts it.
     steps: f64,
+}
+
+impl Lead {
+    /// By how the larger half compares with the smaller.
+    fn of<'a>(times: impl Iterator<Item = &'a Times>) -> Self {
+        let mut times: Vec<_> = times.collect();
+        let size = |it: &Times| it.at.iter().map(|(_, size)| size).fold(0.0, f64::max);
+        times.sort_by(|a, b| size(a).total_cmp(&size(b)));
+        let (smaller, larger) = times.split_at(times.len() / 2);
+        let sum = |half: &[&Times]| half.iter().map(|it| it.times).sum::<f64>();
+        let count = |half: &[&Times]| half.iter().map(|_| 1.0).sum::<f64>();
+        // Each half's mean, without a division by none.
+        if sum(larger) * count(smaller) > sum(smaller) * count(larger) * DEARER {
+            Self::Grows
+        } else {
+            Self::Stays
+        }
+    }
 }
 
 /// Searches the inputs of a function. None if there is nothing in them to change.
@@ -165,12 +193,41 @@ fn measured(
     }
     let times = examples.iter().map(|it| &it.times);
     let most = times.max_by(|a, b| a.times.total_cmp(&b.times)).cloned();
+    let lead = Lead::of(examples.iter().map(|it| &it.times));
     let example = examples.into_iter().find(|it| it.times.times >= NOTABLE);
     Ok(most.map(|most| Hard {
         plan,
         unlike,
         points: ladder::large(points),
         most,
+        lead,
         example,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lead, Times};
+
+    fn lead(times: &[f64]) -> Lead {
+        let sizes = (4..).map(|power| f64::from(1 << power));
+        let all = sizes.zip(times).map(|(size, times)| Times {
+            at: [("n", size)].into_iter().collect(),
+            times: *times,
+        });
+        // In any order.
+        Lead::of(all.collect::<Vec<_>>().iter().rev())
+    }
+
+    #[test]
+    fn what_is_dearer_only_when_small_does_not_grow_faster() {
+        assert_eq!(lead(&[1.49, 1.33, 0.94, 1.12, 1.07, 1.03]), Lead::Stays);
+        assert_eq!(lead(&[1.3, 1.27, 1.37, 1.38, 1.17, 1.34]), Lead::Stays);
+    }
+
+    #[test]
+    fn what_leaves_the_usual_behind_grows_faster() {
+        assert_eq!(lead(&[2.5, 3.7, 9.1, 22.7, 49.8]), Lead::Grows);
+        assert_eq!(lead(&[1.1, 1.2, 1.3, 1.4, 1.5]), Lead::Grows);
+    }
 }

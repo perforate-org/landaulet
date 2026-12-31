@@ -5,6 +5,7 @@ mod dhat;
 mod events;
 mod history;
 mod image;
+mod looking;
 mod memory;
 mod past;
 mod trace;
@@ -21,7 +22,7 @@ use landaulet_protocol::{Counted, Description, Function, Part, Run};
 use serde::de::DeserializeOwned;
 
 use crate::Failure;
-use crate::measured::seen::Observed;
+use crate::measured::native::Program;
 use events::Counts;
 use past::Past;
 use trace::Trace;
@@ -69,6 +70,14 @@ pub(crate) enum Isolation {
     PerRun,
 }
 
+/// How to count.
+pub(crate) struct Manner {
+    pub(crate) backend: Backend,
+    pub(crate) isolation: Isolation,
+    pub(crate) before: Before,
+    pub(crate) metrics: Metrics,
+}
+
 /// The program that holds the functions.
 #[derive(Clone)]
 pub(crate) struct Driver {
@@ -87,6 +96,8 @@ pub(crate) struct Counting<'a> {
     metrics: Metrics,
     /// What the driver observes calls with, if it can.
     observer: Option<String>,
+    /// The program, if its functions can be looked at from outside.
+    program: Option<Program>,
     /// The runs counted: sums of calls in a row all start from the same.
     counted: Mutex<BTreeMap<Vec<String>, Counts>>,
 }
@@ -142,56 +153,14 @@ impl Driver {
         let read = serde_json::from_slice(&output.stdout);
         Ok(read.map_err(|error| format!("`{} describe`: {error}", self.program))?)
     }
+}
 
-    /// Readies counting its runs.
-    pub(crate) fn counting(
-        &self,
-        description: &Description,
-        before: Before,
-        isolation: Isolation,
-        backend: Backend,
-        metrics: Metrics,
-    ) -> Result<Counting<'_>, Failure> {
-        if backend == Backend::Driver && description.counter().is_none() {
-            return Err(format!(
-                "`{}` does not advertise a self-counting `counter` backend",
-                self.program
-            )
-            .into());
-        }
-        if backend == Backend::Valgrind
-            && let Some(metric) = metrics.driver_only()
-        {
-            return Err(format!("`{}` requires `--backend driver`", metric.as_str()).into());
-        }
-        let words = [&self.program].into_iter().chain(&self.arguments);
-        let words: Vec<_> = words.cloned().collect();
-        let sources: Vec<PathBuf> = description.sources().map(PathBuf::from).collect();
-        let use_batch = match (backend, isolation) {
-            (Backend::Driver, _) | (_, Isolation::PerRun) => false,
-            (Backend::Valgrind, Isolation::Auto) => !sources.is_empty(),
-            (Backend::Valgrind, Isolation::Batch) => true,
-        };
-        let batch_marker = use_batch
-            .then(|| description.batch_marker().map(str::to_owned))
-            .flatten();
-        // When extra Callgrind cache/branch metrics or a self-counting driver backend is used,
-        // measure anew rather than serving from the Valgrind instruction-only cache.
-        let past_before = if backend == Backend::Driver || metrics.has_callgrind() {
-            Before::Forgotten
-        } else {
-            before
-        };
-        Ok(Counting {
-            driver: self,
-            past: Past::open(&words, sources, past_before)?,
-            backend,
-            batch_marker,
-            metrics,
-            observer: description.observer().map(str::to_owned),
-            counted: Mutex::default(),
-        })
-    }
+/// What to take from a run under Valgrind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wanted {
+    Counts,
+    /// Also which functions ran.
+    Trace,
 }
 
 /// A file for callgrind to write to, gone when dropped.
@@ -210,6 +179,62 @@ impl Drop for Written {
     fn drop(&mut self) {
         // What is left behind is only a file among the temporary ones.
         _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl<'a> Counting<'a> {
+    /// Readies counting the runs of a driver.
+    pub(crate) fn new(
+        driver: &'a Driver,
+        description: &Description,
+        manner: Manner,
+    ) -> Result<Self, Failure> {
+        let Manner {
+            backend,
+            isolation,
+            before,
+            metrics,
+        } = manner;
+        if backend == Backend::Driver && description.counter().is_none() {
+            return Err(format!(
+                "`{}` does not advertise a self-counting `counter` backend",
+                driver.program
+            )
+            .into());
+        }
+        if backend == Backend::Valgrind
+            && let Some(metric) = metrics.driver_only()
+        {
+            return Err(format!("`{}` requires `--backend driver`", metric.as_str()).into());
+        }
+        let words = [&driver.program].into_iter().chain(&driver.arguments);
+        let words: Vec<_> = words.cloned().collect();
+        let sources: Vec<PathBuf> = description.sources().map(PathBuf::from).collect();
+        let use_batch = match (backend, isolation) {
+            (Backend::Driver, _) | (_, Isolation::PerRun) => false,
+            (Backend::Valgrind, Isolation::Auto) => !sources.is_empty(),
+            (Backend::Valgrind, Isolation::Batch) => true,
+        };
+        let batch_marker = use_batch
+            .then(|| description.batch_marker().map(str::to_owned))
+            .flatten();
+        // When extra Callgrind cache/branch metrics or a self-counting driver backend is used,
+        // measure anew rather than serving from the Valgrind instruction-only cache.
+        let past_before = if backend == Backend::Driver || metrics.has_callgrind() {
+            Before::Forgotten
+        } else {
+            before
+        };
+        Ok(Self {
+            driver,
+            past: Past::open(&words, sources, past_before)?,
+            backend,
+            batch_marker,
+            metrics,
+            observer: description.observer().map(str::to_owned),
+            program: Program::open(&driver.program, &driver.arguments),
+            counted: Mutex::default(),
+        })
     }
 }
 
@@ -341,20 +366,25 @@ impl Counting<'_> {
         Ok(Counts::from_counted(&counted))
     }
 
-    /// What the calls within the function do on its usual inputs. Nothing if the driver cannot tell.
-    pub(crate) fn observe(&self, function: &Function) -> Result<Vec<(Sizes, Observed)>, String> {
-        if self.observer.is_none() {
-            return Ok(Vec::new());
+    fn count_valgrind(&self, function: &str, run: &[String]) -> Result<Counts, String> {
+        let wanted = if self.past.wants_trace() {
+            Wanted::Trace
+        } else {
+            Wanted::Counts
+        };
+        let (counts, trace) = self.run_valgrind(run, wanted)?;
+        if let Some(trace) = trace {
+            self.past.add(function, trace);
         }
-        let points: Vec<_> = function.points().collect();
-        at_once(&points, |sizes| {
-            let run = Run::new(function.name(), Case::Average, Part::Work, 1, sizes.clone());
-            Ok((sizes.clone(), self.driver.ask("observe", &run.to_args())?))
-        })
+        Ok(counts)
     }
 
-    fn count_valgrind(&self, function: &str, run: &[String]) -> Result<Counts, String> {
-        let written = self.past.wants_trace().then(Written::new);
+    fn run_valgrind(
+        &self,
+        run: &[String],
+        wanted: Wanted,
+    ) -> Result<(Counts, Option<Trace>), String> {
+        let written = matches!(wanted, Wanted::Trace).then(Written::new);
         let to = written
             .as_ref()
             .map_or("/dev/null".into(), |file| file.0.clone());
@@ -378,13 +408,12 @@ impl Counting<'_> {
         let counts = Counts::from_stderr(&said)
             .filter(|_| output.status.success())
             .ok_or_else(failed)?;
-        if let Some(file) = &written {
+        let trace = |file: &Written| {
             let text = std::fs::read(&file.0).map_err(|error| error.to_string())?;
             let trace = Trace::read(&String::from_utf8_lossy(&text));
-            let trace = trace.ok_or("what callgrind wrote cannot be read")?;
-            self.past.add(function, trace);
-        }
-        Ok(counts)
+            trace.ok_or_else(|| "what callgrind wrote cannot be read".to_owned())
+        };
+        Ok((counts, written.as_ref().map(trace).transpose()?))
     }
 }
 

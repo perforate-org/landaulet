@@ -3,8 +3,20 @@
 pub(crate) mod cargo;
 pub(crate) mod conformance;
 pub(crate) mod count;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) mod native;
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[path = "measured/native/elsewhere.rs"]
+pub(crate) mod native;
 pub(crate) mod observed;
 pub(crate) mod row;
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64")),
+    expect(
+        dead_code,
+        reason = "only what a compiled program does is put together here"
+    )
+)]
 mod seen;
 
 use std::collections::BTreeMap;

@@ -18,7 +18,15 @@ pub(super) struct Ran {
     pub(super) at: BTreeSet<u64>,
     /// How many it ran, without the functions it called.
     pub(super) count: u64,
-    pub(super) calls: BTreeSet<Place>,
+    pub(super) calls: BTreeMap<Place, Called>,
+}
+
+/// The calls of one function by another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Called {
+    pub(super) times: u64,
+    /// The instructions that ran in them, with those of all that they called.
+    pub(super) count: u64,
 }
 
 /// One run, by function.
@@ -65,8 +73,8 @@ impl Trace {
         let mut lines = text.lines();
         lines.find(|line| *line == "positions: instr line")?;
         while let Some(line) = lines.next() {
-            if line.starts_with("calls=") {
-                reader.call(lines.next()?)?;
+            if let Some(times) = line.strip_prefix("calls=") {
+                reader.call(times.split(' ').next()?.parse().ok()?, lines.next()?)?;
             } else if let Some((key, value)) = line.split_once('=') {
                 reader.name(key, value)?;
             } else if !line.is_empty() && !line.contains(": ") {
@@ -85,7 +93,7 @@ impl Reader {
             "cob" => self.called_file = Some(self.files.read(value)?),
             "fn" => {
                 self.put();
-                let symbol = self.symbols.read(value)?;
+                let symbol = function_of(self.symbols.read(value)?);
                 let place = Place {
                     file: self.file.clone(),
                     symbol,
@@ -93,7 +101,7 @@ impl Reader {
                 let ran = self.trace.functions.remove(&place).unwrap_or_default();
                 self.now = Some((place, ran));
             }
-            "cfn" => self.called = Some(self.symbols.read(value)?),
+            "cfn" => self.called = Some(function_of(self.symbols.read(value)?)),
             // Source files, which the code of the function says as well.
             _ => {}
         }
@@ -105,27 +113,34 @@ impl Reader {
     }
 
     /// Reads the line after `calls=`, whose cost is that of the function called.
-    fn call(&mut self, line: &str) -> Option<()> {
-        self.address(line.split(' ').next()?)?;
+    fn call(&mut self, times: u64, line: &str) -> Option<()> {
+        let count = self.cost(line)?.1;
         let file = self.called_file.take();
         let place = Place {
             file: file.unwrap_or_else(|| self.file.clone()),
             symbol: self.called.take()?,
         };
         let (_, ran) = self.now.as_mut()?;
-        ran.calls.insert(place);
+        let called = ran.calls.entry(place).or_default();
+        called.times = called.times.saturating_add(times);
+        called.count = called.count.saturating_add(count);
         Some(())
     }
 
-    /// Reads `+4 +1 19`: an address, a line of the source and a count.
     fn count(&mut self, line: &str) -> Option<()> {
-        let mut parts = line.split(' ');
-        let at = self.address(parts.next()?)?;
-        let count: u64 = parts.nth(1).map_or(Some(0), |count| count.parse().ok())?;
+        let (at, count) = self.cost(line)?;
         let (_, ran) = self.now.as_mut()?;
         ran.at.insert(at);
         ran.count = ran.count.saturating_add(count);
         Some(())
+    }
+
+    /// Reads `+4 +1 19`: an address, a line of the source and a count.
+    fn cost(&mut self, line: &str) -> Option<(u64, u64)> {
+        let mut parts = line.split(' ');
+        let at = self.address(parts.next()?)?;
+        let count = parts.nth(1).map_or(Some(0), |count| count.parse().ok())?;
+        Some((at, count))
     }
 
     fn address(&mut self, text: &str) -> Option<u64> {
@@ -137,6 +152,16 @@ impl Reader {
         };
         Some(self.at)
     }
+}
+
+/// Callgrind tells the calls of a function within itself from the outermost, as `name'2`.
+fn function_of(mut symbol: String) -> String {
+    if let Some((name, level)) = symbol.rsplit_once('\'')
+        && level.parse::<u32>().is_ok()
+    {
+        symbol.truncate(name.len());
+    }
+    symbol
 }
 
 fn number(text: &str) -> Option<u64> {
@@ -165,7 +190,7 @@ mod tests {
         let main = &trace.functions[&place("/a", "main")];
         assert_eq!((main.count, main.at.len()), (3, 2));
         assert_eq!(
-            main.calls.iter().cloned().collect::<Vec<_>>(),
+            main.calls.keys().cloned().collect::<Vec<_>>(),
             [place("/a", "help"), place("/lib", "free")]
         );
         assert_eq!(trace.functions[&place("/lib", "free")].count, 50);

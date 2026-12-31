@@ -8,11 +8,13 @@ use crate::measured::seen::ObservedCall;
 
 use super::SHARE;
 use super::calls::Calls;
+use super::ways::{self, Data, Scan};
 
 /// The fewest elements in data that is worth more than going through it.
 const FEWEST: f64 = 32.0;
-/// How many times as many elements the data has to hold as all that differs from call to call: a
-/// call that is given more goes through that too, as a product of matrices does.
+/// How many times as many elements the data has to hold as all that is new from call to call: a
+/// call that is given more goes through that too, as a product of matrices does. The same for what
+/// it returns, which has to be written.
 const LARGER: f64 = 4.0;
 /// What the elements of the data are called in formulas.
 const HELD: &str = "held";
@@ -27,21 +29,23 @@ struct Group {
     instructions: f64,
 }
 
-/// What the calls did with one input that was the same for several, on one input measured.
-#[derive(Default)]
+/// What the calls did with one input that was much the same for several, on one input measured.
 struct Passes {
-    /// The elements of all the data.
+    /// The elements of all the data, those in the data of the call before but once.
     elements: f64,
-    /// The same, but each as often as a call for another state was given it.
+    /// All of them, as often as a call for another state was given them.
     scanned: f64,
     states: f64,
     /// What was counted of all the calls.
     calls: f64,
     instructions: f64,
-    /// The instructions of the calls that were given what another was.
+    /// The instructions of the calls that were given little new.
     of_same: f64,
-    /// The most elements that differ between calls given the same.
+    /// The elements that are new in the other inputs that differ, over all states.
     differing: f64,
+    /// The elements that are new in the results. None if that cannot be told.
+    given_back: Option<f64>,
+    data: Data,
 }
 
 /// The input that a function may go through again, on the dearest of the inputs measured.
@@ -61,22 +65,27 @@ pub(super) fn candidate(on: &[(Sizes, Calls<'_>)]) -> Option<usize> {
 
 /// The name of the input that a function goes through again, with how many elements that comes to
 /// and how many there are. None if it does not, or if that cannot be told.
-pub(super) fn scanned(on: &[(Sizes, Calls<'_>)]) -> Option<(String, BTreeMap<Metric, Vec<Point>>)> {
+pub(super) fn scanned(on: &[(Sizes, Calls<'_>)]) -> Option<(Scan, BTreeMap<Metric, Vec<Point>>)> {
     let input = candidate(on)?;
     let (_, largest) = on.last()?;
     let mut costs = Vec::new();
+    let mut data = Data::Same;
     let (mut scanned, mut elements) = (Vec::new(), Vec::new());
     for (sizes, calls) in on {
         if !calls.are_of_same_inputs_as(largest) {
             return None;
         }
         let passes = Passes::of(calls, input)?;
+        data = passes.data;
         costs.push((passes.scanned / passes.states, passes.each()));
         scanned.push(Point::new(sizes.clone(), passes.scanned));
         elements.push(Point::new(sizes.clone(), passes.elements));
     }
     let metrics = BTreeMap::from([(Metric::Scanned, scanned), (Metric::Elements, elements)]);
-    reads_all(costs).then_some((largest.name(input)?, metrics))
+    let input = largest.name(input)?;
+    let way = ways::way(largest.observed(), largest.function(), &input);
+    let scan = Scan { input, data, way };
+    reads_all(costs).then_some((scan, metrics))
 }
 
 /// Whether a call costs at least so much for each element that it is given, by how many elements
@@ -109,25 +118,51 @@ impl Passes {
             let group = groups.entry(data).or_insert_with(Group::new);
             group.add(call.seen);
         }
-        let mut passes = Self::default();
+        let mut passes = Self {
+            elements: 0.0,
+            scanned: 0.0,
+            states: 0.0,
+            calls: 0.0,
+            instructions: 0.0,
+            of_same: 0.0,
+            differing: 0.0,
+            given_back: calls.given_back(),
+            data: if groups.values().any(|group| group.states() > 1.0) {
+                Data::Same
+            } else {
+                Data::Changing
+            },
+        };
+        let everywhere = calls.differing();
         for (data, group) in &groups {
-            passes.add(calls, input, *data, group)?;
+            passes.add(calls, input, *data, group, &everywhere)?;
         }
         Some(passes)
     }
 
-    fn add(&mut self, calls: &Calls<'_>, input: usize, data: u32, group: &Group) -> Option<()> {
-        let held = calls.held(input, Some(data))?;
+    /// Adds the calls that were given some data, given which inputs differ between any calls.
+    fn add(
+        &mut self,
+        calls: &Calls<'_>,
+        input: usize,
+        data: u32,
+        group: &Group,
+        everywhere: &[usize],
+    ) -> Option<()> {
+        let (held, fresh) = (
+            calls.held(input, Some(data))?,
+            calls.fresh(input, Some(data))?,
+        );
         let states = group.states();
-        self.elements += held;
+        self.elements += fresh;
         self.scanned += held * states;
         self.states += states;
         self.calls += group.calls;
         self.instructions += group.instructions;
-        if states > 1.0 {
+        if states > 1.0 || held >= LARGER * fresh {
             self.of_same += group.instructions;
         }
-        self.differing = self.differing.max(group.differing(calls)?);
+        self.differing += group.differing(calls, input, everywhere)?;
         Some(())
     }
 
@@ -138,10 +173,10 @@ impl Passes {
 
     /// Whether there is enough to save.
     fn are_worth(&self, calls: &Calls<'_>) -> bool {
-        let held = self.scanned / self.states;
         self.of_same >= SHARE * calls.instructions()
-            && held >= FEWEST
-            && held >= LARGER * self.differing
+            && self.scanned >= FEWEST * self.states
+            && self.scanned >= LARGER * self.differing
+            && self.given_back.is_none_or(|it| self.scanned >= LARGER * it)
     }
 }
 
@@ -165,29 +200,24 @@ impl Group {
         }
     }
 
-    fn states(&self) -> f64 {
-        super::number(self.states.len()) + self.untold
+    /// The elements that are new in the inputs that differ, but for the data, over all states. If
+    /// there is only one, those that differ `everywhere` count.
+    fn differing(&self, calls: &Calls<'_>, data: usize, everywhere: &[usize]) -> Option<f64> {
+        let within = calls.differing_in(&self.states.iter().map(Vec::as_slice));
+        let inputs = if self.states() > 1.0 {
+            &within
+        } else {
+            everywhere
+        };
+        let others: Vec<_> = inputs.iter().filter(|it| **it != data).collect();
+        let new = |state: &Vec<Option<u32>>| -> Option<f64> {
+            let held = others.iter().map(|it| calls.fresh(**it, *state.get(**it)?));
+            held.sum()
+        };
+        self.states.iter().map(new).sum()
     }
 
-    /// The most elements that a call was given in inputs that are not the same in all of the calls.
-    /// None if that cannot be told.
-    fn differing(&self, calls: &Calls<'_>) -> Option<f64> {
-        let Some(first) = self.states.iter().next() else {
-            return Some(0.0);
-        };
-        let differs = |input: &usize| {
-            let held = |state: &Vec<_>| state.get(*input).copied().flatten();
-            held(first).is_none() || self.states.iter().any(|state| held(state) != held(first))
-        };
-        let inputs: Vec<_> = (0..first.len()).filter(differs).collect();
-        let mut most = 0.0_f64;
-        for state in &self.states {
-            let mut all = 0.0;
-            for input in &inputs {
-                all += calls.held(*input, *state.get(*input)?)?;
-            }
-            most = most.max(all);
-        }
-        Some(most)
+    fn states(&self) -> f64 {
+        super::number(self.states.len()) + self.untold
     }
 }

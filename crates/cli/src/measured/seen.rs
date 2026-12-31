@@ -15,6 +15,10 @@ pub(crate) struct Observed {
     /// How many elements each value holds, by its number, if not one. None where that cannot be told.
     #[serde(default)]
     held: BTreeMap<u32, Option<u32>>,
+    /// How many of them were not in what the same input held in the call before, by the number of
+    /// the value, if that is known.
+    #[serde(default)]
+    fresh: BTreeMap<u32, u32>,
     /// What the function called costs, if not all that it runs is that of the calls.
     #[serde(skip)]
     cost: Option<f64>,
@@ -30,6 +34,27 @@ pub(crate) struct ObservedFunction {
     /// How many elements each input holds whatever the call, where its type says so.
     #[serde(default)]
     fixed: Vec<Option<u32>>,
+    /// What a loop, or what the language itself goes through data with, does with each input, if
+    /// that is told.
+    #[serde(default)]
+    uses: Option<Vec<Use>>,
+}
+
+/// What each element of some data is given an input for. The later, the more it takes to answer
+/// without going through all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Use {
+    /// The same is done with it, whatever the element holds.
+    Free,
+    /// To tell whether what it holds is the same.
+    Equal,
+    /// To tell whether what it holds comes before or after.
+    Order,
+    /// To tell whether its place comes before or after.
+    Place,
+    /// Anything else.
+    Mixed,
 }
 
 /// One call: `[function, within, inputs, result, changed, instructions]`, in the order in which
@@ -50,12 +75,21 @@ impl Observed {
             functions,
             calls: Some(calls),
             held: BTreeMap::new(),
+            fresh: BTreeMap::new(),
             cost: None,
         }
     }
 
-    pub(crate) fn holding(self, held: BTreeMap<u32, Option<u32>>) -> Self {
-        Self { held, ..self }
+    pub(crate) fn holding(
+        self,
+        held: BTreeMap<u32, Option<u32>>,
+        fresh: BTreeMap<u32, u32>,
+    ) -> Self {
+        Self {
+            held,
+            fresh,
+            ..self
+        }
     }
 
     pub(crate) fn with_cost(self, cost: Option<f64>) -> Self {
@@ -86,6 +120,14 @@ impl Observed {
             .map(f64::from)
     }
 
+    /// How many of the elements of the value with the number were new when it was first given. All
+    /// if no more is known, and None if that cannot be told either.
+    pub(crate) fn fresh(&self, value: u32) -> Option<f64> {
+        let fresh = self.fresh.get(&value).copied().map(f64::from);
+        let held = self.held(value);
+        held.map(|held| fresh.map_or(held, |fresh| fresh.min(held)))
+    }
+
     /// The calls, in the order in which they started. None if there were too many to see all.
     pub(crate) fn calls(&self) -> Option<&[ObservedCall]> {
         self.calls.as_deref()
@@ -98,6 +140,7 @@ impl ObservedFunction {
             name: name.to_owned(),
             inputs,
             fixed: Vec::new(),
+            uses: None,
         }
     }
 
@@ -108,6 +151,10 @@ impl ObservedFunction {
     /// How many elements an input holds in every call. None if that differs, or is not known.
     pub(crate) fn fixed(&self, input: usize) -> Option<f64> {
         self.fixed.get(input).copied().flatten().map(f64::from)
+    }
+
+    pub(crate) fn uses(&self) -> Option<&[Use]> {
+        self.uses.as_deref()
     }
 
     /// The function's name.

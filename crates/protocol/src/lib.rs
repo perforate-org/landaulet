@@ -23,9 +23,14 @@
 //!   same, 0 for no result and null for what cannot be read, whether an input held something else
 //!   at the end or null, and the instructions with those of the calls within. `held` (optional) says
 //!   by the number of a value how many elements it holds, if not one, or null where that cannot be
-//!   told. A function may have `fixed` beside its inputs: how many elements each of them holds in
-//!   every call, or null. Where the language itself goes through a list, that may be told as a call
-//!   too, after all the others.
+//!   told, and `fresh` (optional) how many of those were not in what the same input held in the call
+//!   before, if fewer. A function may have `fixed` beside its inputs: how many elements each of them
+//!   holds in every call, or null. Where a loop or the language itself goes through data, that may be
+//!   told as a call too, after all the others, of a function named after the one that it is in, as
+//!   `name, for data`. Such a function may have `uses`: what is done with each input for each element
+//!   of the data, `equal`, `order` or `place` if it is only compared, by whether it is the same as
+//!   something in the element, comes before or after that, or before or after the element's place,
+//!   `free` if the same is done whatever the element holds, and `mixed` for anything else.
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:

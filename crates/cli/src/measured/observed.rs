@@ -6,6 +6,7 @@ mod scans;
 mod search;
 #[cfg(test)]
 mod tests;
+mod ways;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,7 @@ use landaulet_core::{Metric, Point, Sizes};
 use crate::measured::seen::{Observed, ObservedFunction};
 
 use calls::Calls;
+pub(crate) use ways::{Data, Scan, Way};
 
 /// The share of the instructions that calls for a known state have to take to be worth a word.
 const SHARE: f64 = 0.1;
@@ -27,14 +29,29 @@ pub(crate) struct Behaviour {
     /// The inputs that did not matter to its result, though they told states apart.
     pub(crate) without: Vec<String>,
     /// The input that is the same in many calls, all of which go through it.
-    pub(crate) scanned: Option<String>,
+    pub(crate) scanned: Option<Scan>,
     pub(crate) metrics: BTreeMap<Metric, Vec<Point>>,
 }
 
 /// What was seen of the functions called on the inputs.
 pub(crate) fn behaviours(observed: &[(Sizes, Observed)]) -> Vec<Behaviour> {
     let of_function = |(name, on): (&str, Vec<_>)| Behaviour::of(name, &on);
-    by_function(observed).filter_map(of_function).collect()
+    let mut all: Vec<_> = by_function(observed).filter_map(of_function).collect();
+    let scanning: Vec<_> = all
+        .iter()
+        .filter_map(|it| Some((it.name.clone(), it.scanned.clone()?.input)))
+        .collect();
+    all.retain(|it| {
+        !scanning
+            .iter()
+            .any(|(name, data)| it.is_part_of(name, data))
+    });
+    // What may have to be as it is comes last.
+    all.sort_by_key(|it| {
+        let way = it.scanned.as_ref().and_then(|scan| scan.way.as_ref());
+        matches!(way, Some(Way::Unknown(_)))
+    });
+    all
 }
 
 /// Whether some function may go through the same data in each of many calls: then what its calls
@@ -63,12 +80,18 @@ fn by_function(
 }
 
 impl Behaviour {
+    /// Whether it is how a function goes through the data that it is given.
+    fn is_part_of(&self, function: &str, data: &str) -> bool {
+        let own = self.scanned.as_ref();
+        ways::is_part_of(&self.name, function) && own.is_some_and(|it| ways::holds(&it.input, data))
+    }
+
     /// Given the calls on each input, the dearest last. None if nothing can be told.
     fn of(name: &str, on: &[(Sizes, Calls<'_>)]) -> Option<Self> {
         let mut metrics = searched(on);
-        let scanned = scans::scanned(on).map(|(input, counts)| {
+        let scanned = scans::scanned(on).map(|(scan, counts)| {
             metrics.extend(counts);
-            input
+            scan
         });
         let mut without = Vec::new();
         if let Some(needed) = inputs::needed(on)

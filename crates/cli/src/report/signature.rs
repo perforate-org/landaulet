@@ -4,6 +4,7 @@ use landaulet_core::number;
 
 use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::within::Within;
+use crate::measured::observed::{Data, Scan, Way};
 
 /// What is said of a [`Kind`] of signature, in all formats.
 pub(super) struct Words {
@@ -118,7 +119,15 @@ fn seen(signature: &Signature) -> String {
 /// What was found of a function called within the one measured.
 pub(super) fn within(within: &Within, signature: &Signature) -> Vec<String> {
     let mut lines = words(signature.kind).lines(signature);
+    let scan = scan_of(within, signature);
+    if let (Some(how), Some(advice)) = (scan.and_then(how), lines.get_mut(1)) {
+        *advice = how;
+    }
     if let Some(first) = lines.first_mut() {
+        if scan.is_some_and(|it| matches!(it.way, Some(Way::Unknown(_)))) {
+            let found = words(signature.kind).found;
+            *first = first.replacen(found, &found.to_lowercase(), 1);
+        }
         *first = format!("{}: {first}", within.function);
     }
     if signature.kind == Kind::Overlap && !within.without.is_empty() {
@@ -127,9 +136,69 @@ pub(super) fn within(within: &Within, signature: &Signature) -> Vec<String> {
             "told apart by what did not change the result: {without}"
         ));
     }
-    if signature.kind == Kind::Rescan {
-        let scanned = within.scanned.iter();
-        lines.extend(scanned.map(|input| format!("the same each time: {input}")));
-    }
+    lines.extend(scan.map(|scan| match scan.data {
+        Data::Same => format!("the same each time: {}", scan.input),
+        Data::Changing => format!("the same each time but for a little: {}", scan.input),
+    }));
     lines
+}
+
+/// What to do about something found of a function called within the one measured.
+pub(super) fn advice(within: &Within, signature: &Signature) -> String {
+    let how = scan_of(within, signature).and_then(how);
+    how.unwrap_or_else(|| words(signature.kind).advice.to_owned())
+}
+
+fn scan_of<'a>(within: &'a Within, signature: &Signature) -> Option<&'a Scan> {
+    let scanned = within.scanned.as_ref();
+    scanned.filter(|_| signature.kind == Kind::Rescan)
+}
+
+/// What the data could be kept as, in a word for other programs. None if that is not known.
+pub(super) const fn way_str(way: &Way) -> &'static str {
+    match way {
+        Way::Kept => "keep",
+        Way::Table(_) => "table",
+        Way::Sorted(_) => "sort",
+        Way::Ranges(_) => "ranges",
+        Way::Unknown(_) => "unknown",
+    }
+}
+
+/// The same for a person.
+pub(super) fn how(scan: &Scan) -> Option<String> {
+    let all = |by: &[String]| by.join(", ");
+    let how = match scan.way.as_ref()? {
+        Way::Kept => "only the data tells the calls apart: keep the result".to_owned(),
+        Way::Table(by) => format!(
+            "it only asks what is the same as {}: keep the elements in a hash table by that",
+            all(by)
+        ),
+        Way::Sorted(by) => format!(
+            "it only asks what comes before or after {}: sort the elements once and search by \
+             halves, with sums kept along if it adds them up",
+            all(by)
+        ),
+        Way::Ranges(by) => format!(
+            "it only asks for the places between {}: keep prefix sums, or a sparse table or a \
+             segment tree for the least or the most",
+            all(by)
+        ),
+        Way::Unknown(by) => format!(
+            "what it does with {} is more than to compare, so each call may need all of them: no \
+             better way is known here",
+            all(by)
+        ),
+    };
+    let is_kept = !matches!(scan.way, Some(Way::Unknown(_)));
+    let follows = if is_kept && scan.data == Data::Changing {
+        if matches!(scan.way, Some(Way::Kept)) {
+            ", brought up to date with what changes; a heap, if it wants the least or the most"
+        } else {
+            ", brought up to date with what changes"
+        }
+    } else {
+        ""
+    };
+    Some(how + follows)
 }

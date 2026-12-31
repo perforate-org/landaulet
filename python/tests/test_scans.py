@@ -33,7 +33,7 @@ class ScansTest(unittest.TestCase):
         found = []
         for number, _, given, _, _, passed in seen["calls"]:
             told = seen["functions"][number]
-            if "fixed" in told:
+            if "fixed" in told and ", for " not in told["name"]:
                 name = told["name"].rpartition(", ")[2]
                 found.append((name, told["inputs"], seen["held"].get(given[0], 1), passed))
         return found

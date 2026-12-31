@@ -71,7 +71,7 @@ def shares(numbers: list[int]) -> float:
 
 @cost("n^2")
 def without_doubles(numbers: list[int]) -> list[int]:
-    """What is gone through is another list whenever one is added."""
+    """What is gone through is the same list but for one that is added now and then."""
     kept: list[int] = []
     for number in numbers:
         if number not in kept:

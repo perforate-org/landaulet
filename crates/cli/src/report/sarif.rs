@@ -9,7 +9,7 @@ use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::{Finding, Part, Verdict};
 use crate::report::Checked;
-use crate::report::signature::words;
+use crate::report::signature::{advice, words};
 
 const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 const SARIF_VERSION: &str = "2.1.0";
@@ -158,10 +158,7 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
             collect_part(name, metric.metric.as_str(), part, results);
         }
     }
-    collect_signatures(name, name, &checked.signatures, results);
-    for within in &checked.within {
-        collect_signatures(name, &within.function, &within.signatures, results);
-    }
+    collect_signatures(name, checked, results);
     for limit in &checked.limits {
         collect_limit(name, limit, results);
     }
@@ -228,20 +225,32 @@ fn collect_part(name: &str, case: &str, part: &Part, results: &mut Vec<SarifResu
     }
 }
 
-/// `of` is the function that they were found of: `name`, or one called within it.
-fn collect_signatures(
+fn collect_signatures(name: &str, checked: &Checked, results: &mut Vec<SarifResult>) {
+    for signature in &checked.signatures {
+        let advice = words(signature.kind).advice;
+        collect_signature(name, name, signature, advice, results);
+    }
+    for within in &checked.within {
+        for signature in &within.signatures {
+            let advice = advice(within, signature);
+            collect_signature(name, &within.function, signature, &advice, results);
+        }
+    }
+}
+
+/// `of` is the function that it was found of: `name`, or one called within it.
+fn collect_signature(
     name: &str,
     of: &str,
-    signatures: &[Signature],
+    signature: &Signature,
+    advice: &str,
     results: &mut Vec<SarifResult>,
 ) {
-    for signature in signatures {
-        if let Growth::Faster(all, needed) = &signature.growth {
-            let words = words(signature.kind);
-            let growth = words.growth(&all.to_string(), &needed.to_string());
-            let text = format!("{of}: {growth}: {}", words.advice);
-            push_result(results, words.rule, "note", name, text);
-        }
+    if let Growth::Faster(all, needed) = &signature.growth {
+        let words = words(signature.kind);
+        let growth = words.growth(&all.to_string(), &needed.to_string());
+        let text = format!("{of}: {growth}: {advice}");
+        push_result(results, words.rule, "note", name, text);
     }
 }
 

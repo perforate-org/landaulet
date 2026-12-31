@@ -329,32 +329,49 @@ To try: [`unsaid.py`](python/examples/unsaid.py), [`unsaid.rs`](crates/cli/examp
 
 ### Going through the same again
 
-What is seen from outside also tells which function goes through all of the same data in each of many
-calls. Nothing has to be written for it here either:
+What is seen from outside also tells what goes through all of the same data many times. Nothing has to
+be written for it here either:
 
 ```text
-search_each
-  rescan    among: GOES THROUGH THE SAME AGAIN: O(n²) elements read for O(n) elements held, gone through 384 times at n = 384
-            keep what one pass can tell: a hash table or sorted elements, if each looks for some; ...
-            the same each time: all
+ranks
+  rescan    _less: GOES THROUGH THE SAME AGAIN: O(n²) elements read for O(n) elements held, gone through 112 times at n = 112
+            it only asks what comes before or after than: sort the elements once and search by halves, with sums kept along if it adds them up
+            the same each time: numbers
 ```
 
-- The data is the same if it holds the same when each call starts. A list that something is added to
-  between the calls is another one each time.
+- The data may change a little from one time to the next, as a list does that something is added to: what
+  counts is how many of its elements were not there the time before.
 - That a call goes through all of it shows in what it costs: at least so much for each element, over the
   sizes measured. A binary search does not, nor does a look at one place.
-- It is told only of data of 32 elements or more, and only where the rest that a call is given is a
-  quarter of that at most: each product of a row and a column has to go through both. Nothing is
-  told of a function that calls itself, nor where fewer than five sizes of the data were measured.
-- Whether it can be saved is yours to judge: a call may need all of the data for what it computes, as
-  the value of a polynomial does.
-- In Python, `in`, `index`, `count`, `min`, `max`, `sum` and `sorted` on a list, a tuple or a deque of
-  numbers or texts are looked at as well, if what they are given is a variable, an attribute, an element
-  or a sum of such. In Rust, C++ and Go only functions are, that the compiler did not put into others.
-- It takes the length of the data, so nothing is told of what lies behind a pointer in C, nor of
-  WebAssembly.
+- It is told only of data of 32 elements or more, and only where all else that is new to a call, and what
+  is new in what it returns, is a quarter of that at most: each product of a row and a column has to go
+  through both, and a copy has to be written. Nothing is told of a function that calls itself, nor where
+  fewer than five sizes of the data were measured.
+- In Python, loops within a function are looked at like functions, and so is what goes through a list or
+  a text by itself: `in`, `index`, `count`, `find`, `remove`, `sort`, `min`, `max`, `sum` and `sorted`,
+  but not where that calls a function for each element, as `filter` does.
+- In Rust, C++ and Go only functions are, that the compiler did not put into others. It takes the length
+  of the data, so nothing is told of what lies behind a pointer in C, nor of WebAssembly.
 
-To try: [`scans.py`](python/examples/scans.py) and [`scans.rs`](crates/cli/examples/scans.rs).
+In Python the code also tells what is done with what differs from call to call, and by that how the data
+could be kept instead:
+
+| What each call does with it | What to keep |
+| --- | --- |
+| compares it for equality with something of each element | a hash table |
+| asks what comes before or after it | the elements in order |
+| asks for the places before or after it | prefix sums, a sparse table or a segment tree |
+| nothing: only the data tells the calls apart | the result, or a heap |
+| anything else | not known |
+
+The last ones come after the others and in small letters: `goes through the same again`. Each call may
+need all of the data for what it computes, as the value of a polynomial does, or there may be a way that
+is not known here. No rule tells which, so it is yours to judge. For the other languages nothing is told
+of how, only what could be.
+
+To try: [`rescans.py`](python/examples/rescans.py), [`scans.py`](python/examples/scans.py) and
+[`scans.rs`](crates/cli/examples/scans.rs). [`rescans.md`](crates/cli/tests/rescans.md) has how often it
+is right on small programs of which that is known.
 
 ### Searching in vain
 

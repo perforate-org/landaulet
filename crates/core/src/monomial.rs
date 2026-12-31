@@ -168,30 +168,24 @@ impl Monomial {
         self.0.get(name).copied().unwrap_or_default()
     }
 
-    /// Whether the sum of two terms grows at least as fast as this, though neither may do alone:
-    /// `n * m` is at most `n^2 + m^2`.
+    /// Whether a convex combination of `terms` grows at least as fast as this in every size, though
+    /// none may do alone: `n * m` is at most `n^2 + m^2`.
     ///
-    /// It does if a mean of the two does, `one^share * other^(1 - share)`, as the larger of two is at
-    /// least each of their means.
-    #[must_use]
-    pub(crate) fn is_within_both(&self, one: &Self, other: &Self) -> bool {
-        let sizes = self.0.iter().map(|(name, &term)| Growing {
-            term,
-            one: one.power_of(name),
-            other: other.power_of(name),
-        });
-        reaches(&sizes.collect::<Vec<_>>())
-    }
-
-    /// Whether a convex combination of `terms` grows at least as fast as this in every size.
-    ///
-    /// For at most two sizes (or two terms), pairwise checks are already complete; for three or
-    /// more sizes and terms, this falls back to linear programming over the convex hull.
+    /// Their sum does if a mean of two does, `one^share * other^(1 - share)`, as the larger of two is
+    /// at least each of their means. For at most two sizes (or two terms), pairwise checks are
+    /// already complete; for three or more sizes and terms, this falls back to linear programming
+    /// over the convex hull.
     #[must_use]
     pub(crate) fn is_within_sum(&self, terms: &[&Self]) -> bool {
+        // Only the sizes of this one matter, in which many terms may be the same.
+        let in_own_sizes = |term: &&Self| self.0.keys().map(|name| term.power_of(name)).collect();
+        let mut terms: Vec<Vec<Power>> = terms.iter().map(in_own_sizes).collect();
+        terms.sort_unstable();
+        terms.dedup();
         let mut pairs = terms
             .iter()
-            .flat_map(|one| terms.iter().map(move |other| (one, other)));
+            .enumerate()
+            .flat_map(|(at, one)| terms.iter().skip(at).map(move |other| (one, other)));
         if pairs.any(|(one, other)| self.is_within_both(one, other)) {
             return true;
         }
@@ -200,13 +194,21 @@ impl Monomial {
         }
         let dimensions: Vec<_> = self
             .0
-            .iter()
-            .map(|(name, &term)| Dimension {
+            .values()
+            .enumerate()
+            .map(|(at, &term)| Dimension {
                 term,
-                terms: terms.iter().map(|other| other.power_of(name)).collect(),
+                terms: terms.iter().filter_map(|it| it.get(at).copied()).collect(),
             })
             .collect();
         hull::reaches(&dimensions)
+    }
+
+    /// Whether a mean of two terms grows at least as fast, given their powers of its sizes.
+    fn is_within_both(&self, one: &[Power], other: &[Power]) -> bool {
+        let powers = self.0.values().zip(one.iter().zip(other));
+        let sizes = powers.map(|(&term, (&one, &other))| Growing { term, one, other });
+        reaches(&sizes.collect::<Vec<_>>())
     }
 
     /// The term's value at the sizes given.

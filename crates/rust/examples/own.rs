@@ -56,7 +56,7 @@ fn main() -> ExitCode {
         some.clone(),
         terms,
     );
-    let order = Bench::new(Declared::new("Cost::order", "t^3"), some, |sizes| {
+    let order = Bench::new(Declared::new("Cost::order", "t^2"), some, |sizes| {
         terms(sizes).parse::<Formula>().unwrap()
     });
     Suite::default()

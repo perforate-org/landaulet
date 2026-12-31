@@ -2,6 +2,7 @@
 
 pub(crate) mod adversary;
 pub(crate) mod cargo;
+pub(crate) mod checkout;
 pub(crate) mod conformance;
 pub(crate) mod count;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

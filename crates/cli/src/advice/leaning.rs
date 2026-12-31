@@ -10,7 +10,7 @@ mod charges;
 mod contracts;
 mod sizing;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use landaulet_core::{Case, Declaration, Order, Point, Sizes};
 use landaulet_protocol::Function;
@@ -80,6 +80,13 @@ pub(crate) enum Slack {
     Here,
 }
 
+/// What was found of the calls that a function makes.
+pub(crate) struct Calls {
+    pub(crate) leanings: Vec<Leaning>,
+    /// The declared functions that its code leads to. None if its code was not looked into.
+    pub(crate) lead_to: Option<BTreeSet<String>>,
+}
+
 /// A function with what it declares and what was measured of it.
 pub(crate) struct Subject<'a> {
     pub(crate) function: &'a Function,
@@ -87,13 +94,13 @@ pub(crate) struct Subject<'a> {
     pub(crate) measured: &'a Measured,
 }
 
-/// What each of the functions leans on, given all that the driver declares.
+/// What the calls of each of the functions come to, given all that the driver declares.
 pub(crate) fn all(
     counting: &Counting<'_>,
     known: &Known,
     declared: &[&Function],
     subjects: &[Subject<'_>],
-) -> Result<Vec<Vec<Leaning>>, Failure> {
+) -> Result<Vec<Calls>, Failure> {
     let contracts = Contracts::new(counting, known, declared)?;
     let measured = subjects.iter();
     let measured = measured.map(|it| (it.function.name(), it.measured.average.as_slice()));
@@ -103,7 +110,18 @@ pub(crate) fn all(
         contracts,
         measured: measured.collect(),
     };
-    subjects.iter().map(|it| looking.of(it)).collect()
+    let calls = |subject: &Subject<'_>| {
+        let name = subject.function.name();
+        let to = || {
+            let reached = looking.contracts.reached_from(name);
+            reached.into_keys().map(str::to_owned).collect()
+        };
+        Ok(Calls {
+            leanings: looking.of(subject)?,
+            lead_to: looking.contracts.is_known(name).then(to),
+        })
+    };
+    subjects.iter().map(calls).collect()
 }
 
 /// What was seen on each input, if anything was.

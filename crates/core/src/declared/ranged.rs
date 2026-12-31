@@ -201,6 +201,14 @@ impl Ranged {
         part.unwrap_or(self.before.len())
     }
 
+    /// The parts that have inputs of any size, however large.
+    pub fn large(&self) -> impl Iterator<Item = usize> {
+        let endless = |when: &When| when.end().is_none();
+        let before = self.before.iter().enumerate();
+        let before = before.filter_map(move |(at, (when, _))| endless(when).then_some(at));
+        before.chain([self.before.len()])
+    }
+
     /// The remainders that all the inputs of a part have in common, none if it has inputs of every
     /// remainder.
     #[must_use]

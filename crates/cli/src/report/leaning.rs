@@ -4,12 +4,13 @@ use landaulet_core::{Case, Order, number};
 use serde::{Deserialize, Serialize};
 
 use crate::advice::leaning::{Leaning, On, Slack, Unsettled};
+use crate::finding::versions::Kind;
 
 /// It as other programs, and the report made of what they are given, read it.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Told {
     pub(super) callee: String,
-    verdict: Verdict,
+    verdict: Kind,
     /// What the function declares.
     declared: String,
     /// The orders that it may have by what the function called declares.
@@ -21,16 +22,6 @@ pub(super) struct Told {
     /// The same in words.
     pub(super) found: String,
     pub(super) advice: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Verdict {
-    /// The calls cost less than is declared for them.
-    Unpromised,
-    /// No input measured makes the call.
-    Unmeasured,
-    Unclear,
 }
 
 impl Told {
@@ -71,7 +62,7 @@ impl Told {
                         "{callee} costs less on what it is given here than on its own inputs: declare there what that depends on, or {orders} here"
                     ),
                 };
-                told(Verdict::Unpromised, comes_to, &[], found, advice)
+                told(Kind::Unpromised, comes_to, &[], found, advice)
             }
             On::Unsettled { case, calls, why } => {
                 let found = format!(
@@ -85,7 +76,7 @@ impl Told {
                     ),
                     Unsettled::Formula => "measure it at more sizes".to_owned(),
                 };
-                told(Verdict::Unclear, &[], &[], found, advice)
+                told(Kind::Unclear, &[], &[], found, advice)
             }
             On::Absence { comes_to, way } => {
                 let found = format!(
@@ -96,7 +87,7 @@ impl Told {
                     way.join(", ")
                 );
                 let comes_to = std::slice::from_ref(comes_to);
-                told(Verdict::Unmeasured, comes_to, way, found, advice)
+                told(Kind::Unmeasured, comes_to, way, found, advice)
             }
         }
     }

@@ -1,6 +1,6 @@
 //! The search for the plan whose input costs the most.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use landaulet_protocol::Given;
 
@@ -112,13 +112,18 @@ impl<'a, F: Fn(&[Given]) -> Result<Vec<Option<f64>>, Failure>> Search<'a, F> {
         plans.into_iter()
     }
 
-    /// The dearest that are like the usual inputs, and the dearest of all.
+    /// The dearest that are like the usual inputs, and the dearest of all. Beside each stands the
+    /// dearest of those that are only sorted: what it costs may be easier to make out.
     pub(super) fn bests(&mut self, usual: f64) -> Result<Vec<Plan>, Failure> {
         let mut plans = Vec::new();
         for kind in [Kind::Like, Kind::Any] {
             plans.extend(self.best(kind, usual)?);
+            let mut sorted = self.dearest(kind).filter(|(plan, _)| plan.is_sorted());
+            let sorted = sorted.next().filter(|(_, cost)| *cost > usual * DEARER);
+            plans.extend(sorted.map(|(plan, _)| plan.clone()));
         }
-        plans.dedup();
+        let mut seen = BTreeSet::new();
+        plans.retain(|plan| seen.insert(plan.clone()));
         Ok(plans)
     }
 

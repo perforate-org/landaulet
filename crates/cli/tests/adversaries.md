@@ -11,7 +11,7 @@ never do: that is a warning. `not settled` is what the measurements do not tell 
 `cargo test -p landaulet-cli --test adversaries` searches again and fails if a table is no longer what
 comes out.
 
-## What it was made for
+## Python: what it was made for
 
 The programs are in [`adversaries.py`](../../../python/examples/adversaries.py).
 
@@ -36,7 +36,7 @@ The programs are in [`adversaries.py`](../../../python/examples/adversaries.py).
 | `best_sum` | no | nothing | right |
 | `search_by_halves` | no | nothing | right |
 
-## What it was not made for
+## Python: what it was not made for
 
 Those in [`adversaries_more.py`](../../../python/examples/adversaries_more.py) were written when the
 search was done. The first time, 4 of the 7 that can be beaten were found, `join_all` was not settled,
@@ -63,3 +63,46 @@ declaration then, and does not count. Values close to each other were added to t
 
 `wrap` is slow only where all points lie around a circle: two sequences have to fit each other, and no
 step of the search does that.
+
+## Rust: what it was made for
+
+The programs are in [`adversaries.rs`](../../rust/examples/adversaries.rs).
+
+| Program | Costs more on some | Found | |
+| --- | --- | --- | --- |
+| `quicksort_by_the_first` | yes | O(n²) | right |
+| `quicksort_by_the_middle` | yes | O(n²) | right |
+| `quicksort_of_floats` | yes | O(n²) | right |
+| `tree_insert` | yes | O(n²) | right |
+| `count_different` | yes | O(n²), on unusual values | right |
+| `longest_palindrome` | yes | O(n²) | right |
+| `overlaps` | yes | O(n²) | right |
+| `insertion_sort` | no | nothing | right |
+| `heap_sort` | no | nothing | right |
+| `sort` | no | not settled | unsettled |
+| `next_greater` | no | nothing | right |
+| `best_sum` | no | nothing | right |
+
+## Rust: what it was not made for
+
+Those in [`adversaries_more.rs`](../../rust/examples/adversaries_more.rs) were written when the search
+was done, and nothing was added to it for them.
+
+| Program | Costs more on some | Found | |
+| --- | --- | --- | --- |
+| `queue` | yes | O(n²) | right |
+| `select` | yes | O(n²) | right |
+| `chained` | yes | nothing | WRONG |
+| `runs` | yes | O(n²) | right |
+| `bubble_sort` | yes | O(n²) | right |
+| `colder_before` | yes | O(n²) | right |
+| `best_points` | yes | not settled | unsettled |
+| `merge_sort` | no | nothing | right |
+| `most_water` | no | nothing | right |
+| `radix_sort` | no | nothing | right |
+| `letters` | no | nothing | right |
+| `heap` | no | nothing | right |
+
+`chained` is slow where the bytes of all words add up to the same, which no recipe sees to. For
+`best_points` an input is found that costs 45 times as much as the usual one, but no formula follows it
+closely enough to say how the cost grows.

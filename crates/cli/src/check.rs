@@ -128,14 +128,10 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
 
 /// Fails if a search is asked for that the driver cannot take part in.
 fn can_search(measure: &Measure, counting: &Counting<'_>) -> Result<(), Failure> {
-    if measure.inputs == Inputs::Own || counting.can_vary() {
-        return Ok(());
+    match measure.inputs {
+        Inputs::Own => Ok(()),
+        Inputs::Searched => Ok(counting.can_vary()?),
     }
-    Err(
-        "`--search` needs a driver that can put other values into its inputs, as one in Python \
-         3.12 or later"
-            .into(),
-    )
 }
 
 /// What the calls that a function makes show.

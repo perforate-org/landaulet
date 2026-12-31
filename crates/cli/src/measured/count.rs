@@ -19,7 +19,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use landaulet_core::{Case, Metric, Point, Sizes};
-use landaulet_protocol::{Counted, Description, Function, Given, Part, Run};
+use landaulet_protocol::{Counted, Description, Function, Instead, Part, Run};
 use serde::de::DeserializeOwned;
 
 use crate::Failure;
@@ -31,6 +31,7 @@ use trace::Trace;
 pub(crate) use events::Metrics;
 pub(crate) use past::Before;
 pub(crate) use varied::By;
+use varied::Variation;
 
 /// Has the C library copy and fill memory with the same instructions whatever the length and the
 /// machine's caches. Left to itself it changes to `rep movsb` at some length, each byte of which
@@ -98,8 +99,8 @@ pub(crate) struct Counting<'a> {
     metrics: Metrics,
     /// What the driver observes calls with, if it can.
     observer: Option<String>,
-    /// What the driver reads its inputs with, if it can put others in their place.
-    giver: Option<String>,
+    /// How to put other values into the inputs, if there is a way.
+    varying: Variation<'a>,
     /// The program, if its functions can be looked at from outside.
     program: Option<Program>,
     /// The runs counted: sums of calls in a row all start from the same.
@@ -193,7 +194,7 @@ impl<'a> Counting<'a> {
     /// Readies counting the runs of a driver.
     pub(crate) fn new(
         driver: &'a Driver,
-        description: &Description,
+        description: &'a Description,
         manner: Manner,
     ) -> Result<Self, Failure> {
         let Manner {
@@ -239,7 +240,7 @@ impl<'a> Counting<'a> {
             batch_marker,
             metrics,
             observer: description.observer().map(str::to_owned),
-            giver: description.giver().map(str::to_owned),
+            varying: Variation::of(description, backend, isolation),
             program: Program::open(&driver.program, &driver.arguments),
             counted: Mutex::default(),
         })
@@ -492,6 +493,7 @@ fn at_once<T: Sync, R: Send>(
 
 /// Two numbers of rounds of a function on an input. What the runs differ by is what the rounds from
 /// the one to the other cost.
+#[derive(Clone)]
 struct Runs {
     /// The one with more rounds, calling the function.
     longer: Run,
@@ -515,10 +517,10 @@ impl Runs {
     }
 
     /// One call on an input in which the sequences given took the place of its own.
-    fn once(function: &Function, sizes: &Sizes, given: Option<&Given>) -> Self {
+    fn once(function: &Function, sizes: &Sizes, instead: Option<Instead>) -> Self {
         let longer = Run::new(function.name(), Case::Average, Part::Work, 2, sizes.clone());
         Self {
-            longer: longer.with(given.cloned()),
+            longer: longer.with(instead),
             from: 1,
         }
     }
@@ -577,7 +579,7 @@ impl Counting<'_> {
 
     /// What each of the runs costs, though any may have been counted before.
     fn count_each(&self, runs: &[&Runs]) -> Result<Vec<f64>, String> {
-        if let Some(marker) = self.batch_marker.as_deref() {
+        if let Some(marker) = self.varying.batch_marker() {
             self.prefetch(marker, runs)?;
         }
         at_once(runs, |runs| self.count_all(runs))

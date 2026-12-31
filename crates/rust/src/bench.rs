@@ -7,6 +7,7 @@ use landaulet_core::Case;
 use landaulet_protocol::{Function, Part, Row};
 
 use crate::declared::Declared;
+use crate::instead::put;
 use crate::points::{Points, Sizes};
 use crate::states::forget_states;
 
@@ -134,6 +135,7 @@ impl<I, R, F: Fn(&mut I) -> R> Task<I, F> {
     fn rounds(&self, input: &mut I, run: &landaulet_protocol::Run) {
         for _ in 0..run.rounds() {
             (self.bench.fresh)(input);
+            put(input, run);
             forget_states();
             match run.part() {
                 Part::Fresh => {

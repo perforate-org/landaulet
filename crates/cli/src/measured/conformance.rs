@@ -5,7 +5,7 @@ use std::io::Write;
 use std::process::Stdio;
 
 use landaulet_core::{Case, Sizes};
-use landaulet_protocol::{Counted, Description, Function, Given, Part, Run};
+use landaulet_protocol::{Counted, Description, Function, Given, Instead, Part, Run, Varying};
 use serde::de::DeserializeOwned;
 
 use crate::measured::count::Driver;
@@ -263,7 +263,7 @@ fn check_observe(driver: &Driver, description: &Description) -> Check {
 
 /// Whether the driver tells what a function is given, and runs with the same put in its place.
 fn check_given(driver: &Driver, description: &Description) -> Check {
-    let Some(giver) = description.giver() else {
+    let Some(Varying::Giver(giver)) = description.varying() else {
         return Check::skipped("given", "driver does not advertise giver");
     };
     let Some((function, point)) = first_function_and_point(description) else {
@@ -275,7 +275,10 @@ fn check_given(driver: &Driver, description: &Description) -> Check {
         Err(error) => return Check::failed("given", error),
     };
     let count = given.len();
-    match driver.count_each(&[run.with(Some(given))]).as_deref() {
+    match driver
+        .count_each(&[run.with(Some(Instead::Values(given)))])
+        .as_deref()
+    {
         Ok([Some(_)]) => Check::ok("given", format!("giver={giver}, {count} sequence(s)")),
         Ok(_) => Check::failed("given", "`counts` fails with the driver's own values"),
         Err(error) => Check::failed("given", error.clone()),

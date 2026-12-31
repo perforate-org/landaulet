@@ -87,12 +87,12 @@ pub(crate) fn seek(
     };
     // The driver counts far faster than Valgrind, though not all: so it leads the way, and what it
     // comes to is weighed in the end.
-    let mut search = Search::new(&usual, &probe.given, |inputs| costs(By::Driver, inputs));
+    let mut search = Search::new(&usual, &probe.given, |inputs| costs(By::Fastest, inputs));
     search.start([])?;
     search.go_on()?;
     let tried = search.count();
     let mut plans = search.bests(probe.steps)?;
-    if counting.counts_by() == By::Asked {
+    if counting.leads() {
         let mut search = Search::new(&usual, &probe.given, |inputs| costs(By::Asked, inputs));
         search.start(plans)?;
         plans = search.bests(probe.cost)?;
@@ -109,7 +109,7 @@ fn own(counting: &Counting<'_>, function: &Function, sizes: &[Sizes]) -> Result<
     let givens = counting.given(function, sizes)?;
     let inputs: Vec<_> = sizes.iter().map(|sizes| (sizes, None)).collect();
     let costs = counting.costs_with(By::Asked, function, &inputs)?;
-    let steps = counting.costs_with(By::Driver, function, &inputs)?;
+    let steps = counting.costs_with(By::Fastest, function, &inputs)?;
     let all = sizes.iter().zip(givens).zip(costs.into_iter().zip(steps));
     let own = all.filter_map(|((sizes, given), (cost, steps))| {
         Some(Own {

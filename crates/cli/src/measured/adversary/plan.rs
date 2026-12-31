@@ -88,6 +88,11 @@ impl Plan {
         self.0.iter().map(|(name, recipe)| (name.as_str(), recipe))
     }
 
+    /// Whether no sequence is rearranged once it is sorted.
+    pub(super) fn is_sorted(&self) -> bool {
+        self.0.values().all(|recipe| recipe.steps.is_empty())
+    }
+
     /// How much there is to say about it.
     pub(super) fn length(&self) -> usize {
         self.0.values().map(Recipe::length).sum()

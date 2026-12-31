@@ -68,17 +68,27 @@ pub(super) struct Told {
     pub(super) types: Types,
 }
 
+/// Which functions to tell of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Whose {
+    /// But for those of the standard library and of landaulet's driver.
+    Own,
+    /// Those of the driver too.
+    Driver,
+}
+
 struct Reader<'a> {
+    whose: Whose,
     entries: &'a Entries<'a>,
     layouts: Layouts<'a>,
 }
 
-/// The functions that start at the addresses, but for those of the standard library and of
-/// landaulet's driver. None if the program does not say.
-pub(super) fn read(program: &[u8], starts: &BTreeSet<u64>) -> Option<Told> {
+/// The functions that start at the addresses. None if the program does not say.
+pub(super) fn read(program: &[u8], starts: &BTreeSet<u64>, whose: Whose) -> Option<Told> {
     let sections = Sections::read(program)?;
     let entries = Entries::read(&sections)?;
     let mut reader = Reader {
+        whose,
         entries: &entries,
         layouts: Layouts::new(&entries),
     };
@@ -96,7 +106,7 @@ impl Reader<'_> {
         let (declared, _) = origins.last()?;
         let path = self.entries.path(*declared)?;
         let language = self.entries.language(at.0)?;
-        if library::is_library(language, &path) {
+        if self.whose == Whose::Own && library::is_library(language, &path) {
             return None;
         }
         let words = path

@@ -2,7 +2,7 @@
 
 use landaulet_core::{Case, Sizes};
 
-use crate::given::Given;
+use crate::given::Instead;
 
 /// What stands before the sequences to put in place of the input's own.
 const WITH: &str = "with";
@@ -24,7 +24,7 @@ pub struct Run {
     part: Part,
     rounds: u32,
     sizes: Sizes,
-    given: Option<Given>,
+    instead: Option<Instead>,
 }
 
 /// The arguments of a run cannot be read.
@@ -45,15 +45,22 @@ impl Run {
             part,
             rounds,
             sizes,
-            given: None,
+            instead: None,
         }
     }
 
-    /// The run on an input in which these sequences took the place of its own, each time it was
-    /// readied. Only for a driver that has a [`giver`](crate::Description::giver).
+    /// The run on an input into which this is put each time it was readied: values for a driver that
+    /// has a [`Giver`](crate::Varying::Giver), and bytes for one that has a
+    /// [`Marker`](crate::Varying::Marker).
     #[must_use]
-    pub fn with(self, given: Option<Given>) -> Self {
-        Self { given, ..self }
+    pub fn with(self, instead: Option<Instead>) -> Self {
+        Self { instead, ..self }
+    }
+
+    /// What is put into the input.
+    #[must_use]
+    pub fn instead(&self) -> Option<&Instead> {
+        self.instead.as_ref()
     }
 
     /// Another number of rounds on the same input.
@@ -121,9 +128,9 @@ impl Run {
             .sizes
             .iter()
             .map(|(name, size)| format!("{name}={size}"));
-        let given = self.given.iter();
-        let given = given.flat_map(|it| [WITH.to_owned(), serde_json::json!(it).to_string()]);
-        fixed.into_iter().chain(sizes).chain(given).collect()
+        let instead = self.instead.iter();
+        let instead = instead.flat_map(|it| [WITH.to_owned(), serde_json::json!(it).to_string()]);
+        fixed.into_iter().chain(sizes).chain(instead).collect()
     }
 
     /// The run that the arguments ask for.
@@ -170,7 +177,7 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::{Case, Part, Run, Sizes};
-    use crate::given::{Given, Values};
+    use crate::given::{Given, Instead, Values};
 
     #[test]
     fn a_run_reads_back() {
@@ -191,9 +198,12 @@ mod tests {
             ("xs".to_owned(), Values::Integers(vec![3, -1])),
             ("text".to_owned(), Values::Text("a = b".to_owned())),
         ]);
-        let sizes = Sizes::from_iter([("n", 2.0)]);
-        let run = Run::new("f", Case::Average, Part::Work, 1, sizes).with(Some(given));
-        assert_eq!(Run::from_args(&run.to_args()), Ok(run));
+        let patch = (vec![8, 0], vec![0, 255, 1, 2]);
+        for instead in [Instead::Values(given), Instead::Bytes(vec![patch])] {
+            let sizes = Sizes::from_iter([("n", 2.0)]);
+            let run = Run::new("f", Case::Average, Part::Work, 1, sizes).with(Some(instead));
+            assert_eq!(Run::from_args(&run.to_args()), Ok(run));
+        }
     }
 
     #[test]

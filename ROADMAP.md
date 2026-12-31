@@ -85,7 +85,7 @@ Exit criterion: regressions that trade fewer instructions for worse locality, me
 
 Goal: move from checking hand-written inputs to automatically discovering worst cases, structural optimization opportunities, and optimal thresholds.
 
-**Where it stands:** exponential growth, the first signatures, the check of where to switch and a search for worst cases in Python are there. That search in compiled languages and the check for timing leaks, which the exit criterion turns on too, are missing.
+**Where it stands:** exponential growth, the first signatures, the check of where to switch and a search for worst cases in Python and Rust are there. That search in other languages and the check for timing leaks, which the exit criterion turns on too, are missing.
 
 - **Richer growth models and parameters**
   - ✅ **Exponential and branching-factor models**: add exponential basis functions ($a \cdot b^n$) so `landaulet` can fit and track effective branching factors $b$ in search and backtracking algorithms, catching pruning regressions (e.g., $1.3^n \to 1.7^n$) deterministically in CI.
@@ -107,7 +107,7 @@ Goal: move from checking hand-written inputs to automatically discovering worst 
   - ⬜ **Domain packs and graph indexing**: split knowledge into core and domain packs (`db`, `text`, `geometry`, `numeric`, `streaming`, `coding` for ECC / erasure coding / repair-bandwidth bounds) plus user-defined extensions; keep human-editable source files as the source of truth, with [`lara-graph`](https://github.com/perforate-org/lara) (topology, labels, and fixed-width metrics plus a side table for variable-length text) as an optional zero-parse (`CowMemory`) index as the graph grows.
 - **Complexity fuzzing and constant-time security verification**
   - 🚧 Extend `crates/protocol` with structured input mutation hooks (integrating with `arbitrary` / `proptest` in Rust) and add an instruction-count-guided fuzzer. Given a bound such as `#[cost(n * log(n))]` or a pruned search bound, `landaulet` searches for and minimizes adversarial inputs (e.g., HashDoS, degenerate pivots, pruning-defeating inputs) that violate the declared order.\
-    _Status:_ `--search` does so in Python with nothing written for it: it looks for a recipe that makes hard inputs of any size, not for single inputs ([how](README.md#dearer-inputs-than-your-own)). Other languages are missing, and inputs whose parts have to fit each other.
+    _Status:_ `--search` does so in Python and Rust with nothing written for it: it looks for a recipe that makes hard inputs of any size, not for single inputs ([how](README.md#dearer-inputs-than-your-own)). Other languages are missing, and inputs whose parts have to fit each other.
   - ⬜ Invert the same fuzzer for **constant-time side-channel checks** (`constant_time: secret`): search for secret input pairs that differ by even a single instruction or memory-access trace to catch timing leaks in cryptographic and authentication code.
 - ✅ **$n_{1/2}$-driven hybrid threshold tuning**
   Measure competing implementations (e.g., linear scan vs. binary search) to compute their crossover size automatically on the target toolchain, and warn in CI when hard-coded crossover constants become stale.\

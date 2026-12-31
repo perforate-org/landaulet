@@ -134,6 +134,9 @@ faster than `n`.
   a wider range to tell them apart.
 - `1026 ≤ T(d) ≤ 1941, rising and falling` stands where no formula fits but the cost does not outgrow
   the order declared.
+- `GROWS FASTER` may stand where no formula fits, too: where a cost goes up and down from one size to
+  the next, all measurements together have to make faster growth a thousand times likelier than the
+  order declared. Where they do not, it is said that they do not tell.
 - `but dearer at single sizes` lists the sizes at which a call costs more than right before and after,
   as where a structure is full and moves. They are left out of the formula.
 - `the dearest single call` is that of many calls in a row.

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use landaulet_core::{
     Bound, Call, Case, Class, Cost, Declaration, Every, ExpandError, Explained, Fit, Formula, Mean,
-    Metric, MissingSize, Order, Piece, Point, Ranged, Sizes, TOLERANCE, explain, peaks,
+    Metric, MissingSize, Order, Piece, Point, Ranged, Sizes, TOLERANCE, explain, outgrows, peaks,
     pieces_with, split,
 };
 
@@ -399,12 +399,19 @@ fn verdict(
     if count > 0 && count == allowed.len() {
         return Ok(Verdict::Holds(declared));
     }
-    if count == 0 && allowed.len() > 0 {
+    // Over a part of the range, faster growth may be only how the cost steps up there: then all of the
+    // measurements tell, if they are enough.
+    let is_told = pieces.len() == 1 || !pieces.last().is_some_and(Piece::is_loose);
+    let is_faster = count == 0 && allowed.len() > 0;
+    if is_faster && (is_told || outgrows(points, &declared)?.is_none()) {
         return Ok(Verdict::Exceeds(declared));
     }
     // Too many terms or sizes to find the formula, yet not to check the one declared.
     if explained.is_some_and(|explained| explained.error() <= TOLERANCE) {
         return Ok(Verdict::Holds(declared));
+    }
+    if outgrows(points, &declared)? == Some(true) {
+        return Ok(Verdict::Exceeds(declared));
     }
     Ok(match Bound::find(points, &declared)? {
         Some(bound) => Verdict::Bounded(declared, bound),

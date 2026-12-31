@@ -40,6 +40,7 @@ pub use measured::next::{apart, beside, between};
 pub use measured::peak::peaks;
 pub use measured::piece::{Piece, pieces, pieces_with};
 pub use measured::point::{Point, varying};
+pub use measured::scatter::outgrows;
 pub use measured::split::split;
 pub use monomial::Monomial;
 pub use notation::number;

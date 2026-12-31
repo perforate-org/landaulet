@@ -1,8 +1,9 @@
 //! Cutting the range measured where the growth changes.
 
-use super::fit::{FEWEST_EQUAL, Fit, Shape, explore_with};
+use super::fit::{FEWEST_EQUAL, Fit, NEGLIGIBLE, Shape, explore_with};
 use super::line::Line;
 use super::point::{Point, varying};
+use super::scatter::is_scattered;
 use crate::monomial::Monomial;
 use crate::sizes::{MissingSize, Sizes};
 
@@ -46,6 +47,13 @@ impl Piece {
         self.shape.is_followed() && line.size(&self.from) <= low && high <= line.size(&self.to)
     }
 
+    /// Whether it is followed, but not closely.
+    #[must_use]
+    pub fn is_loose(&self) -> bool {
+        let closest = self.shape.closest();
+        self.shape.is_followed() && closest.is_some_and(|fit| fit.error() > NEGLIGIBLE)
+    }
+
     /// What the measurements in it say.
     #[must_use]
     pub fn shape(&self) -> &Shape {
@@ -56,6 +64,9 @@ impl Piece {
 /// [`explore`](super::fit::explore), but where no formula follows all the measurements and only
 /// one size differs, the range is cut where the growth changes, as where a structure changes how
 /// it stores its data.
+///
+/// Measurements that go up and down from one size to the next are not cut, since some formula follows
+/// a few of them by chance.
 ///
 /// It is cut into the fewest parts that leave the fewest measurements without a formula. The last
 /// part says how the cost grows for large inputs.
@@ -160,7 +171,7 @@ fn cut(points: &[Point], extra: &[Monomial]) -> Result<Vec<Piece>, MissingSize> 
     }
     // Fast path: one formula following all points is strictly optimal (`without == 0, pieces == 1`).
     let whole = explore_with(points, extra)?;
-    if whole.is_followed() {
+    if whole.is_followed() || is_scattered(points) {
         return Ok(piece(points, whole).into_iter().collect());
     }
     // The best cut of the first 0, 1, 2 ... measurements.

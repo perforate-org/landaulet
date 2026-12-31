@@ -8,5 +8,6 @@ pub(crate) mod next;
 pub(crate) mod peak;
 pub(crate) mod piece;
 pub(crate) mod point;
+pub(crate) mod scatter;
 pub(crate) mod solve;
 pub(crate) mod split;

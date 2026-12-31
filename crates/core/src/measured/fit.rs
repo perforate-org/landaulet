@@ -18,7 +18,7 @@ pub const TOLERANCE: f64 = 0.03;
 const NOISE: f64 = 0.001;
 
 /// A term that adds less than this share of the cost over the whole range is no growth.
-const NEGLIGIBLE: f64 = 0.01;
+pub(crate) const NEGLIGIBLE: f64 = 0.01;
 
 /// Fewer points than this let a formula with two terms fit anything.
 const FEWEST: usize = 5;
@@ -152,13 +152,11 @@ pub fn explore_with(points: &[Point], extra: &[Monomial]) -> Result<Shape, Missi
         }
     }
     add_exponential_fits(points, &mut seen, &mut fits)?;
-    // Noise that a formula follows better by chance is no growth.
-    if fixed.error <= TOLERANCE {
-        fits.push(fixed.clone());
-    }
+    // Noise that a formula follows a little better by chance is no growth.
+    fits.push(fixed);
     fits.sort_by(|a, b| a.error.total_cmp(&b.error));
     let Some(best) = fits.first().filter(|best| best.error <= TOLERANCE) else {
-        return Ok(Shape::Unfit(fits.into_iter().next().or(Some(fixed))));
+        return Ok(Shape::Unfit(fits.into_iter().next()));
     };
     let near = (best.error * 1.5).max(best.error + NOISE);
     fits.retain(|fit| fit.error <= near);

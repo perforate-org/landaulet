@@ -73,7 +73,16 @@ struct FunctionDoc {
     overlap: Option<SignatureDoc>,
     headroom: Option<SignatureDoc>,
     #[serde(default)]
+    within: Vec<WithinDoc>,
+    #[serde(default)]
     advice: Vec<AdviceDoc>,
+}
+
+#[derive(Deserialize)]
+struct WithinDoc {
+    function: String,
+    overlap: Option<SignatureDoc>,
+    headroom: Option<SignatureDoc>,
 }
 
 #[derive(Deserialize)]
@@ -222,8 +231,13 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         write_case(out, case, base_case);
     }
     write_limits(out, &function.limits);
-    write_signature(out, Kind::Overlap, function.overlap.as_ref());
-    write_signature(out, Kind::Headroom, function.headroom.as_ref());
+    write_signature(out, Kind::Overlap, None, function.overlap.as_ref());
+    write_signature(out, Kind::Headroom, None, function.headroom.as_ref());
+    for within in &function.within {
+        let name = Some(within.function.as_str());
+        write_signature(out, Kind::Overlap, name, within.overlap.as_ref());
+        write_signature(out, Kind::Headroom, name, within.headroom.as_ref());
+    }
     write_advice(out, &function.advice);
     out.push_str("</section>\n");
 }
@@ -337,7 +351,13 @@ fn write_limits(out: &mut String, limits: &[LimitDoc]) {
     out.push_str("  </tbody></table>\n");
 }
 
-fn write_signature(out: &mut String, kind: Kind, signature: Option<&SignatureDoc>) {
+/// `within` is the function that it is of, if not the one measured.
+fn write_signature(
+    out: &mut String,
+    kind: Kind,
+    within: Option<&str>,
+    signature: Option<&SignatureDoc>,
+) {
     let order = |metric: Metric| {
         let order = signature?.fields.get(metric.as_str())?.as_str()?;
         Some(format!("<code>{}</code>", escape(order)))
@@ -345,9 +365,10 @@ fn write_signature(out: &mut String, kind: Kind, signature: Option<&SignatureDoc
     if let [Some(all), Some(needed)] = kind.metrics().map(order) {
         let words = words(kind);
         let growth = words.growth(&all, &needed);
+        let of = within.map_or_else(String::new, |it| format!("<code>{}</code>: ", escape(it)));
         _ = writeln!(
             out,
-            "  <h3>{}</h3>\n  <p>{growth}: {}</p>",
+            "  <h3>{}</h3>\n  <p>{of}{growth}: {}</p>",
             words.title, words.advice
         );
     }

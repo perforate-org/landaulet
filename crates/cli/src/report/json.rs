@@ -9,6 +9,7 @@ use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::{Growth, Kind, Signature};
+use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
 use crate::report::Checked;
@@ -55,6 +56,8 @@ struct FunctionJson {
     overlap: Option<SignatureJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     headroom: Option<SignatureJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    within: Vec<WithinJson>,
     limits: Vec<LimitJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recurring: Option<RecurringJson>,
@@ -79,6 +82,19 @@ struct SignatureJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     times: Option<f64>,
     at: BTreeMap<String, f64>,
+}
+
+/// What was seen of a function called within the one measured.
+#[derive(Serialize)]
+struct WithinJson {
+    function: String,
+    /// The inputs that did not matter to its result, though they told states apart.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    without: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overlap: Option<SignatureJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headroom: Option<SignatureJson>,
 }
 
 #[derive(Serialize)]
@@ -247,8 +263,9 @@ fn function_json(checked: &Checked) -> FunctionJson {
         outcome: outcome_str(checked.outcome()),
         cases,
         metrics,
-        overlap: signature_json(checked, Kind::Overlap),
-        headroom: signature_json(checked, Kind::Headroom),
+        overlap: signature_json(&checked.signatures, Kind::Overlap),
+        headroom: signature_json(&checked.signatures, Kind::Headroom),
+        within: checked.within.iter().map(within_json).collect(),
         limits,
         recurring,
         advice,
@@ -264,9 +281,17 @@ fn metric_json(finding: &MetricFinding) -> MetricJson {
     }
 }
 
-fn signature_json(checked: &Checked, kind: Kind) -> Option<SignatureJson> {
-    let of_kind = |signature: &&Signature| signature.kind == kind;
-    let signature = checked.signatures.iter().find(of_kind)?;
+fn within_json(within: &Within) -> WithinJson {
+    WithinJson {
+        function: within.function.clone(),
+        without: within.without.clone(),
+        overlap: signature_json(&within.signatures, Kind::Overlap),
+        headroom: signature_json(&within.signatures, Kind::Headroom),
+    }
+}
+
+fn signature_json(signatures: &[Signature], kind: Kind) -> Option<SignatureJson> {
+    let signature = signatures.iter().find(|signature| signature.kind == kind)?;
     let mut orders = BTreeMap::new();
     let verdict = match &signature.growth {
         Growth::Faster(all, needed) => {

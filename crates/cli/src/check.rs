@@ -10,8 +10,10 @@ use crate::args::{File, Format, Measure};
 use crate::finding::Finding;
 use crate::finding::limits::Limit;
 use crate::finding::signature::{Kind, Signature};
+use crate::finding::within::Within;
 use crate::known::Known;
 use crate::measured::count::Backend;
+use crate::measured::observed::behaviours;
 use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
 use crate::report::Checked;
@@ -55,6 +57,12 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let metrics = known.find_metrics(declaration, &measured)?;
         let signatures = Signature::all(&metrics);
+        let mut within = Vec::new();
+        for behaviour in behaviours(&counting.observe(function)?) {
+            let metrics = known.fit_metrics(&behaviour.metrics)?;
+            let (name, without) = (behaviour.name, behaviour.without);
+            within.extend(Within::of(name, without, &metrics, &signatures));
+        }
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
         let advised = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
@@ -69,6 +77,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             findings,
             metrics,
             signatures,
+            within,
             recurring,
             limits,
             advised,

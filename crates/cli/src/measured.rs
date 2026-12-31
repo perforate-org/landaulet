@@ -3,7 +3,9 @@
 pub(crate) mod cargo;
 pub(crate) mod conformance;
 pub(crate) mod count;
+pub(crate) mod observed;
 pub(crate) mod row;
+mod seen;
 
 use std::collections::BTreeMap;
 

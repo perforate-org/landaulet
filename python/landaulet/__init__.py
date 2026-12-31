@@ -247,6 +247,13 @@ class Bench:
             payload["metrics"] = metrics
         return payload
 
+    def observe(self, case: str, part: str, sizes: Sizes) -> Mapping[str, Any]:
+        """The calls within one call of the function."""
+        arguments = self._build_input(case, sizes)
+        gc.disable()
+        target = self._target(part, arguments)
+        return observe(lambda: self.fresh(*arguments), lambda: target(*arguments))
+
 
 def _whole(size: float) -> float:
     return int(size) if float(size).is_integer() else size
@@ -287,7 +294,7 @@ class Suite:
             case _:
                 raise SystemExit(
                     "expected `run <function> <average|worst|amortized> <fresh|work> <rounds> "
-                    "[<size>=<value> ...]`, `count ...`, `batch`, or `describe`"
+                    "[<size>=<value> ...]`, `count ...`, `observe ...`, `batch`, or `describe`"
                 )
 
     def _run_batch(self, lines: Iterable[str]) -> None:
@@ -309,7 +316,7 @@ class Suite:
         if hasattr(os, "getsid"):
             described["batch_marker"] = "getsid"
         if (name := counter_name()) is not None:
-            described["counter"] = name
+            described["counter"] = described["observer"] = name
         return json.dumps(described)
 
     def answer(
@@ -325,6 +332,9 @@ class Suite:
             case ["count", *rest]:
                 bench, case, part, rounds, given = self._parse_run(["run", *rest])
                 return json.dumps(bench.count(case, part, rounds, given)) + "\n"
+            case ["observe", *rest]:
+                bench, case, part, _, given = self._parse_run(["run", *rest])
+                return json.dumps(bench.observe(case, part, given)) + "\n"
             case _:
                 bench, case, part, rounds, given = self._parse_run(arguments)
                 bench.run(case, part, rounds, given)
@@ -352,3 +362,4 @@ from landaulet.counter import (  # noqa: E402
     track_memory,
     useful,
 )
+from landaulet.observer import observe  # noqa: E402

@@ -275,6 +275,31 @@ fibonacci
 - [How often it is right](crates/cli/tests/signatures.md), next to a threshold on a single input.
 - This fails no check. Declare `calls: n^2` to have one fail when a key goes wrong.
 
+### Without saying anything
+
+Neither has to be said in Python 3.12 and later. `landaulet measure` runs each function once more on
+its inputs and looks from outside at what every call is given and returns, of the function and of those
+of your own that it calls:
+
+```text
+cut_with_a_wrong_key
+  overlap   _best: SOLVES THE SAME AGAIN: O(2^n) solutions for O(n) states, each state was solved 171 times at n = 11
+            keep the result of each state; if it is kept, the key it is kept under tells apart what is the same
+            told apart by what did not change the result: path, kept
+```
+
+- The state is all that a call is given, with the variables outside it that it uses. What never changed
+  the result on the inputs measured is left out and named: a wrong part of a key is among it. It may
+  still matter on others.
+- A call was in vain where it returned what one does within which all calls were in vain, as `False`,
+  or changed nothing if it returns nothing. In a search for the best, as a maximum, every call returns
+  something, so say there what is `useful`.
+- It is told only where something is found. A function whose result depends on more than can be seen,
+  as a clock or a file, is not told of, nor one with over 100,000 calls on an input.
+- What the function says itself with `state`, `node` and `useful` goes first.
+
+[`python/examples/unsaid.py`](python/examples/unsaid.py) has some to try.
+
 ### Searching in vain
 
 A search can say where a node begins and ends, first thing in each call, and where it found something:

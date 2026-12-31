@@ -2,12 +2,14 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read};
 
+use flate2::read::ZlibDecoder;
 use gimli::{
     AttributeValue, DebuggingInformationEntry, Dwarf, DwarfSections, EndianSlice, Expression,
     LittleEndian, Operation, Unit, UnitOffset, constants as dw,
 };
-use object::{Object, ObjectSection};
+use object::{CompressionFormat, Object, ObjectSection};
 
 pub(super) type Bytes<'a> = EndianSlice<'a, LittleEndian>;
 pub(super) type Entry<'a> = DebuggingInformationEntry<Bytes<'a>>;
@@ -36,11 +38,28 @@ pub(super) struct Sections<'a>(DwarfSections<Cow<'a, [u8]>>);
 impl<'a> Sections<'a> {
     pub(super) fn read(program: &'a [u8]) -> Option<Self> {
         let file = object::File::parse(program).ok()?;
-        let section = |id: gimli::SectionId| -> Result<Cow<'a, [u8]>, object::Error> {
+        let section = |id: gimli::SectionId| -> Result<Cow<'a, [u8]>, io::Error> {
             let section = file.section_by_name(id.name());
-            section.map_or_else(|| Ok(Cow::default()), |section| section.uncompressed_data())
+            section.map_or_else(|| Ok(Cow::default()), |section| unpacked(&section))
         };
         Some(Self(DwarfSections::load(section).ok()?))
+    }
+}
+
+/// What a section holds. Go packs its debug information.
+fn unpacked<'a>(section: &object::Section<'a, '_>) -> Result<Cow<'a, [u8]>, io::Error> {
+    let packed = section.compressed_data().map_err(io::Error::other)?;
+    match packed.format {
+        CompressionFormat::None => Ok(Cow::Borrowed(packed.data)),
+        CompressionFormat::Zlib => {
+            let mut whole = Vec::new();
+            let mut rest = ZlibDecoder::new(packed.data).take(packed.uncompressed_size);
+            rest.read_to_end(&mut whole)?;
+            Ok(Cow::Owned(whole))
+        }
+        CompressionFormat::Unknown | CompressionFormat::Zstandard | _ => {
+            Err(io::ErrorKind::Unsupported.into())
+        }
     }
 }
 

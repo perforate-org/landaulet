@@ -6,6 +6,7 @@ mod json;
 mod sarif;
 mod signature;
 mod svg;
+mod switch;
 
 use std::fmt::Write as _;
 
@@ -25,6 +26,7 @@ use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::measured::row::again::Pace;
 use crate::measured::row::{Dearest, Found};
 use crate::outcome::Outcome;
+use crate::report::switch::Told;
 
 /// Everything measured and checked for one function.
 pub(crate) struct Checked {
@@ -140,6 +142,14 @@ pub(crate) fn checked(item: &Checked) -> String {
     write(&mut out, "solves", &Vec::from_iter(problem));
     let faster: Vec<_> = item.advised.faster.iter().flat_map(faster).collect();
     write(&mut out, "faster", &faster);
+    let switches = item.advised.switches.iter();
+    write(
+        &mut out,
+        "switch",
+        &switches
+            .flat_map(|it| Told::of(it).lines())
+            .collect::<Vec<_>>(),
+    );
     let kept = item.advised.kept.iter();
     let kept = kept.map(|it| format!("{} on purpose: {}", it.callee(), it.reason()));
     let stale = item.advised.stale.iter().map(Kept::callee);

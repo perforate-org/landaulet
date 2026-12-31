@@ -17,6 +17,8 @@ enum Reach {
 pub struct End {
     size: String,
     bound: f64,
+    /// The constant that the bound is, if it is one.
+    constant: Option<String>,
     reach: Reach,
 }
 
@@ -28,9 +30,11 @@ impl End {
             (false, true) => Reach::Excluded,
             (false, false) => return Err(from.expected("`<=`, `<` or `%`")),
         };
+        let (text, bound) = from.text_of(Reader::number)?;
         Ok(Self {
             size: size.to_owned(),
-            bound: from.number()?,
+            bound,
+            constant: is_constant(text).then(|| text.to_owned()),
             reach,
         })
     }
@@ -39,6 +43,21 @@ impl End {
     #[must_use]
     pub fn size(&self) -> &str {
         &self.size
+    }
+
+    /// The constant of the program that says where, if one does.
+    #[must_use]
+    pub fn constant(&self) -> Option<&str> {
+        self.constant.as_deref()
+    }
+
+    /// What the bound has to be for a whole number to be the largest within the part.
+    #[must_use]
+    pub fn bound_after(&self, last: f64) -> f64 {
+        match self.reach {
+            Reach::Included => last,
+            Reach::Excluded => last + 1.0,
+        }
     }
 
     /// The largest whole number within the part, and the one after it.

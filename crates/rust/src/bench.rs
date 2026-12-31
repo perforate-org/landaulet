@@ -155,6 +155,8 @@ impl<I, R, F: Fn(&mut I) -> R> Runner for Task<I, F> {
 
     fn go_batch(&self, run: &landaulet_protocol::Run) {
         let mut input = black_box(self.build(run));
+        // The first time in a process readies more, which is no part of the first run.
+        forget_states();
         landaulet_batch_boundary(0);
         self.rounds(&mut input, run);
         landaulet_batch_boundary(1);

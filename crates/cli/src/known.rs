@@ -1,5 +1,6 @@
 //! What functions are known to cost, and what that says of the ones that call them.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use landaulet_core::{
@@ -229,11 +230,30 @@ impl Known {
         formula.called_at(sizes, |call, given| self.called_on(call, case, given))
     }
 
-    /// What a call costs on an input of the sizes that it is given.
-    fn called_on(&self, call: &Call, case: Case, given: &[f64]) -> Result<f64, MissingSize> {
+    /// The same, if they were all measured on inputs as small and as large as those that they are
+    /// given.
+    pub(crate) fn measured_at(&self, formula: &Formula, case: Case, sizes: &Sizes) -> Option<f64> {
+        let reaches = Cell::new(true);
+        let cost = formula.called_at(sizes, |call, given| {
+            let entry = self.costs.get(call.name());
+            let named = self.given(call, given);
+            let within = entry.is_some_and(|entry| entry.reaches(self.charged(call, case), &named));
+            reaches.set(reaches.get() && within);
+            self.called_on(call, case, given)
+        });
+        cost.ok().filter(|_| reaches.get())
+    }
+
+    /// What a call is given, by the names that the function called has for it.
+    fn given(&self, call: &Call, given: &[f64]) -> Sizes {
         let callee = self.declarations.get(call.name());
         let names = callee.map_or(&[][..], Declaration::sizes);
-        let given: Sizes = names.iter().cloned().zip(given.iter().copied()).collect();
+        names.iter().cloned().zip(given.iter().copied()).collect()
+    }
+
+    /// What a call costs on an input of the sizes that it is given.
+    fn called_on(&self, call: &Call, case: Case, given: &[f64]) -> Result<f64, MissingSize> {
+        let given = self.given(call, given);
         let entry = self.costs.get(call.name());
         let case = self.charged(call, case);
         let near = entry.and_then(|entry| entry.at(case, &given)?.eval(&given).ok());

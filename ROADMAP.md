@@ -32,7 +32,7 @@ Goal: make `landaulet` fast enough and easy enough for external projects to adop
   - ✅ Make `landaulet` (`crates/rust`) `#![no_std]` under `default-features = false`—keeping `#[cost(...)]` and metadata pure `core` while gating the driver runtime (`Suite`, `Bench`, `serde_json`) behind `std`—so `no_std`, embedded, and Wasm libraries can annotate functions directly (with optional `no_std + alloc` for `crates/core` and `crates/protocol` later).\
     _Status:_ `crates/core` and `crates/protocol`, which were optional, still need `std`.
   - 🚧 Add machine-readable JSON and SARIF output for pull-request annotations and external tooling, plus a self-contained HTML/SVG report (`landaulet report`) plotting fit curves, residuals, $n_{1/2}$, crossover points, bottleneck regimes, and PR diffs.\
-    _Status:_ JSON, SARIF and the HTML report with fit curves, errors, $n_{1/2}$ and the difference from a baseline are there. Crossover points and bottleneck regimes are missing.
+    _Status:_ JSON, SARIF and the HTML report with fit curves, errors, $n_{1/2}$ and the difference from a baseline are there. Crossover points are told in words but not drawn. Bottleneck regimes are missing.
   - ✅ Provide thin adapters so existing `criterion`, `gungraun`, or `pytest` input generators can be reused without rewriting drivers from scratch.
 
 Exit criterion: an external Rust or Python repository can add `landaulet` to CI with minimal boilerplate and get fast, incremental complexity checks on pull requests.
@@ -85,7 +85,7 @@ Exit criterion: regressions that trade fewer instructions for worse locality, me
 
 Goal: move from checking hand-written inputs to automatically discovering worst cases, structural optimization opportunities, and optimal thresholds.
 
-**Where it stands:** exponential growth and the first signatures are there. The search for worst cases, which the exit criterion turns on, is not begun.
+**Where it stands:** exponential growth, the first signatures and the check of where to switch are there. The search for worst cases, which the exit criterion turns on, is not begun.
 
 - **Richer growth models and parameters**
   - ✅ **Exponential and branching-factor models**: add exponential basis functions ($a \cdot b^n$) so `landaulet` can fit and track effective branching factors $b$ in search and backtracking algorithms, catching pruning regressions (e.g., $1.3^n \to 1.7^n$) deterministically in CI.
@@ -108,9 +108,9 @@ Goal: move from checking hand-written inputs to automatically discovering worst 
 - **Complexity fuzzing and constant-time security verification**
   - ⬜ Extend `crates/protocol` with structured input mutation hooks (integrating with `arbitrary` / `proptest` in Rust) and add an instruction-count-guided fuzzer. Given a bound such as `#[cost(n * log(n))]` or a pruned search bound, `landaulet` searches for and minimizes adversarial inputs (e.g., HashDoS, degenerate pivots, pruning-defeating inputs) that violate the declared order.
   - ⬜ Invert the same fuzzer for **constant-time side-channel checks** (`constant_time: secret`): search for secret input pairs that differ by even a single instruction or memory-access trace to catch timing leaks in cryptographic and authentication code.
-- ⬜ **$n_{1/2}$-driven hybrid threshold tuning**
+- ✅ **$n_{1/2}$-driven hybrid threshold tuning**
   Measure competing implementations (e.g., linear scan vs. binary search) to compute their crossover size automatically on the target toolchain, and warn in CI when hard-coded crossover constants become stale.\
-  _Status:_ $n_{1/2}$ itself is measured, but no two implementations are set against each other.
+  _Status:_ found with nothing written, from the cost before and after a function goes another way ([how](README.md#switching-at-the-wrong-size)). Where both ways are declared and measured by themselves, the size at which they cross is computed from both. It is by instructions alone, and two functions that no third one chooses between are not compared.
 
 Exit criterion: developers no longer have to anticipate every `worst:` case or name every algorithmic pattern by hand; `landaulet` surfaces reproducible counterexamples (including complexity DoS and timing leaks) and evidence-backed structural suggestions.
 

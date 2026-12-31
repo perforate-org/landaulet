@@ -203,7 +203,8 @@ If you chose the call on purpose, write why, and the line becomes your reason:
 Only that function is left out: other calls in the same formula are still looked at. Once nothing
 faster is known for it, landaulet says that the `keep` can go.
 
-`keep(convex_hull): "..."` does the same for a problem.
+`keep(convex_hull): "..."` does the same for a problem, and `keep(SCAN_MAX): "..."` for a constant that says
+[where to switch](#switching-at-the-wrong-size).
 
 What it knows of calls is in [`rust.json`](crates/cli/advice/rust.json), for Rust's standard library
 so far. The problems are the same in every language.
@@ -372,6 +373,53 @@ of how, only what could be.
 To try: [`rescans.py`](python/examples/rescans.py), [`scans.py`](python/examples/scans.py) and
 [`scans.rs`](crates/cli/examples/scans.rs). [`rescans.md`](crates/cli/tests/rescans.md) has how often it
 is right on small programs of which that is known.
+
+### Switching at the wrong size
+
+Many a function goes one way for small inputs and another for large ones, as where it looks at each of a
+few elements but halves many. Which size is best to switch at depends on the compiler, the processor and
+the code of both, so a constant chosen once grows old. `landaulet measure` tells of that too, with nothing
+written for it:
+
+```text
+switches_at_20
+  switch    SWITCHES TOO LATE: goes another way after n = 20, and n = 21 then costs less than all from n = 9 on, 54% less than n = 20
+            switch after n = 8, or below, if a smaller input can go the second way too, by the instructions alone
+twice_from_17_by_marks
+  switch    SWITCHES TOO EARLY: goes another way after n = 16, though the first, if it goes on as measured, costs less up to n = 33, 74% less at n = 17
+            switch after n = 33, if a larger input can go the first way too, by the instructions alone
+```
+
+- Too late: a larger input costs less than a smaller one. The smaller could have gone the second way, for no
+  more than the larger does. Nothing is assumed of how that way goes on below, so the best size may be
+  smaller still. It is not told where each element more then costs as much as before, as where some are left
+  over from steps of eight.
+- Too early: the first way, followed on by its formula, costs less for a while. This is told only where it
+  also grows faster than the second. A function may have to cost more from some size on, as where it needs
+  memory, but then it grows no slower.
+
+If you declare both ways, and the driver measures the functions called by themselves on such inputs, landaulet
+sets one against the other and finds the size itself:
+
+```rust
+#[cost(if n <= SCAN_MAX { scan(n) } else { halve(n) })]
+```
+
+```text
+lookup
+  switch    SWITCHES TOO LATE: goes from T_scan(n) to T_halve(n) after n = 48 (SCAN_MAX), which would cost less from n = 6 on, 77% less at n = 48
+            SCAN_MAX = 5 would do better, by the instructions alone
+```
+
+- It counts instructions, not time. A way that takes more of them may still be faster, as a scan that the
+  processor predicts well. If you chose the constant for that, say so with
+  `keep(SCAN_MAX): "a scan mispredicts no branch"`.
+- It is told from a difference of 10% on. It fails no check, but is a warning in SARIF.
+- Nothing is told where several sizes differ, where the cost differs with a remainder, or where fewer than
+  three inputs were measured on a side or no formula follows them.
+- The place where a recursion stops to call itself shows only on inputs about as small.
+
+To try: [`switches.rs`](crates/cli/examples/switches.rs).
 
 ### Searching in vain
 

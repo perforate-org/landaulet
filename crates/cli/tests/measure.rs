@@ -525,7 +525,7 @@ fn solving_the_same_again_is_told_and_fails_nothing() {
     let output = subproblems(&["--only", "fibonacci"]);
     let said = said(&output);
     assert_eq!(output.status.code(), Some(0), "{said}");
-    let told = "SOLVES THE SAME AGAIN: O(1.618^n) calls for O(n) states";
+    let told = "SOLVES THE SAME AGAIN: O(1.618^n) solutions for O(n) states";
     assert!(said.contains(told), "{said}");
 }
 
@@ -634,11 +634,11 @@ fn unsaid(name: &str, args: &[&str]) -> String {
 #[test]
 fn what_a_function_solves_again_is_seen_though_it_does_not_say() {
     let fibonacci = unsaid("fibonacci", &[]);
-    let told = "fibonacci: SOLVES THE SAME AGAIN: O(1.618^n) calls for O(n) states";
+    let told = "fibonacci: SOLVES THE SAME AGAIN: O(1.618^n) solutions for O(n) states";
     assert!(fibonacci.contains(told), "{fibonacci}");
 
     let wrong = unsaid("cut_with_a_wrong_key", &[]);
-    let told = "_best: SOLVES THE SAME AGAIN: O(2^n) calls for O(n) states";
+    let told = "_best: SOLVES THE SAME AGAIN: O(2^n) solutions for O(n) states";
     assert!(wrong.contains(told), "{wrong}");
     assert!(wrong.contains("did not change the result: path"), "{wrong}");
 

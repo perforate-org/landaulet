@@ -7,10 +7,17 @@ import sys
 import tracemalloc
 from collections.abc import Callable, Hashable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from types import FrameType
 from typing import Any
 
 _active_metrics: dict[str, int] | None = None
-_states: set[Hashable] = set()
+# Whether each state asked for another in any of its calls: one that then asks for none only looked
+# its result up.
+_asks: dict[Hashable, bool] = {}
+# The calls for a state that the function is in, the innermost last.
+_open_calls: list[_Call] = []
+# Where each is in the list, by its frame.
+_open_frames: dict[FrameType, int] = {}
 # The nodes that the search is in, the innermost last: whether each led to a result yet.
 _open_nodes: list[bool] = []
 _GHOST_DISABLED = (not __debug__) or os.environ.get("LANDAULET_GHOST") == "1"
@@ -48,17 +55,62 @@ def state(*key: Hashable) -> None:
     """Says that the function got to the state ``key`` of the problem it solves: what a call of a
     recursion is given, as ``state(i, j)``.
 
-    ``landaulet measure --backend driver`` sets how often that happens (``calls``) against how many
-    different states there are (``states``), and says so where the same is solved again and again.
+    ``landaulet measure --backend driver`` sets how often a state is solved (``solved``) against how
+    many different ones there are (``states``), and says so where the same is solved again and
+    again. A call that asks for no other state, where the same state did before, has only looked up
+    a result kept and is not one that solves it. All are counted as ``calls``.
+
     Say it first thing in the call, before a result kept is looked up. Leave out of the key what
     does not change the result. Each call that is measured starts without any states.
     """
     if not is_counting():
         return
     record("calls", 1)
-    if key not in _states:
-        _states.add(key)
+    if key not in _asks:
+        _asks[key] = False
         record("states", 1)
+    frame = sys._getframe(1)
+    caller = _calling(frame)
+    if caller is not None:
+        _asks[caller.key] = True
+        caller.solve()
+    call = _Call(key, frame)
+    if not _asks[key]:
+        call.solve()
+    _open_frames[frame] = len(_open_calls)
+    _open_calls.append(call)
+
+
+class _Call:
+    """A call for a state."""
+
+    def __init__(self, key: Hashable, frame: FrameType) -> None:
+        self.key = key
+        self.frame = frame
+        self._is_counted = False
+
+    def solve(self) -> None:
+        """Counts it, once, as one that solves its state."""
+        if not self._is_counted:
+            self._is_counted = True
+            record("solved", 1)
+
+
+def _calling(frame: FrameType) -> _Call | None:
+    """The innermost call for a state around that of ``frame``. Those within it have ended."""
+    outer = frame.f_back
+    while outer is not None and outer not in _open_frames:
+        outer = outer.f_back
+    still_open = 0 if outer is None else _open_frames[outer] + 1
+    while len(_open_calls) > still_open:
+        del _open_frames[_open_calls.pop().frame]
+    return _open_calls[-1] if _open_calls else None
+
+
+def _forget_states() -> None:
+    _asks.clear()
+    _open_calls.clear()
+    _open_frames.clear()
 
 
 class _Node:
@@ -99,7 +151,7 @@ def each_alone(call: Callable[..., Any]) -> Callable[..., Any]:
     """``call``, each time started without any states or open nodes."""
 
     def alone(*arguments: Any) -> None:
-        _states.clear()
+        _forget_states()
         _open_nodes.clear()
         call(*arguments)
 

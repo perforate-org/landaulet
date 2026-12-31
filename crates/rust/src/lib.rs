@@ -88,6 +88,8 @@ mod points;
 #[cfg(feature = "std")]
 mod search;
 #[cfg(feature = "std")]
+mod states;
+#[cfg(feature = "std")]
 mod suite;
 
 #[cfg(feature = "std")]
@@ -99,11 +101,13 @@ pub use landaulet_macros::cost;
 /// `of!(Table::get)`.
 pub use landaulet_macros::of;
 #[cfg(feature = "std")]
-pub use metrics::{is_counting, record, state};
+pub use metrics::{is_counting, record};
 #[cfg(feature = "std")]
 pub use points::{Points, Sizes};
 #[cfg(feature = "std")]
 pub use search::{Node, node, useful};
+#[cfg(feature = "std")]
+pub use states::state;
 #[cfg(feature = "std")]
 pub use suite::Suite;
 

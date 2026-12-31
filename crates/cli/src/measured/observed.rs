@@ -62,9 +62,8 @@ impl Behaviour {
             without = needed.without;
             for (sizes, calls) in on {
                 let states = calls.states(&needed.kept);
-                // A call that only looks up what was kept solves nothing again.
                 let counts = [
-                    (Metric::Calls, calls.solved(&states)),
+                    (Metric::Solved, calls.solved(&states)),
                     (Metric::States, states.count()),
                 ];
                 for (metric, count) in counts {

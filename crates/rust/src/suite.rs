@@ -228,5 +228,35 @@ mod tests {
         let of = |name| (work.metric(name), fresh.metric(name));
         assert_eq!(of("calls"), (Some(16), Some(2)));
         assert_eq!(of("states"), (Some(10), Some(2)));
+        // None asks for another, so nothing tells that any was only looked up.
+        assert_eq!(of("solved"), (Some(16), Some(2)));
+    }
+
+    #[test]
+    fn a_result_looked_up_is_not_solved_again() {
+        fn rods(length: u64, kept: &mut [Option<u64>]) -> u64 {
+            state(length);
+            let at = usize::try_from(length).unwrap_or(usize::MAX);
+            if let Some(Some(known)) = kept.get(at) {
+                return *known;
+            }
+            let found = (0..length).map(|rest| rods(rest, kept)).sum::<u64>() + 1;
+            if let Some(slot) = kept.get_mut(at) {
+                *slot = Some(found);
+            }
+            found
+        }
+        let solved = |keeps: usize| {
+            let points = Points::at("n", [6.0]);
+            let bench = Bench::new(Declared::new("rods", "1"), points, |sizes| sizes.count("n"));
+            let suite = Suite::default().with(bench.run(move |n| rods(*n, &mut vec![None; keeps])));
+            let args = ["count", "rods", "average", "work", "2", "n=6"].map(str::to_owned);
+            let output = suite.answer(&args).unwrap_or_default();
+            let counted: Counted = serde_json::from_str(&output).unwrap_or_default();
+            ["calls", "states", "solved"].map(|name| counted.metric(name))
+        };
+        // Those of length 0 ask for none, and are solved each time: 6 of them, and the 6 others once.
+        assert_eq!(solved(7), [Some(44), Some(14), Some(24)]);
+        assert_eq!(solved(0), [Some(128), Some(14), Some(128)]);
     }
 }

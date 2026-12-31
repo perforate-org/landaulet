@@ -67,7 +67,7 @@ fn an_input_that_does_not_matter_tells_no_states_apart() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].without, ["path"]);
     assert_eq!(last(&seen[0], &Metric::States), 13.0);
-    assert_eq!(last(&seen[0], &Metric::Calls), 465.0);
+    assert_eq!(last(&seen[0], &Metric::Solved), 465.0);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use landaulet_core::Declaration;
+use landaulet_core::{Declaration, Metric};
 use landaulet_protocol::{Description, Function};
 
 use crate::advice::advisor::Advisor;
@@ -111,7 +111,8 @@ fn requested_metrics(
 ) -> measured::count::Metrics {
     let mut metrics = measure.metrics.clone();
     if measure.backend == Backend::Driver {
-        for metric in Kind::ALL.into_iter().flat_map(Kind::metrics) {
+        let counted = Kind::ALL.into_iter().flat_map(Kind::metrics);
+        for metric in counted.chain([Metric::Calls]) {
             metrics.insert(metric);
         }
     }

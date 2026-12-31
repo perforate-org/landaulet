@@ -19,9 +19,15 @@ pub(crate) struct Observed {
     /// the value, if that is known.
     #[serde(default)]
     fresh: BTreeMap<u32, u32>,
+    /// The symbols of those that were called too often to look at each call.
+    #[serde(skip)]
+    crowded: Vec<String>,
     /// The numbers that single values are.
     #[serde(skip)]
     single: BTreeMap<u32, f64>,
+    /// How many parts the others have.
+    #[serde(skip)]
+    long: BTreeMap<u32, f64>,
     /// What the function called costs, if not all that it runs is that of the calls.
     #[serde(skip)]
     cost: Option<f64>,
@@ -81,7 +87,9 @@ impl Observed {
             calls: Some(calls),
             held: BTreeMap::new(),
             fresh: BTreeMap::new(),
+            crowded: Vec::new(),
             single: BTreeMap::new(),
+            long: BTreeMap::new(),
             cost: None,
         }
     }
@@ -98,8 +106,27 @@ impl Observed {
         }
     }
 
-    pub(crate) fn with_single(self, single: BTreeMap<u32, f64>) -> Self {
-        Self { single, ..self }
+    pub(crate) fn with_crowded(self, crowded: Vec<String>) -> Self {
+        Self { crowded, ..self }
+    }
+
+    pub(crate) fn crowded(&self) -> &[String] {
+        &self.crowded
+    }
+
+    /// With what tells how large the values are: the numbers that single ones are, and the lengths
+    /// of the others.
+    pub(crate) fn sized(self, single: BTreeMap<u32, f64>, long: BTreeMap<u32, f64>) -> Self {
+        Self {
+            single,
+            long,
+            ..self
+        }
+    }
+
+    /// How many parts a value has, whatever each of them holds.
+    pub(crate) fn long(&self, value: u32) -> Option<f64> {
+        self.long.get(&value).copied()
     }
 
     /// The number that a value is, if it is a single one.

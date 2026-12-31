@@ -6,6 +6,7 @@ use landaulet_core::{Declaration, Metric};
 use landaulet_protocol::{Description, Function};
 
 use crate::advice::advisor::Advisor;
+use crate::advice::leaning::{self, Subject};
 use crate::args::{File, Format, Measure};
 use crate::finding::Finding;
 use crate::finding::limits::Limit;
@@ -47,6 +48,18 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
         eprintln!("what was counted is not kept for the next time: {error}");
     }
 
+    let described = description.declared()?;
+    let described: Vec<_> = described.iter().map(|(function, _)| *function).collect();
+    let subjects = functions.iter().zip(&measured);
+    let subjects: Vec<_> = subjects
+        .map(|((function, declaration), measured)| Subject {
+            function,
+            declaration,
+            measured,
+        })
+        .collect();
+    let leanings = leaning::all(&counting, &known, &described, &subjects)?;
+
     let guesses = match &measure.guesser {
         Some(guesser) => guesser.ask(&advisor.questions(&functions))?,
         None => BTreeMap::new(),
@@ -55,7 +68,9 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
     let against = matches!(measure.file, Some(File::Against(_)));
     let mut outcomes = Vec::new();
     let mut collected = Vec::new();
-    for ((function, declaration), measured) in functions.iter().zip(measured) {
+    for (((function, declaration), measured), leanings) in
+        functions.iter().zip(measured).zip(leanings)
+    {
         let before = recorded.functions.get(function.name());
         let findings = known.find(declaration, &measured, before.filter(|_| against))?;
         let metrics = known.find_metrics(declaration, &measured)?;
@@ -80,6 +95,7 @@ pub(crate) fn measure(measure: &Measure) -> Result<Outcome, Failure> {
             metrics,
             signatures,
             within,
+            leanings,
             recurring,
             limits,
             advised,

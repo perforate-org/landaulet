@@ -121,26 +121,33 @@ impl Known {
         Ok(Recurring::new(every.map(Every::calls), again, extra))
     }
 
-    /// How much a function would cost by the declarations of what it calls, against its own.
-    pub(crate) fn charged_parts(
-        &self,
-        declaration: &Declaration,
-        case: Case,
-        points: &[Point],
-    ) -> Result<Vec<Part>, Failure> {
-        self.parts(declaration, case, points)
+    /// The orders that a cost may have by its measurements alone.
+    pub(crate) fn orders(&self, points: &[Point]) -> Result<Vec<Order>, Failure> {
+        Ok(self.judged(None, Case::Average, points)?.orders())
     }
 
     /// The order that a function declares for an input.
-    pub(crate) fn declared_at(&self, name: &str, case: Case, sizes: &Sizes) -> Option<Order> {
+    pub(crate) fn order_at(&self, name: &str, case: Case, sizes: &Sizes) -> Option<Order> {
         let find = |name: &str| self.declarations.get(name);
         let declaration = find(name)?;
         let part = declaration.cost(case)?.part_of(sizes);
         Some(declaration.expand(case, part, &find).ok()?.order())
     }
 
+    /// What a function declares for one call that is given all of the input of another. None unless
+    /// both have a single size.
+    pub(crate) fn order_given_all(&self, name: &str, caller: &Declaration) -> Option<Order> {
+        let order = self.order_at(name, Case::Average, &Sizes::default())?;
+        let sizes = self.declarations.get(name)?.sizes();
+        let ([size], [given]) = (sizes, caller.sizes()) else {
+            return None;
+        };
+        let with = BTreeMap::from([(size.clone(), Cost::size(given))]);
+        Some(Cost::from(&order).substitute(&with).ok()?.order())
+    }
+
     /// The parts of the inputs, by the formulas declared and the remainders found to matter.
-    fn parts(
+    pub(crate) fn parts(
         &self,
         declaration: &Declaration,
         case: Case,

@@ -15,7 +15,6 @@ const USAGE: &str = "usage:
   landaulet fit [--format text|json] TABLE
   landaulet report [--against BASE.json] [--output FILE] REPORT.json
   landaulet check-driver -- DRIVER [ARGUMENT ...]
-  landaulet leaning -- DRIVER [ARGUMENT ...]
 
 measure       counts the instructions of the driver's functions with Valgrind, and fails when one grows
               faster than it declares
@@ -42,9 +41,7 @@ fit           fits a formula to each function of a tab-separated table: the func
 report        renders a self-contained HTML/SVG report from a JSON report produced by `measure --format json`
   --against FILE   overlays and compares against a baseline JSON report
   --output FILE    writes the HTML to FILE instead of stdout
-check-driver  runs the protocol conformance test suite against a driver without Valgrind
-leaning       (prototype) tells which functions cost what they declare only as long as those that they
-              call cost less than these declare";
+check-driver  runs the protocol conformance test suite against a driver without Valgrind";
 
 /// How to write the result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,8 +68,6 @@ pub(crate) enum Command {
     Fit(PathBuf, Format),
     Report(Report),
     CheckDriver(Driver),
-    /// Which declared costs hold only by more than what the functions called declare.
-    Leaning(Driver),
 }
 
 /// What to render as HTML/SVG.
@@ -128,7 +123,6 @@ impl Command {
             Some("measure") => Ok(Self::Measure(Measure::from_args(args)?)),
             Some("fit") => fit_args(args),
             Some("report") => Ok(Self::Report(report_args(args)?)),
-            Some("leaning") => Ok(Self::Leaning(check_driver_args(args)?)),
             Some("check-driver") => Ok(Self::CheckDriver(check_driver_args(args)?)),
             _ => Err(USAGE.into()),
         }

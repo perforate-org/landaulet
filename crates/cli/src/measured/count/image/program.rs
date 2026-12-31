@@ -194,6 +194,11 @@ impl Program {
         self.starts.extend(starts);
     }
 
+    /// The names of all the functions.
+    pub(super) fn symbols(&self) -> impl Iterator<Item = &str> {
+        self.named.keys().map(String::as_str)
+    }
+
     /// Where the functions of a name are, each from its start to its end.
     pub(super) fn functions(&self, symbol: &str) -> impl Iterator<Item = (u64, u64)> {
         let starts = self.named.get(symbol).into_iter().flatten();

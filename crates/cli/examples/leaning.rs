@@ -2,7 +2,7 @@
 //! declares. Which of them do is known, and written beside each.
 //!
 //! ```sh
-//! landaulet leaning -- target/release/examples/leaning
+//! cargo landaulet measure --package landaulet-cli --example leaning
 //! ```
 
 use std::hint::black_box;

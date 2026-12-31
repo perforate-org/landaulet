@@ -53,12 +53,12 @@ impl Shares {
         found.map(|(place, _)| place.symbol.clone()).collect()
     }
 
-    /// The one among the symbols in which most runs.
+    /// The one of the symbols in which most runs, with what does.
     pub(super) fn dearest(&self, symbols: &BTreeSet<String>) -> Option<(String, u64)> {
         let work = self.work.iter();
-        let work = work.filter(|(place, _)| symbols.contains(&place.symbol));
-        let found = work.map(|(place, spent)| (place.symbol.clone(), spent.count));
-        found.max_by_key(|(_, count)| *count)
+        let own = work.filter(|(place, _)| symbols.contains(&place.symbol));
+        let own = own.map(|(place, spent)| (place.symbol.clone(), spent.count));
+        own.max_by_key(|(_, count)| *count)
     }
 
     /// The function that one calls once in each call and spends all but a hundredth in.

@@ -7,6 +7,8 @@ use crate::measured::seen::{Observed, ObservedCall};
 /// What of a parameter tells a size.
 #[derive(Clone, Copy)]
 enum What {
+    /// How many parts it has, whatever these hold.
+    Parts,
     Elements,
     Number,
 }
@@ -27,6 +29,7 @@ impl What {
     fn of(self, seen: &Observed, call: &ObservedCall, parameter: usize) -> Option<f64> {
         let value = (*call.inputs().get(parameter)?)?;
         match self {
+            Self::Parts => seen.long(value),
             Self::Elements => seen.held(value),
             Self::Number => seen.single(value),
         }
@@ -52,15 +55,15 @@ impl Sizing {
         let (first, _, call) = calls.first()?;
         let mut told = Vec::new();
         for (name, _) in first.iter() {
-            let ways =
-                (0..call.inputs().len()).flat_map(|it| [(it, What::Elements), (it, What::Number)]);
+            let ways = (0..call.inputs().len())
+                .flat_map(|it| [What::Parts, What::Elements, What::Number].map(|what| (it, what)));
             let mut ways: Vec<_> = ways
                 .filter_map(|(parameter, what)| {
-                    let mut at = Vec::new();
-                    for (sizes, seen, call) in &calls {
-                        at.push((what.of(seen, call, parameter)?, sizes.get(name)?));
-                    }
-                    let (at, error) = rising(at)?;
+                    // What is too large to read is left out.
+                    let at = calls.iter().filter_map(|(sizes, seen, call)| {
+                        Some((what.of(seen, call, parameter)?, sizes.get(name)?))
+                    });
+                    let (at, error) = rising(at.collect())?;
                     let name = name.to_owned();
                     Some((
                         error,

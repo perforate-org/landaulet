@@ -26,6 +26,10 @@ impl Program {
 }
 
 impl Watched<'_> {
+    pub(crate) fn names(&self) -> BTreeMap<String, String> {
+        match *self.program {}
+    }
+
     pub(crate) fn symbols(&self) -> BTreeSet<String> {
         match *self.program {}
     }

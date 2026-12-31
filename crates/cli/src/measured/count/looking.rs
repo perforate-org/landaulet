@@ -1,5 +1,6 @@
 //! Looking at what the calls within a function are given and give.
 
+pub(crate) mod callees;
 mod shares;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,52 +77,6 @@ impl Counting<'_> {
             Ok(seen_on(sizes, each))
         })?;
         Ok(seen.into_iter().flatten().collect())
-    }
-}
-
-impl Counting<'_> {
-    /// The path of the program, if its functions can be looked at from outside.
-    pub(crate) fn watchable(&self) -> Option<&str> {
-        self.program.as_ref().map(|_| self.driver.program.as_str())
-    }
-
-    /// Which of the symbols a function has, the one in which most runs, and then the functions that
-    /// it leads to: each once in each call of the one before, with but for one in a hundred
-    /// instructions all in it. Each has beside it what runs in it.
-    pub(crate) fn leads(
-        &self,
-        function: &Function,
-        sizes: &Sizes,
-        symbols: &BTreeSet<String>,
-    ) -> Result<Vec<(String, u64)>, String> {
-        let run = Run::new(function.name(), Case::Average, Part::Work, 1, sizes.clone());
-        let (_, trace) = self.run_valgrind(&run.to_args(), Wanted::Trace)?;
-        let shares = Shares::new(trace.unwrap_or_default(), Trace::default());
-        let mut found: Vec<(String, u64)> = shares.dearest(symbols).into_iter().collect();
-        while let Some((last, _)) = found.last()
-            && let Some(next) = shares.only_call(last)
-            && !found.iter().any(|(known, _)| *known == next.0)
-        {
-            found.push(next);
-        }
-        Ok(found)
-    }
-
-    /// What the functions with the symbols do on each of the inputs. None where that is not seen.
-    pub(crate) fn see(
-        &self,
-        function: &Function,
-        case: Case,
-        inputs: &[Sizes],
-        symbols: &BTreeSet<String>,
-    ) -> Result<Vec<Option<Observed>>, String> {
-        let watched = self.program.as_ref().and_then(|it| it.watch(symbols));
-        at_once(inputs, |sizes| {
-            let run = Run::new(function.name(), case, Part::Work, 1, sizes.clone()).to_args();
-            Ok(watched
-                .as_ref()
-                .and_then(|it| it.observe(&run, &BTreeMap::new())))
-        })
     }
 }
 

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gimli::{AttributeValue, constants as dw};
 
-use super::entries::{At, Entries, number};
+use super::entries::{At, Entries, Language, number};
 use crate::measured::native::types::{Kind, Shape, Tree, Type, TypeId, Types};
 
 /// The types asked for.
@@ -25,6 +25,14 @@ impl<'a> Layouts<'a> {
 
     pub(super) fn into_types(self) -> Types {
         self.types
+    }
+
+    /// Several types in a row.
+    pub(super) fn all_of(&mut self, parts: &[TypeId]) -> TypeId {
+        match parts {
+            [one] => *one,
+            _ => self.types.all_of(parts),
+        }
     }
 
     pub(super) fn type_of(&mut self, at: At) -> TypeId {
@@ -53,7 +61,23 @@ impl<'a> Layouts<'a> {
                 shape,
             })
         };
+        let is_go = self.entries.language(at.0) == Some(Language::Go);
+        // Where the entries of a map lie, a seed that differs decides.
+        if is_go && name.starts_with("map[") {
+            return Some(Type {
+                size: 8,
+                shape: Shape::Unreadable,
+            });
+        }
         match entry.tag() {
+            dw::DW_TAG_pointer_type if is_go => {
+                let shape = of.map_or(Shape::Address, |of| Shape::Pointer(self.type_of(of)));
+                Some(Type { size: 8, shape })
+            }
+            dw::DW_TAG_subroutine_type if is_go => Some(Type {
+                size: 8,
+                shape: Shape::Address,
+            }),
             dw::DW_TAG_base_type => {
                 let encoding = entry.attr_value(dw::DW_AT_encoding);
                 let is_float = encoding == Some(AttributeValue::Encoding(dw::DW_ATE_float));
@@ -163,6 +187,24 @@ impl<'a> Layouts<'a> {
         if place("vtable").is_some() {
             return None;
         }
+        if self.entries.language(at.0) == Some(Language::Go) {
+            // An interface points to what is known only by its functions too.
+            if place("data").is_some() && (place("tab").is_some() || place("_type").is_some()) {
+                return None;
+            }
+            if let (Some((pointer, to)), Some((length, _))) =
+                (place("array").or_else(|| place("str")), place("len"))
+                && pointer == 0
+                && let Some(of) = self.pointed_to(to)
+            {
+                let of = self.type_of(of);
+                return Some(Shape::Sequence {
+                    pointer,
+                    length,
+                    of,
+                });
+            }
+        }
         let parts = self.entries.children(at);
         let mut parts = parts
             .iter()
@@ -172,6 +214,11 @@ impl<'a> Layouts<'a> {
             Some(_) => None,
             None => Some(self.fields(at, &[])),
         }
+    }
+
+    fn pointed_to(&self, pointer: At) -> Option<At> {
+        let entry = self.entries.entry(pointer)?;
+        self.entries.named(pointer.0, &entry, dw::DW_AT_type)
     }
 
     fn fields(&mut self, at: At, without: &[&str]) -> Shape {

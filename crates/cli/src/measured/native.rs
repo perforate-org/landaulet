@@ -16,9 +16,9 @@ use object::{Object, ObjectSegment, ObjectSymbol};
 use sha2::{Digest, Sha256};
 
 use crate::measured::seen::{Observed, ObservedCall, ObservedFunction};
-use debug::{Function, Parameter, Place, Told};
+use debug::{Function, Language, Parameter, Place, Told};
 use process::{Event, Process};
-use registers::{RDI, Registers};
+use registers::{R14, RDI, Registers};
 use result::returned;
 use types::TypeId;
 use value::{Contents, Seen};
@@ -51,11 +51,21 @@ struct Open {
     row: usize,
     /// Where it goes on, and what the stack is then.
     back: u64,
-    stack: u64,
+    stack: Stack,
     /// What it was given, without what that points to.
     given: Vec<Option<Vec<u8>>>,
     /// Where to put the result, if that is what the first register holds.
     to: u64,
+}
+
+/// How far a stack goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stack {
+    /// Whose it is: a thread's or a goroutine's.
+    of: u64,
+    /// Where it starts, if it may be moved, and how far from there it is now.
+    start: u64,
+    at: i64,
 }
 
 struct Watch<'a> {
@@ -149,11 +159,19 @@ impl Watched<'_> {
     }
 }
 
+impl Stack {
+    /// The stack once so many bytes are taken from it.
+    fn without(self, bytes: i64) -> Option<Self> {
+        let at = self.at.checked_add(bytes)?;
+        Some(Self { at, ..self })
+    }
+}
+
 impl Watch<'_> {
     fn run(&mut self) -> Option<()> {
         while let Event::At(address) = self.process.go_on()? {
             let registers = self.process.registers()?;
-            self.returned(address, &registers);
+            self.returned(address, &registers)?;
             let own = self.process.own(address);
             if let Some(function) = self.by_start.get(&own).copied() {
                 self.start(function, &registers)?;
@@ -169,6 +187,19 @@ impl Watch<'_> {
     fn start(&mut self, number: usize, registers: &Registers) -> Option<()> {
         let told = self.told;
         let function = told.functions.get(number)?;
+        let back = self.process.word(registers.stack())?;
+        let stack = self.stack(function.language, registers)?.without(8)?;
+        if let Some(open) = self.open.last() {
+            // What another thread does is not told apart.
+            if open.stack.of != stack.of {
+                return None;
+            }
+            // Go starts a function once more after it has made room on the stack.
+            let is_again = (open.function, open.back, open.stack.at) == (number, back, stack.at);
+            if is_again && function.language == Language::Go {
+                return Some(());
+            }
+        }
         let calls = self.calls.get_mut(number)?;
         *calls = calls.saturating_add(1);
         if *calls > MOST_OF_ONE {
@@ -179,14 +210,13 @@ impl Watch<'_> {
         let given: Vec<_> = parameters
             .map(|parameter| self.given(parameter, registers))
             .collect();
-        let back = self.process.word(registers.stack())?;
         self.process.stop_at(back)?;
         let (held, _) = self.contents(function, &given);
         self.open.push(Open {
             function: number,
             row: self.rows.len(),
             back,
-            stack: registers.stack().checked_add(8)?,
+            stack,
             given,
             to: registers.get(RDI)?,
         });
@@ -249,17 +279,36 @@ impl Watch<'_> {
         Some((*self.numbers.entry(held).or_insert(next), seen))
     }
 
-    /// Ends the calls that go on at the address, and those that an unwinding left.
-    fn returned(&mut self, address: u64, registers: &Registers) {
-        let stack = registers.stack();
-        while let Some(open) = self.open.pop_if(|open| open.stack <= stack) {
-            if open.back == address && open.stack == stack {
-                _ = self.end(&open);
+    fn stack(&self, language: Language, registers: &Registers) -> Option<Stack> {
+        let (of, start) = match language {
+            // It says first where the stack ends and where it starts.
+            Language::Go => {
+                let of = registers.get(R14)?;
+                (of, self.process.word(of.checked_add(8)?)?)
             }
-        }
+            Language::Rust | Language::C => (self.process.thread(), 0),
+        };
+        let at = registers.stack().wrapping_sub(start).cast_signed();
+        Some(Stack { of, start, at })
     }
 
-    fn end(&mut self, open: &Open) -> Option<()> {
+    /// Ends the calls that go on at the address, and those that an unwinding left.
+    fn returned(&mut self, address: u64, registers: &Registers) -> Option<()> {
+        while let Some(open) = self.open.last() {
+            let language = self.told.functions.get(open.function)?.language;
+            let stack = self.stack(language, registers)?;
+            if stack.of != open.stack.of || open.stack.at > stack.at {
+                break;
+            }
+            let Some(open) = self.open.pop() else { break };
+            if open.back == address && open.stack.at == stack.at {
+                _ = self.end(&open, stack);
+            }
+        }
+        Some(())
+    }
+
+    fn end(&mut self, open: &Open, stack: Stack) -> Option<()> {
         let told = self.told;
         let function = told.functions.get(open.function)?;
         let result = match function.result {
@@ -275,7 +324,10 @@ impl Watch<'_> {
         row.changed = if row.given.iter().zip(&held).any(|(a, b)| a != b) {
             Some(true)
         } else {
-            seen.iter().all(|seen| *seen == Seen::All).then_some(false)
+            // What lay on a stack that was moved is elsewhere now.
+            let is_seen =
+                seen.iter().all(|seen| *seen == Seen::All) && open.stack.start == stack.start;
+            is_seen.then_some(false)
         };
         Some(())
     }

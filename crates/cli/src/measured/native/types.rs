@@ -22,6 +22,8 @@ pub(super) enum Shape {
     Address,
     /// What it points to is what counts.
     Reference(TypeId),
+    /// The same, or nothing where it is 0.
+    Pointer(TypeId),
     /// As many of a type as `length` says, from where `pointer` points.
     Sequence {
         pointer: u64,
@@ -114,6 +116,20 @@ impl Types {
         }
     }
 
+    /// One of several in a row, as a function returns them.
+    pub(super) fn all_of(&mut self, parts: &[TypeId]) -> TypeId {
+        let mut size = 0_u64;
+        let mut fields = Vec::new();
+        for part in parts {
+            fields.push((size, *part));
+            size = size.saturating_add(self.size(*part).next_multiple_of(8));
+        }
+        let id = self.reserve();
+        let shape = Shape::Struct(fields);
+        self.set(id, Type { size, shape });
+        id
+    }
+
     pub(super) fn get(&self, id: TypeId) -> Option<&Type> {
         self.0.get(id.0)
     }
@@ -148,12 +164,14 @@ impl Types {
         match &it.shape {
             Shape::Plain(_) | Shape::Unreadable if it.size == 0 => {}
             Shape::Plain(kind) => push(0, it.size, *kind),
-            Shape::Address | Shape::Reference(_) => push(0, it.size, Kind::Integer),
-            Shape::Sequence {
-                pointer, length, ..
-            } if it.size == 16 => {
-                push(*pointer, 8, Kind::Integer);
-                push(*length, 8, Kind::Integer);
+            Shape::Address | Shape::Reference(_) | Shape::Pointer(_) => {
+                push(0, it.size, Kind::Integer);
+            }
+            // With its capacity it has three.
+            Shape::Sequence { .. } if it.size <= 24 => {
+                (0..it.size)
+                    .step_by(8)
+                    .for_each(|at| push(at, 8, Kind::Integer));
             }
             Shape::Struct(fields) => self.add_fields(fields, from, found)?,
             Shape::Variants {

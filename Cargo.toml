@@ -20,7 +20,7 @@ landaulet-protocol = { path = "crates/protocol" }
 gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
 iced-x86 = { version = "1", default-features = false, features = ["std", "decoder", "instr_info"] }
 nix = { version = "0.32", default-features = false, features = ["ptrace", "process", "signal"] }
-object = { version = "0.37", default-features = false, features = ["read_core", "elf", "std"] }
+object = { version = "0.37", default-features = false, features = ["read_core", "elf", "std", "compression"] }
 proc-macro2 = "1"
 proptest = "1"
 quote = "1"

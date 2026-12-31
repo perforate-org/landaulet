@@ -1,10 +1,11 @@
 //! Finding the way through a program's debug information.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use gimli::{
-    AttributeValue, DebuggingInformationEntry, Dwarf, EndianSlice, Expression, LittleEndian,
-    Operation, Unit, UnitOffset, constants as dw,
+    AttributeValue, DebuggingInformationEntry, Dwarf, DwarfSections, EndianSlice, Expression,
+    LittleEndian, Operation, Unit, UnitOffset, constants as dw,
 };
 use object::{Object, ObjectSection};
 
@@ -17,6 +18,7 @@ pub(in crate::measured::native) enum Language {
     Rust,
     /// C and C++, after the System V conventions.
     C,
+    Go,
 }
 
 /// An entry by its unit and its place there.
@@ -28,6 +30,20 @@ pub(super) struct Member<'a> {
     pub(super) at: u64,
 }
 
+/// The parts of a program that hold its debug information, as they are once unpacked.
+pub(super) struct Sections<'a>(DwarfSections<Cow<'a, [u8]>>);
+
+impl<'a> Sections<'a> {
+    pub(super) fn read(program: &'a [u8]) -> Option<Self> {
+        let file = object::File::parse(program).ok()?;
+        let section = |id: gimli::SectionId| -> Result<Cow<'a, [u8]>, object::Error> {
+            let section = file.section_by_name(id.name());
+            section.map_or_else(|| Ok(Cow::default()), |section| section.uncompressed_data())
+        };
+        Some(Self(DwarfSections::load(section).ok()?))
+    }
+}
+
 /// The entries of a program.
 pub(super) struct Entries<'a> {
     dwarf: Dwarf<Bytes<'a>>,
@@ -35,14 +51,10 @@ pub(super) struct Entries<'a> {
 }
 
 impl<'a> Entries<'a> {
-    pub(super) fn read(program: &'a [u8]) -> Option<Self> {
-        let file = object::File::parse(program).ok()?;
-        let section = |id: gimli::SectionId| -> Result<Bytes<'_>, gimli::Error> {
-            let section = file.section_by_name(id.name());
-            let data = section.and_then(|section| section.data().ok());
-            Ok(EndianSlice::new(data.unwrap_or_default(), LittleEndian))
-        };
-        let dwarf = Dwarf::load(section).ok()?;
+    pub(super) fn read(sections: &'a Sections<'_>) -> Option<Self> {
+        let dwarf = sections
+            .0
+            .borrow(|section| EndianSlice::new(section, LittleEndian));
         let mut units = Vec::new();
         let mut headers = dwarf.units();
         while let Some(header) = headers.next().ok()? {
@@ -160,6 +172,13 @@ impl<'a> Entries<'a> {
         children
     }
 
+    /// Whether a parameter is one of Go's results.
+    pub(super) fn is_result(&self, at: At) -> bool {
+        let entry = self.entry(at);
+        let told = entry.and_then(|entry| entry.attr_value(dw::DW_AT_variable_parameter));
+        told == Some(AttributeValue::Flag(true))
+    }
+
     pub(super) fn text(
         &self,
         unit: usize,
@@ -207,6 +226,7 @@ impl<'a> Entries<'a> {
         };
         match language {
             dw::DW_LANG_Rust => Some(Language::Rust),
+            dw::DW_LANG_Go => Some(Language::Go),
             dw::DW_LANG_C89
             | dw::DW_LANG_C
             | dw::DW_LANG_C99

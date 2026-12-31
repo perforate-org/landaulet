@@ -6,8 +6,14 @@ use nix::unistd::Pid;
 /// Where x86-64 returns numbers, by the DWARF number of the register.
 pub(super) const RAX: u16 = 0;
 pub(super) const RDX: u16 = 1;
+pub(super) const RCX: u16 = 2;
+pub(super) const RBX: u16 = 3;
+pub(super) const RSI: u16 = 4;
 /// Where the caller says where to put a result that fits no register.
 pub(super) const RDI: u16 = 5;
+pub(super) const R8: u16 = 8;
+/// Where Go holds what it knows of the current goroutine.
+pub(super) const R14: u16 = 14;
 pub(super) const XMM0: u16 = 17;
 
 /// The registers of a program that stands still.

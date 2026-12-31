@@ -2,11 +2,15 @@
 
 use super::debug::{Function, Language};
 use super::process::Process;
-use super::registers::{RAX, RDX, XMM0};
+use super::registers::{R8, RAX, RBX, RCX, RDI, RDX, RSI, XMM0};
 use super::types::{Kind, Scalar, Types};
 
 /// The most bytes that come back in registers.
 const MOST: u64 = 16;
+
+/// The registers for whole numbers of Rust and C, and those of Go.
+const FEW: [u16; 2] = [RAX, RDX];
+const MANY: [u16; 9] = [RAX, RBX, RCX, RDI, RSI, R8, R8 + 1, R8 + 2, R8 + 3];
 
 /// The bytes of what a function returned, when it just has. `to` is where the
 /// caller asked to put what does not fit there.
@@ -18,16 +22,23 @@ pub(super) fn returned(
 ) -> Option<Vec<u8>> {
     let of = function.result?;
     let size = types.size(of);
-    if size > MOST {
+    let language = function.language;
+    if size > MOST && language != Language::Go {
         return process.read(to, size);
     }
     let registers = process.registers()?;
-    let parts = match (function.language, types.scalars(of)) {
+    let parts = match (language, types.scalars(of)) {
+        (Language::Go, scalars) => scalars?,
         (Language::Rust, Some(scalars)) if scalars.len() <= 2 => scalars,
         (Language::Rust, _) => words(size, &[]),
         (Language::C, scalars) => words(size, &scalars.unwrap_or_default()),
     };
-    let (mut whole, mut floats) = ([RAX, RDX].into_iter(), XMM0..);
+    let whole: &[u16] = if language == Language::Go {
+        &MANY
+    } else {
+        &FEW
+    };
+    let (mut whole, mut floats) = (whole.iter().copied(), XMM0..);
     let mut bytes = vec![0; usize::try_from(size).ok()?];
     for part in parts.iter().flat_map(halves) {
         let register = if part.kind == Kind::Float {

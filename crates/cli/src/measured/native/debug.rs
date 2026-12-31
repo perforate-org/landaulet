@@ -2,6 +2,7 @@
 
 mod entries;
 mod layout;
+mod library;
 
 use std::collections::BTreeSet;
 
@@ -9,7 +10,7 @@ use gimli::{Operation, constants as dw};
 
 use super::types::{TypeId, Types};
 pub(super) use entries::Language;
-use entries::{At, Bytes, Entries};
+use entries::{At, Bytes, Entries, Sections};
 use layout::Layouts;
 
 /// Where a part of a value is when a function starts.
@@ -75,7 +76,8 @@ struct Reader<'a> {
 /// The functions that start at the addresses, but for those of the standard library and of
 /// landaulet's driver. None if the program does not say.
 pub(super) fn read(program: &[u8], starts: &BTreeSet<u64>) -> Option<Told> {
-    let entries = Entries::read(program)?;
+    let sections = Sections::read(program)?;
+    let entries = Entries::read(&sections)?;
     let mut reader = Reader {
         entries: &entries,
         layouts: Layouts::new(&entries),
@@ -93,40 +95,48 @@ impl Reader<'_> {
         let origins = self.entries.origins(at);
         let (declared, _) = origins.last()?;
         let path = self.entries.path(*declared)?;
-        let outermost = path.first()?;
-        let is_library = [
-            "core",
-            "alloc",
-            "std",
-            "hashbrown",
-            "landaulet",
-            "__gnu_cxx",
-        ];
-        if is_library.contains(outermost) || outermost.starts_with("landaulet_") && path.len() == 1
-        {
+        let language = self.entries.language(at.0)?;
+        if library::is_library(language, &path) {
             return None;
         }
         let words = path
             .iter()
             .filter(|it| !it.starts_with('{') || it.starts_with("{closure"));
         let name = words.copied().collect::<Vec<_>>().join("::");
-        let parameters = self
-            .entries
-            .children(at)
+        let children = self.entries.children(at);
+        let (results, parameters): (Vec<_>, Vec<_>) = children
             .iter()
             .filter(|entry| entry.tag() == dw::DW_TAG_formal_parameter)
-            .map(|entry| self.parameter(start, (at.0, entry.offset())))
-            .collect::<Option<_>>()?;
+            .map(|entry| (at.0, entry.offset()))
+            .partition(|at| self.entries.is_result(*at));
+        let parameters = parameters.into_iter().map(|it| self.parameter(start, it));
+        let parameters = parameters.collect::<Option<_>>()?;
         let result = origins
             .iter()
-            .find_map(|(at, entry)| self.entries.named(at.0, entry, dw::DW_AT_type));
+            .find_map(|(at, entry)| self.entries.named(at.0, entry, dw::DW_AT_type))
+            .map(|of| self.layouts.type_of(of));
+        let result = match (language, results.is_empty()) {
+            (Language::Go, false) => Some(self.all_of(&results)?),
+            _ => result,
+        };
         Some(Function {
             name,
             start,
-            language: self.entries.language(at.0)?,
+            language,
             parameters,
-            result: result.map(|of| self.layouts.type_of(of)),
+            result,
         })
+    }
+
+    /// The type of the results, which Go tells of as it does of parameters.
+    fn all_of(&mut self, results: &[At]) -> Option<TypeId> {
+        let types = results.iter().map(|at| {
+            let entry = self.entries.entry(*at)?;
+            let of = self.entries.named(at.0, &entry, dw::DW_AT_type)?;
+            Some(self.layouts.type_of(of))
+        });
+        let types = types.collect::<Option<Vec<_>>>()?;
+        Some(self.layouts.all_of(&types))
     }
 
     fn parameter(&mut self, start: u64, at: At) -> Option<Parameter> {

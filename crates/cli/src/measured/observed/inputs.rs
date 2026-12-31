@@ -63,9 +63,25 @@ pub(super) fn needed(on: &[(Sizes, Calls<'_>)]) -> Option<Needed> {
     Some(Needed { kept, without })
 }
 
+/// Whether what the calls return says what they did. Where it cannot be told what a call changed, a
+/// result that is always the same, or that is one of the inputs as in C's `memcpy`, does not.
 fn gives_results(calls: &Calls<'_>) -> bool {
     let nothing = Some(ObservedCall::NOTHING);
-    calls.iter().any(|call| call.seen.result() != nothing)
+    if calls.iter().all(|call| call.seen.result() == nothing) {
+        return false;
+    }
+    if calls.iter().all(|call| call.seen.changed().is_some()) {
+        return true;
+    }
+    let mut results = calls.iter().map(|call| call.seen.result());
+    let first = results.next();
+    let is_given = |input: &usize| {
+        calls.iter().all(|call| {
+            let held = call.seen.inputs().get(*input).copied().flatten();
+            held.is_some() && held == call.seen.result()
+        })
+    };
+    results.any(|result| Some(result) != first) && !calls.inputs().iter().any(is_given)
 }
 
 /// The inputs without which the calls for a state still give the same, on all inputs measured. Of two

@@ -5,6 +5,7 @@ pub(crate) mod answer;
 pub(crate) mod graph;
 pub(crate) mod guesser;
 pub(crate) mod leaning;
+pub(crate) mod limit;
 pub(crate) mod problems;
 pub(crate) mod switch;
 pub(crate) mod way;

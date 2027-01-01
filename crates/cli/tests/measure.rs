@@ -187,6 +187,16 @@ fn a_way_to_do_it_for_less_is_named_unless_it_is_kept_on_purpose() {
     assert!(few.contains("intersection on purpose: the same"), "{said}");
     assert!(!said_of("among", said).contains("in place of"), "{said}");
 
+    let best = said_of("most_of", said);
+    assert!(
+        best.contains("majority(n), for which landaulet knows nothing faster"),
+        "{said}"
+    );
+    assert!(
+        best.contains("no way grows more slowly than O(n), as on some"),
+        "{said}"
+    );
+
     let named = said_of("longest_increasing_subsequence", said);
     assert!(
         named.contains("O(n log n) in place of O(n²) to solve longest_increasing_subsequence(n)")

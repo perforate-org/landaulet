@@ -285,7 +285,8 @@ impl Formula {
     }
 
     /// The function called, if the formula is nothing but calls of one.
-    pub(crate) fn only_call(&self) -> Option<&Call> {
+    #[must_use]
+    pub fn only_call(&self) -> Option<&Call> {
         let [call] = self.calls.as_slice() else {
             return None;
         };

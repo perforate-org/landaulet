@@ -3,7 +3,8 @@
 use landaulet_core::{Monomial, Order};
 
 use crate::Failure;
-use crate::advice::graph::{Costing, Graph, Limit, Problem};
+use crate::advice::graph::{Costing, Graph, Problem};
+use crate::advice::limit::Least;
 use crate::advice::way::Way;
 use crate::finding::within::Within;
 use crate::measured::observed;
@@ -69,7 +70,7 @@ impl Answer {
             }
             None => graph.ways_of_cases(problem),
         };
-        let limits = graph.limits(problem);
+        let limits = graph.limits(problem)?;
         Ok(Self {
             problem: problem.name().to_owned(),
             means: problem.means.clone(),
@@ -82,7 +83,7 @@ impl Answer {
                 .into_iter()
                 .map(Better::of)
                 .collect::<Result<_, _>>()?,
-            limits: limits.iter().map(Limit::told).collect::<Result<_, _>>()?,
+            limits: limits.iter().map(Least::told).collect(),
         })
     }
 

@@ -4,6 +4,8 @@ use landaulet_core::{Call, Formula, Order, Rule, RuleError};
 use serde::Deserialize;
 
 use crate::Failure;
+#[cfg(test)]
+use crate::advice::way::Way;
 
 /// What no way to solve a problem can do, as the file has it.
 #[derive(Clone, Deserialize)]
@@ -142,16 +144,15 @@ impl Least {
         format!("{least}{given}{see}")
     }
 
-    /// Whether it holds whatever a way goes by, and whatever is found out yet.
+    /// Whether a way is known to be bound by it. One on what some ways go by does not bind others: to
+    /// hash is not to compare.
     #[cfg(test)]
-    pub(super) const fn is_sure(&self) -> bool {
-        matches!(self.limit.holds, Holds::Must(_))
-    }
-
-    /// Whether it is only of ways that go by some operations.
-    #[cfg(test)]
-    pub(super) const fn is_of_some_ways(&self) -> bool {
-        matches!(self.limit.holds, Holds::By(_))
+    pub(super) const fn binds(&self, way: &Way) -> bool {
+        match self.limit.holds {
+            Holds::Must(_) => true,
+            Holds::By(_) => false,
+            Holds::Unless(_) => way.only_if.is_none(),
+        }
     }
 
     #[cfg(test)]
@@ -162,7 +163,7 @@ impl Least {
     /// Whether it is said where it is shown, unless that takes no more than a look.
     #[cfg(test)]
     pub(super) fn is_shown(&self) -> bool {
-        self.is_sure() || self.limit.source.is_some()
+        matches!(self.limit.holds, Holds::Must(_)) || self.limit.source.is_some()
     }
 }
 

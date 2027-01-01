@@ -258,23 +258,21 @@ mod tests {
         }
     }
 
-    /// A limit on what some ways go by does not hold of others: to hash is not to compare.
+    /// Whether no way that a limit binds does better.
+    fn is_kept(graph: &Graph, problem: &Problem, limit: &Least) -> bool {
+        let least = on_as_many(problem, &limit.cost());
+        let ways = graph.ways(problem).into_iter();
+        let mut bound = ways.filter(|it| limit.binds(&it.way));
+        bound.all(|it| !is_lower(&on_as_many(problem, &it.cost), &least))
+    }
+
     #[test]
     fn no_way_does_what_none_can() {
         let graph = Graph::read().unwrap();
         for problem in graph.problems() {
             for limit in graph.limits(problem).unwrap() {
                 assert!(limit.is_shown(), "{}", problem.name());
-                if limit.is_of_some_ways() {
-                    continue;
-                }
-                let least = on_as_many(problem, &limit.cost());
-                for way in graph.ways(problem) {
-                    if limit.is_sure() || way.way.only_if.is_none() {
-                        let way = on_as_many(problem, &way.cost);
-                        assert!(!is_lower(&way, &least), "{}", problem.name());
-                    }
-                }
+                assert!(is_kept(&graph, problem, &limit), "{}", problem.name());
             }
         }
     }

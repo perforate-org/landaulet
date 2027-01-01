@@ -19,8 +19,8 @@ Code, comments, commit messages and pull requests are in English.
   tell how often it is right. `landaulet` runs it, or any other that answers the same, for `--guess`.
 
 - `prove`: a program that proves how many steps functions in Rust take at most. `landaulet prove` runs
-  it, or any other that answers the same. `walk.py`, `library.py` and `lemmas.py` say what a proof
-  rests on: a mistake there makes false ones.
+  it, or any other that answers the same. What a proof rests on is how it reads a program, `library/`
+  and `lemmas.py`: a mistake there makes false ones. `prover.py` names the files.
 
 - `lean`: proofs that the rules by which orders are compared are right. A change of `Order` or of how
   `Cost` is put together changes them too.

@@ -1,109 +1,131 @@
-"""What locals hold: numbers, and things that have a size. A number is an ``int`` or a z3 term."""
+"""What locals hold. A number is an ``int`` or a z3 term.
+
+What is behind a shared reference or in a box stands for the reference itself, as nothing changes it as
+long as it is borrowed. One that may be written through is a ``Ref`` and says where that is.
+"""
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from enum import Enum
 from typing import Any
 
-import z3
-
-from mir import BITS, Function
+from kinds import Field, Type
+from places import Part
 
 Number = Any
 
-ELEMENT = rf"({'|'.join([*BITS, 'bool'])})"
+# The most that the elements of something hold, by name: ``powers.len``, or "" for a plain number.
+# What is not in it may be any number.
+Most = dict[str, Number]
 
 
 class Unsupported(Exception):
     """Something in the program that is not understood."""
 
 
+class Needs(Exception):
+    """What a function takes has to be known first."""
+
+
 @dataclass(frozen=True)
-class Slice:
+class Coll:
+    """Anything that has a length: a slice, a ``Vec``, a text, a map."""
+
     len: Number
+    each: Most = field(default_factory=dict)
+    # Its elements from ``start`` on, where they are known.
     items: list[Any] | None = None
     start: int = 0
 
 
 @dataclass(frozen=True)
-class Range:
-    start: Number
-    end: Number
+class Made:
+    """A struct, an enum or a tuple, of which the fields in ``own`` were set.
+
+    The others have their names after ``label``, and may be anything. Without a label it has no others.
+    """
+
+    label: str = ""
+    own: dict[Field, Any] = field(default_factory=dict)
+    variant: str | None = None
+
+    def but(self, at: Field, value: Any) -> Made:
+        return replace(self, own=self.own | {at: value})
+
+
+@dataclass(frozen=True)
+class Code:
+    """A function or a closure that holds nothing, given as a value."""
+
+    type: Type
+
+
+@dataclass(frozen=True)
+class Hidden:
+    """Something behind a ``dyn``, with the type that it has."""
+
+    value: Any
+    type: Type
+
+
+class Pace(Enum):
+    """What an iterator gives of what is left."""
+
+    EACH = "each"
+    # It may pass over some.
+    SOME = "some"
 
 
 @dataclass(frozen=True)
 class Iter:
+    """An iterator: how many are left at most, and what they hold.
+
+    ``due`` is what the functions in it still take for all that is left, and ``None`` if it has none.
+    """
+
     left: Number
-    of: Slice | None = None
+    each: Most = field(default_factory=dict)
+    due: Number | None = None
+    pace: Pace = Pace.EACH
+    of: Coll | None = None
+    # The parts of an item that may be written through, each with where the elements are.
+    borrows: tuple[tuple[tuple[Part, ...], Ref], ...] = ()
+
+    @property
+    def owed(self) -> Number:
+        return 0 if self.due is None else self.due
 
 
 @dataclass(frozen=True)
-class Vec:
-    len: Number
-    items: tuple[Any, ...] | None = None
+class At:
+    """An element, by its place."""
+
+    index: Number
 
 
 @dataclass(frozen=True)
 class Ref:
-    """A borrowed local."""
+    """Where something is: in which local or cell, and in what part of it."""
 
-    local: str
+    root: str
+    path: tuple[Part | At, ...] = ()
 
-
-@dataclass(frozen=True)
-class Element:
-    """A borrowed element."""
-
-    value: Any
+    def then(self, *steps: Part | At) -> Ref:
+        return Ref(self.root, (*self.path, *steps))
 
 
-@dataclass(frozen=True)
-class Maybe:
-    """An ``Option`` of which it is known which one it is."""
-
-    is_some: bool
-    value: Any = None
+def join(*names: str) -> str:
+    return ".".join(filter(None, names))
 
 
-SIZED: list[tuple[re.Pattern[str], type, tuple[str, ...]]] = [
-    (re.compile(rf"&(?:mut )?\[{ELEMENT}\]"), Slice, ("len",)),
-    (re.compile(rf"std::vec::Vec<{ELEMENT}>"), Vec, ("len",)),
-    (re.compile(rf"std::slice::Iter<'_, {ELEMENT}>"), Iter, ("left",)),
-    (re.compile(r"(?:std|core)::ops::Range<usize>"), Range, ("start", "end")),
-]
+def under(each: Most, name: str) -> Most:
+    """What stands below this name, by the rest of the name."""
+    if not name:
+        return dict(each)
+    found = {it[len(name) + 1 :]: size for it, size in each.items() if it.startswith(name + ".")}
+    return found | ({"": each[name]} if name in each else {})
 
 
-def sized(type_: str) -> tuple[type, tuple[str, ...]] | None:
-    """The class of values of this type, and the sizes that they have."""
-    return next(((made, sizes) for it, made, sizes in SIZED if it.fullmatch(type_)), None)
-
-
-def element(type_: str) -> str:
-    """The type of what a slice holds."""
-    found = re.search(rf"\[{ELEMENT}\]", type_)
-    if not found:
-        raise Unsupported(f"an element of {type_}")
-    return found[1]
-
-
-def sizes(local: str, value: Any) -> dict[str, Number]:
-    """The numbers that tell how large a value is, by name."""
-    for _, made, names in SIZED:
-        if isinstance(value, made):
-            return {f"{local}.{name}": getattr(value, name) for name in names}
-    if isinstance(value, bool):
-        return {local: int(value)}
-    if z3.is_bool(value):
-        return {local: z3.If(value, 1, 0)}
-    return {local: value} if isinstance(value, int) or z3.is_expr(value) else {}
-
-
-def all_sizes(locals_: list[str], values: list[Any]) -> dict[str, Number]:
-    return {k: v for it, value in zip(locals_, values) for k, v in sizes(it, value).items()}
-
-
-def sizes_at(function: Function, at: str, state: dict[str, Any]) -> dict[str, Number]:
-    """The sizes that a bound may speak of there."""
-    kept = [it for it in function.needed(at) if it in function.telling]
-    return all_sizes(kept, [state[it] for it in kept])
+def prefixed(each: Most, name: str) -> Most:
+    return {join(name, it): size for it, size in each.items()}

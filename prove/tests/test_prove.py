@@ -7,9 +7,9 @@ import sys
 import tempfile
 import unittest
 
-from helping import HERE, SOURCE, TEXT, mir, over, rust
+from helping import HERE, SOURCE, over, prove, read
 
-FUNCTIONS, _ = mir.read(TEXT)
+FUNCTIONS = read(SOURCE)
 
 BOUNDS = {
     "sum": "xs.len + 2",
@@ -20,7 +20,7 @@ BOUNDS = {
     # Two loops, one in the other, but the inner one never goes back.
     "window": "3 * xs.len + 2",
     "next_greater": "3 * xs.len + 2",
-    "merge": "xs.len + ys.len + 4",
+    "merge": "out.len + 4",
     "partition": "xs.len + 2",
 }
 
@@ -51,7 +51,7 @@ def answers(asked: dict[str, object]) -> dict[str, dict[str, dict[str, str]]]:
 
 class Proves(unittest.TestCase):
     def test_bounds(self) -> None:
-        found = rust.prove_all(FUNCTIONS, [*BOUNDS, *MEASURED], MEASURED)
+        found = prove(FUNCTIONS, [*BOUNDS, *MEASURED], MEASURED)
         bounds = {name: it["proved"]["bound"] for name, it in found.items() if "proved" in it}
         self.assertEqual({it: bounds.get(it) for it in BOUNDS}, BOUNDS)
         # Of the base measured, which is rounded down, there is no bound: of one a little above it is.
@@ -69,8 +69,8 @@ class Proves(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             changed = pathlib.Path(out, "changed.rs")
             changed.write_text(source)
-            functions, _ = mir.read(rust.emitted(changed))
-        found = rust.prove_all(functions, [name for name, _, _ in CHANGES], {})
+            functions = read(changed)
+        found = prove(functions, [name for name, _, _ in CHANGES])
         for name, answer in found.items():
             with self.subTest(name):
                 self.assertTrue(over(functions, name, BOUNDS[name]), "the change does nothing")
@@ -84,10 +84,11 @@ class Proves(unittest.TestCase):
             self.assertIn("endless", found[name])
 
     def test_what_is_not_understood(self) -> None:
-        for name in ("even", "joined"):
-            self.assertIn("unsupported", rust.prove_all(FUNCTIONS, [name], {})[name])
-        found = answers({"source": str(SOURCE), "only": "Counter::add"})
-        self.assertEqual(found, {})
+        for name in ("even", "odd"):
+            self.assertIn("unsupported", prove(FUNCTIONS, [name])[name])
+
+    def test_no_search_goes_on_for_ever(self) -> None:
+        self.assertIn("unproved", prove(FUNCTIONS, ["collatz"])["collatz"])
 
 
 if __name__ == "__main__":

@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from attempt import End
-from mir import Function
+from function import Function
+from proved import Proved
 from prover import Prover
-from rows import Proved
 from terms import Family, Of, Term
 
 # What bounds are looked for, one after the other, if nothing is known of how a function grows.
@@ -50,9 +50,10 @@ class Hint:
     # The highest power of each size.
     powers: dict[str, int]
 
-    def allows(self, term: Term) -> bool:
-        return set(term.args) <= set(self.powers) and all(
-            term.sizes.count(it) <= self.powers.get(it, 0) for it in set(term.sizes)
+    def allows(self, term: Term, called: Callable[[str], str]) -> bool:
+        sizes = [called(it) for it in term.sizes]
+        return {called(it) for it in term.args} <= set(self.powers) and all(
+            sizes.count(it) <= self.powers.get(it, 0) for it in set(sizes)
         )
 
 
@@ -82,18 +83,12 @@ def plan(function: Function, orders: list[str]) -> Iterable[Try]:
     least = (False, 0, False)
     if orders:
         hint = max(map(read_order, orders), key=lambda it: rank(it.family))
-        local = {name: it for it, name in function.names.items()}
-        hint.powers = {
-            ".".join([local.get(head, head), *rest]): power
-            for name, power in hint.powers.items()
-            for head, *rest in [name.split(".")]
-        }
         least = rank(hint.family)
         base = hint.family.base
         # A base that was measured is rounded, maybe down, where no bound can be.
         bases = [base, base + Fraction(1, 1000)] if base else [None]
         families = (Family(hint.family.degree, hint.family.of, it) for it in bases)
-        yield from (Try(it, hint.allows) for it in families)
+        yield from (Try(it, lambda term: hint.allows(term, function.called)) for it in families)
     yield from (Try(it, lambda term: True) for it in LADDER if rank(it) >= least)
 
 

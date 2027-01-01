@@ -9,13 +9,12 @@ from typing import Any
 import z3
 
 from cuts import Cut
+from function import START
 from invariants import solver
 from lemmas import Lemmas
 from linear import Row
-from mir import START
 from rows import Formulas, Rows
 from unknowns import Piece
-from values import all_sizes, sizes_at
 
 # What the sizes of a state to learn from are kept under first: small ones are found soonest.
 SMALL = 6
@@ -37,21 +36,26 @@ class Inequality:
         self._calls = self._called()
         self._after = None
         if piece and piece.way.to:
-            self._after = sizes_at(rows.function, piece.way.to, piece.way.state)
+            self._after = self._plain(piece.way.after())
+        if piece:
+            self._steps = self._lemmas.known(piece.way.steps)
         scale = math.lcm(_scale(formulas), *(_scale({"": it.bound}) for it in rows.proved.values()))
         here = self._lemmas.total(formulas[cut.at], cut.here, scale)
-        self._facts = [*(piece.where if piece else cut.where), *cut.facts()]
+        where = piece.where if piece else cut.where
+        self._facts = [*map(self._lemmas.known, where), *cut.facts()]
         self._breaks = here < self._needed(formulas, scale)
 
     def _called(self) -> list[tuple[str, dict[str, Any]]]:
-        functions = self._piece.way.functions if self._piece else {}
         calls = self._piece.way.calls if self._piece else []
-        return [(name, all_sizes(functions[name].args, args)) for name, args in calls]
+        return [(name, self._plain(given)) for name, given in calls]
+
+    def _plain(self, sizes: dict[str, Any]) -> dict[str, Any]:
+        return {name: self._lemmas.known(size) for name, size in sizes.items()}
 
     def _needed(self, formulas: Formulas, scale: int) -> Any:
         if not self._piece:
             return z3.IntVal(0)
-        needed = z3.IntVal(scale * (self._piece.way.steps + (self._cut.at == START)))
+        needed = z3.IntVal(0) + scale * (self._steps + int(self._cut.at == START))
         for name, given in self._calls:
             known = self._rows.proved.get(name)
             bound = known.bound if known else formulas[START]
@@ -97,7 +101,8 @@ class Inequality:
         calls = [(name, _numbers(state, given)) for name, given in self._calls]
         after = _numbers(state, self._after) if self._after is not None else None
         way = self._piece.way
-        return self._rows.of(Step(self._cut.at, here, way.steps, calls, way.to, after))
+        steps = _numbers(state, {"": self._steps})[""]
+        return self._rows.of(Step(self._cut.at, here, steps, calls, way.to, after))
 
 
 def _scale(formulas: Formulas) -> int:
@@ -125,11 +130,11 @@ def falls_after(rows: Rows, formulas: Formulas, cut: Cut, piece: Piece) -> Row |
     """Where the formula at the next head is below 0 though the one here was not."""
     to = piece.way.to
     lemmas = Lemmas(rows.family.base, cut.here.values())
-    after = sizes_at(rows.function, to, piece.way.state)
+    after = {name: lemmas.known(size) for name, size in piece.way.after().items()}
     scale = _scale(formulas)
     before = lemmas.total(formulas[cut.at], cut.here, scale)
     now = lemmas.total(formulas[to], after, scale)
-    facts = [*piece.where, *cut.facts(), *lemmas.facts()]
+    facts = [*map(lemmas.known, piece.where), *cut.facts(), *lemmas.facts()]
     asking = solver(*facts, before >= 0, now < 0, seconds=1.5)
     answer = asking.check()
     if answer == z3.unsat:

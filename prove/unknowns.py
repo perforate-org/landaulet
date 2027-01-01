@@ -8,13 +8,21 @@ from typing import Any
 
 import z3
 
-import library
-from mir import BITS, START, Function
-from values import Range, Slice, Unsupported, sized
+from carried import renewed
+from frames import Frame, sizes
+from function import START, Function
+from lemmas import DIGITS
+from memory import Memory
+from program import Program
+from structure import BITS, behind
+from values import Made, Most, Number, Unsupported
 from walk import Dead, Way
 
-# What is known of the number that a function returns, given its arguments.
-Facts = Callable[[str, list[Any], Any], list[Any]]
+# What is known of what a function returns and writes, given its arguments.
+Facts = Callable[[Function, Most, Callable[[], Most]], list[Any]]
+
+# More ways than this through one piece take too long to look at.
+MOST_WAYS = 400
 
 
 class Unknowns:
@@ -30,8 +38,26 @@ class Unknowns:
         self.ends: list[tuple[Way, list[Any]]] = []
         self._label, self._facts, self._made = label, facts, 0
         self._choices, self._taken = choices, []
+        self._seen: set[str] = set()
 
-    def choose(self, way: Way, condition: Any) -> bool:
+    def fresh(self) -> str:
+        self._made += 1
+        return f"{self._label}.{self._made}"
+
+    def number(self, name: str, least: int, most: int) -> Any:
+        number = z3.Int(name)
+        if name not in self._seen:
+            self._seen.add(name)
+            self.where += [number >= least, number <= most]
+        return number
+
+    def truth(self, name: str) -> Any:
+        return z3.Bool(name)
+
+    def bound(self, name: str, most: Number) -> None:
+        self.where.append(z3.Int(name) <= most)
+
+    def choose(self, condition: Any) -> bool:
         condition = z3.simplify(condition)
         if z3.is_true(condition) or z3.is_false(condition):
             return z3.is_true(condition)
@@ -51,43 +77,40 @@ class Unknowns:
         solver.add(*self.where, condition)
         return solver.check() != z3.unsat
 
-    def any(self, way: Way, type_: str) -> Any:
-        """Anything that a value of this type can be."""
-        if type_ == "()":
-            return ()
-        if type_ == "bool":
-            return z3.Bool(self._name())
-        if type_ in BITS:
-            number = z3.Int(self._name())
-            self.where += [number >= 0, number < 2 ** BITS[type_]]
-            return number
-        made, sizes = sized(type_) or (None, ())
-        if made is None:
-            raise Unsupported(f"the type `{type_}`")
-        numbers = [self.any(way, "usize") for _ in sizes]
-        if made is not Range:
-            self.where.append(numbers[0] <= library.MOST)
-        return made(*numbers)
-
-    def _name(self) -> str:
-        self._made += 1
-        return f"{self._label}.{self._made}"
-
-    def load(self, way: Way, slice_: Slice, at: Any, type_: str) -> Any:
-        return self.any(way, type_)
-
-    def store(self, slice_: Slice, at: Any, value: Any) -> None:
-        """What is in a slice is not kept."""
-
-    def times(self, way: Way, a: Any, b: Any, bits: int) -> Any:
+    def larger(self, a: Number, b: Number) -> Number:
         if isinstance(a, int) and isinstance(b, int):
-            return a * b % 2**bits
-        if self.choose(way, a * b < 2**bits):
-            return a * b
-        return self.any(way, next(it for it, size in BITS.items() if size == bits))
+            return max(a, b)
+        if a is b or isinstance(b, int) and b == 0:
+            return a
+        return b if isinstance(a, int) and a == 0 else z3.If(a >= b, a, b)
 
-    def divide(self, way: Way, a: Any, b: Any, type_: str) -> tuple[Any, Any]:
-        quotient, rest = self.any(way, type_), self.any(way, type_)
+    def smaller(self, a: Number, b: Number) -> Number:
+        return min(a, b) if isinstance(a, int) and isinstance(b, int) else z3.If(a <= b, a, b)
+
+    def counted(self, value: Any) -> Most:
+        if isinstance(value, bool):
+            return {"": int(value)}
+        if z3.is_bool(value):
+            return {"": z3.If(value, 1, 0)}
+        return {"": value}
+
+    def digits(self, of: Number) -> Number:
+        return max(of, 0).bit_length() if isinstance(of, int) else DIGITS(of)
+
+    def product(self, a: Number, b: Number, type_: str) -> Number:
+        if isinstance(a, int) and isinstance(b, int):
+            return a * b % 2 ** BITS[type_]
+        if self.choose(a * b < 2 ** BITS[type_]):
+            return a * b
+        return self._any(type_)
+
+    def _any(self, type_: str) -> Any:
+        return self.number(self.fresh(), 0, 2 ** BITS[type_] - 1)
+
+    def parted(self, a: Number, b: Number, type_: str) -> tuple[Number, Number]:
+        if isinstance(a, int) and isinstance(b, int) and b:
+            return divmod(a, b)
+        quotient, rest = self._any(type_), self._any(type_)
         self.where += [
             # The program has made sure that it does not divide by 0.
             a == b * quotient + rest,
@@ -101,13 +124,41 @@ class Unknowns:
         ]
         return quotient, rest
 
-    def call(self, way: Way, name: str, args: list[Any]) -> Any:
+    def call(self, way: Way, function: Function, frame: Frame) -> Any:
         # It may panic. Then the run ends here, and has cost no more than all that.
-        ended = Way(way.function, way.functions, self, dict(way.state), way.steps, list(way.calls))
+        ended = Way(way.function, self, way.memory.copy(self), way.steps, list(way.calls))
         self.ends.append((ended, list(self.where)))
-        returned = self.any(way, way.functions[name].returns)
-        self.where += self._facts(name, args, returned)
+        given = way.calls[-1][1]
+        returned = way.memory.new(function.returns)
+        way.spoil(frame)
+
+        def after() -> Most:
+            return returned_sizes(way.memory, function, returned, frame)
+
+        self.where += self._facts(function, given, after)
         return returned
+
+
+AFTER = "after "
+# Which variant is returned, as a number.
+VARIANT = "_0.#"
+
+
+def returned_sizes(memory: Memory, function: Function, returned: Any, frame: Frame | None) -> Most:
+    """The sizes of what a function returned, and those of what it could write to."""
+    found = {
+        f"_0.{it}" if it else "_0": size
+        for it, size in memory.sizes(function.returns, returned).items()
+    }
+    plain = behind(function.returns)
+    if plain.name in ("Option", "bool") and isinstance(returned, Made):
+        found[VARIANT] = memory.variant(plain, returned)
+    written = frame.memory if frame else memory
+    cells = [it for it in written.values if it.startswith("*_")]
+    inner = Memory(
+        memory.program, memory.world, written.types, {it: written.values[it] for it in cells}
+    )
+    return found | {AFTER + it: size for it, size in sizes(inner).items()}
 
 
 @dataclass
@@ -118,33 +169,53 @@ class Piece:
     where: list[Any]
 
 
-def pieces(
-    functions: dict[str, Function],
-    function: Function,
-    at: str,
-    facts: Facts,
-) -> tuple[dict[str, Any], list[Any], Iterator[Piece]]:
-    """Any state there, what holds of it, and every way on from it."""
-    start = Unknowns(at, [], [], facts)
-    state = {it: start.any(None, function.types[it]) for it in function.needed(at)}
-    known = list(start.where)
+@dataclass
+class Start:
+    """Any state at a cut, and what holds of it."""
 
-    def begin(choices: list[bool]) -> tuple[Way, Unknowns]:
-        world = Unknowns(f"{at}'", list(known), choices, facts)
-        return Way(function, functions, world, dict(state)), world
-
-    return state, known, _ways(at, begin)
+    at: str
+    memory: Memory
+    where: list[Any]
 
 
-def _ways(at: str, begin: Callable[[list[bool]], tuple[Way, Unknowns]]) -> Iterator[Piece]:
+def entry(program: Program, function: Function) -> Start:
+    """Any state in which the function is called."""
+    world = Unknowns(START, [], [], _no_facts)
+    memory = Memory(program, world, dict(function.types), stands=function.stands)
+    for local in function.args:
+        memory.values[local] = memory.any(function.types[local], local)
+    sizes(memory)
+    return Start(START, memory, world.where)
+
+
+def head(at: str, arrived: Memory) -> Start:
+    """Any state at a head that is like one which got there."""
+    world = Unknowns(at, [], [], _no_facts)
+    memory = renewed(arrived, world, at)
+    sizes(memory)
+    return Start(at, memory, world.where)
+
+
+def _no_facts(*_: Any) -> list[Any]:
+    raise Unsupported("a call before the start")
+
+
+def pieces(function: Function, start: Start, facts: Facts) -> Iterator[Piece]:
+    """Every way on from there."""
     left: list[list[bool]] = [[]]
     ends: dict[str, Piece] = {}
+    count = 0
     while left:
-        way, world = begin(left.pop())
+        count += 1
+        if count > MOST_WAYS:
+            raise Unsupported("too many ways through one piece")
+        world = Unknowns(f"{start.at}'", list(start.where), left.pop(), facts)
+        way = Way(function, world, start.memory.copy(world))
         try:
-            way.go(at)
+            way.go(start.at)
             # One that panics at once costs nothing, but for the entry.
-            if any((way.to, way.returns, way.calls, at == START)):
+            costs = way.calls or not _is_0(way.steps)
+            if way.to or way.returns or costs or start.at == START:
                 yield Piece(way, world.where)
         except Dead:
             pass
@@ -152,3 +223,7 @@ def _ways(at: str, begin: Callable[[list[bool]], tuple[Way, Unknowns]]) -> Itera
         for ended, where in world.ends:
             ends.setdefault(repr((where, ended.calls)), Piece(ended, where))
     yield from ends.values()
+
+
+def _is_0(steps: Number) -> bool:
+    return isinstance(steps, int) and steps == 0

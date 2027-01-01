@@ -7,59 +7,18 @@ go on holding. What is left holds in every run, as it does at the start and is k
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any
 
 import z3
 
-from mir import START
+from function import START
+from relations import CHAINS, Kind, Relation, Sizes
 from unknowns import Piece
-
-Sizes = Mapping[str, Any]
-
-
-class Kind(Enum):
-    LESS = "<"
-    AT_MOST = "<="
-    AT_MOST_1_OVER = "<= 1 +"
-    AT_MOST_2_OVER = "<= 2 +"
-    SOME = ">= 1"
-    TWO = ">= 2"
-    TOGETHER = "+"
-
-
-HOLDS: dict[Kind, Callable[..., Any]] = {
-    Kind.LESS: lambda a, b: a < b,
-    Kind.AT_MOST: lambda a, b: a <= b,
-    Kind.AT_MOST_1_OVER: lambda a, b: a <= b + 1,
-    Kind.AT_MOST_2_OVER: lambda a, b: a <= b + 2,
-    Kind.SOME: lambda a: a >= 1,
-    Kind.TWO: lambda a: a >= 2,
-    Kind.TOGETHER: lambda a, b, c: a + b <= c,
-}
-
-# Each is said by any that stands before it.
-CHAINS = (
-    (Kind.LESS, Kind.AT_MOST, Kind.AT_MOST_1_OVER, Kind.AT_MOST_2_OVER),
-    (Kind.TWO, Kind.SOME),
-)
 
 # More sizes than this make too many sums of two of them.
 MOST_SUMMED = 6
-
-
-@dataclass(frozen=True)
-class Relation:
-    kind: Kind
-    names: tuple[str, ...]
-
-    def holds(self, sizes: Sizes) -> Any:
-        return HOLDS[self.kind](*(sizes[it] for it in self.names))
-
-    def is_about(self, names: Iterable[str]) -> bool:
-        return set(self.names) <= set(names)
 
 
 def _candidates(names: list[str], given: list[str]) -> Iterable[Relation]:
@@ -114,19 +73,24 @@ def find(
 def _kept(move: Move, known: list[Relation], asked: list[Relation]) -> list[Relation]:
     """Those that still hold after the piece."""
     holding = [it.holds(move.here) for it in known]
-    asking = solver(*move.piece.where, *holding)
+    return kept_by([*move.piece.where, *holding], move.after, asked)
+
+
+def kept_by(facts: list[Any], after: Sizes, asked: list[Relation]) -> list[Relation]:
+    """Those that hold of these sizes wherever the facts do."""
+    asking = solver(*facts)
     while asked:
         asking.push()
-        asking.add(z3.Or(*(z3.Not(it.holds(move.after)) for it in asked)))
+        asking.add(z3.Or(*(z3.Not(it.holds(after)) for it in asked)))
         answer = asking.check()
         state = asking.model() if answer == z3.sat else None
         asking.pop()
         if answer == z3.unsat:
             return asked
         if state is None:
-            return [it for it in asked if asking.check(z3.Not(it.holds(move.after))) == z3.unsat]
+            return [it for it in asked if asking.check(z3.Not(it.holds(after))) == z3.unsat]
         # One state rules out all that it breaks.
-        left = [it for it in asked if _is_true(state, it.holds(move.after))]
+        left = [it for it in asked if _is_true(state, it.holds(after))]
         if len(left) == len(asked):
             return []
         asked = left

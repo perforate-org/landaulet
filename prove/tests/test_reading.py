@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import json
+import math
 import pathlib
 import random
 import re
 import subprocess
 import tempfile
 import unittest
-from trace import Endless, Long, Runner, Stopped, _input, copied
+from trace import Inputs, run
 from typing import Any
 
-from helping import SOURCE, TEXT, mir
+from helping import SOURCE, read
 
-from values import Slice, element
+from kinds import Type
+from program import Program
 
 MAIN = """
 static STEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -27,7 +29,8 @@ fn run(call: impl FnOnce() -> String + std::panic::UnwindSafe) {
 fn main() { std::panic::set_hook(Box::new(|_| {})); CALLS }
 """
 
-LEFT_OUT = {"even", "odd", "joined", "Counter"}
+# What is given is not known in full, or is not a function.
+LEFT_OUT = {"joined", "Counter"}
 
 
 def counting(source: str) -> str:
@@ -46,37 +49,37 @@ def counting(source: str) -> str:
     )
 
 
-def written(type_: str, value: Any) -> str:
-    if not isinstance(value, Slice):
+def written(type_: Type, value: Any) -> str:
+    if not isinstance(value, list):
         return json.dumps(value)
-    mutable = "mut " if "mut" in type_ else ""
-    return f"&{mutable}Vec::<{element(type_)}>::from({json.dumps(value.items)})[..]"
+    mutable = "mut " if type_.name == "&mut" else ""
+    return f"&{mutable}Vec::<{type_.behind.args[0]}>::from({json.dumps(value)})[..]"
 
 
-def read_runs(functions: dict[str, mir.Function]) -> tuple[list[str], list[str]]:
+def read_runs(program: Program) -> tuple[list[str], list[str]]:
     """Calls in Rust, and what each comes to by what was read."""
     calls, expected = [], []
-    for name, function in functions.items():
-        chance = random.Random(7)
-        for at in range(0 if name in LEFT_OUT else 30):
-            types = [function.types[it] for it in function.args]
-            args = [_input(it, chance, 9 if at < 20 else 40) for it in types]
-            runner = Runner(functions, name, 5000)
-            try:
-                result = json.dumps(runner.call(name, copied(args))).replace("[]", "()")
-            except Stopped:
-                result = "panic"
-            except (Endless, Long):
+    for name in sorted(program.functions.keys() - LEFT_OUT):
+        if "<impl" in name:
+            continue
+        function, chance = program.functions[name], random.Random(7)
+        for at in range(30):
+            given = Inputs(1, 9 if at < 20 else 40, 5000)
+            trace = run(program, name, given, chance, math.inf)
+            if trace.returned is None:
                 continue
-            given = ", ".join(map(written, types, args))
-            calls.append(f'run(|| format!("{{:?}}", {name}({given})));')
-            expected.append(f"{result} {runner.steps}")
+            args = (
+                written(of, it) for of, it in zip(function.given, trace.given.values(), strict=True)
+            )
+            result = json.dumps(trace.returned) if trace.returned != () else "()"
+            calls.append(f'run(|| format!("{{:?}}", {name}({", ".join(args)})));')
+            expected.append(f"{result} {trace.steps}".replace('"panic"', "panic"))
     return calls, expected
 
 
 class Reading(unittest.TestCase):
     def test_runs_are_those_of_the_program(self) -> None:
-        calls, expected = read_runs(mir.read(TEXT)[0])
+        calls, expected = read_runs(read(SOURCE))
         with tempfile.TemporaryDirectory() as out:
             source = pathlib.Path(out, "counting.rs")
             source.write_text(

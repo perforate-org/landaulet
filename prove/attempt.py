@@ -10,10 +10,11 @@ from trace import Trace
 from typing import Any
 
 from cuts import Cut
+from function import START, Function
 from inequality import Inequality, Unsure, falls_after
 from linear import Impossible, Program, Row, Unround
-from mir import START, Function
-from rows import Formulas, Proved, Rows
+from proved import Proved
+from rows import Formulas, Rows
 from terms import Family, Term
 
 # How many rows from runs are kept, and how many of them are used at once.
@@ -87,12 +88,6 @@ class Attempt:
         for term in self._rows.terms[START]:
             value = float(term.at(trace.sizes, self._rows.family.base))
             self._cost[START, term] += value / (1 + trace.steps)
-
-    def _is_too_large(self, *states: dict[str, int] | None) -> bool:
-        """Whether a power of such a size has no room anywhere."""
-        return self._rows.family.base is not None and any(
-            size > 400 for state in states for size in (state or {}).values()
-        )
 
     def _learn(self, row: Row | None, *, used: bool) -> bool:
         return row is not None and self._program.learn(row, used=used)

@@ -47,22 +47,13 @@ OF_TEXTS |= dict.fromkeys(
 )
 
 # Those that give what another gives: all of it, or some.
-SAME = {"Rev", "Copied", "Cloned", "Fuse", "Peekable", "Chain", "StepBy", "Skip", "Take", "Inspect"}
-SOME = {
-    ANY_ITERATOR,
-    "Skip",
-    "StepBy",
-    "Filter",
-    "TakeWhile",
-    "SkipWhile",
-    "FilterMap",
-    "Flatten",
-    "FlatMap",
-    "MapWhile",
-}
-# Those with a function in them.
-WORKING = {"Map", "Filter", "FilterMap", "FlatMap", "TakeWhile", "SkipWhile", "Inspect", "MapWhile"}
-WORKING |= {"Flatten", "Cloned", ANY_ITERATOR, *OF_TEXTS}
+SKIPPING = {"Skip", "StepBy"}
+SAME = SKIPPING | {"Rev", "Copied", "Cloned", "Fuse", "Peekable", "Chain", "Take", "Inspect"}
+# These have a function in them, or something else to do for each, as some of the others do.
+PASSING = {"Filter", "FilterMap", "MapWhile", "TakeWhile", "SkipWhile", "Flatten", "FlatMap"}
+PASSING |= {ANY_ITERATOR}
+SOME = PASSING | SKIPPING
+WORKING = PASSING | {"Map", "Inspect", "Cloned", *OF_TEXTS}
 
 
 def item(program: Program, type_: Type) -> Type | None:

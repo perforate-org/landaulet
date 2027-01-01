@@ -7,6 +7,7 @@ use landaulet_core::{Formula, Order};
 use serde::Deserialize;
 
 use crate::Failure;
+use crate::advice::limit::{Gives, Least, Limit};
 use crate::advice::way::Way;
 use crate::measured::seen::Ask;
 
@@ -29,6 +30,9 @@ pub(crate) struct Problem {
     /// The names of those that it is a case of, which have the same sizes.
     #[serde(default)]
     within: Vec<String>,
+    /// Those that are solved with it, and little more.
+    #[serde(default)]
+    gives: Vec<Gives>,
     /// The loops that ask for this, each for another of the last size, of data of the first.
     #[serde(default)]
     asks: Vec<Ask>,
@@ -44,30 +48,6 @@ pub(crate) struct Costing {
     pub(crate) cost: String,
     #[serde(flatten)]
     pub(crate) way: Way,
-}
-
-/// What no way to solve a problem can do.
-#[derive(Clone, Deserialize)]
-pub(crate) struct Limit {
-    /// The cost that none grows more slowly than.
-    cost: String,
-    /// On which inputs.
-    #[serde(rename = "if")]
-    only_if: String,
-    #[serde(flatten)]
-    holds: Holds,
-    /// Where it is shown.
-    source: String,
-}
-
-/// How far a [`Limit`] holds.
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Holds {
-    /// It is proved of all that go by this alone.
-    By(String),
-    /// Of any way, but for factors below every power, unless something widely believed is false.
-    Unless(String),
 }
 
 impl Graph {
@@ -109,13 +89,17 @@ impl Graph {
         ways.collect()
     }
 
-    /// What no way to solve a problem can do. If nothing is known of it, what none can for its cases
-    /// holds of it too.
-    pub(crate) fn limits(&self, problem: &Problem) -> Vec<Limit> {
+    /// What no way to solve a problem can do: what is known of it, and of all that it gives. If that
+    /// is nothing, what none can do for its cases holds of it too.
+    pub(crate) fn limits(&self, problem: &Problem) -> Result<Vec<Least>, Failure> {
         let cases = self.narrower(problem);
-        let mut all = [problem].into_iter().chain(cases);
-        let known = all.find_map(Problem::own_limits);
-        known.unwrap_or_default().to_vec()
+        for of in [problem].into_iter().chain(cases) {
+            let known = of.known_limits(self)?;
+            if !known.is_empty() {
+                return Ok(known);
+            }
+        }
+        Ok(Vec::new())
     }
 
     fn reached(&self, from: &Problem, leads: impl Fn(&Problem, &Problem) -> bool) -> Vec<&Problem> {
@@ -162,9 +146,22 @@ impl Problem {
         self.ways.iter()
     }
 
-    /// None if nothing is known that no way can do.
-    fn own_limits(&self) -> Option<&[Limit]> {
-        Some(self.limits.as_slice()).filter(|it| !it.is_empty())
+    /// What is known that no way to solve it can do, before what follows from those that it gives,
+    /// each once.
+    fn known_limits(&self, among: &Graph) -> Result<Vec<Least>, Failure> {
+        let own = self.limits.iter().map(Least::own);
+        let mut known: Vec<_> = own.collect::<Result<_, _>>()?;
+        for gives in &self.gives {
+            let call = gives.call()?;
+            let Some(given) = among.problems().find(|it| it.name() == call.name()) else {
+                continue;
+            };
+            for least in given.known_limits(among)? {
+                let least = least.through(gives, &given.call, &given.means)?;
+                known.extend(least.filter(|it| !known.iter().any(|other| other.is_as(it))));
+            }
+        }
+        Ok(known)
     }
 
     /// All its names.
@@ -184,22 +181,6 @@ impl Costing {
             cost: self.cost.clone(),
             way: self.way.clone().if_it(means),
         }
-    }
-}
-
-impl Limit {
-    /// For a person.
-    pub(crate) fn told(&self) -> Result<String, Failure> {
-        let (order, only_if, source) = (order(&self.cost)?, &self.only_if, &self.source);
-        Ok(match &self.holds {
-            Holds::By(means) => format!(
-                "no way by {means} grows more slowly than {order}, if {only_if}: see {source}"
-            ),
-            Holds::Unless(belief) => format!(
-                "no way is faster than {order} by a power of n, if {only_if}, unless {belief} is \
-                 false: see {source}"
-            ),
-        })
     }
 }
 
@@ -253,20 +234,68 @@ mod tests {
         }
     }
 
+    /// Every one that a problem leads to by what it gives.
+    fn given<'a>(graph: &'a Graph, problem: &Problem) -> Vec<&'a Problem> {
+        graph.reached(problem, |from, to| {
+            let mut calls = from.gives.iter().map(|it| it.call().unwrap());
+            calls.any(|call| call.name() == to.name())
+        })
+    }
+
+    #[test]
+    fn what_a_problem_gives_is_known_with_as_many_sizes_and_never_gives_it_back() {
+        let graph = Graph::read().unwrap();
+        for problem in graph.problems() {
+            for gives in &problem.gives {
+                let call = gives.call().unwrap();
+                let given = graph.problems().find(|it| it.name() == call.name());
+                let many = sizes(given.unwrap()).split(',').count();
+                assert_eq!(call.sizes().len(), many, "{}", problem.name());
+            }
+            let around = given(&graph, problem);
+            let back = around.iter().flat_map(|it| given(&graph, it));
+            assert!(back.into_iter().all(|it| it.name() != problem.name()));
+        }
+    }
+
+    /// Whether no way that a limit binds does better.
+    fn is_kept(graph: &Graph, problem: &Problem, limit: &Least) -> bool {
+        let least = on_as_many(problem, &limit.cost());
+        let ways = graph.ways(problem).into_iter();
+        let mut bound = ways.filter(|it| limit.binds(&it.way));
+        bound.all(|it| !is_lower(&on_as_many(problem, &it.cost), &least))
+    }
+
     #[test]
     fn no_way_does_what_none_can() {
         let graph = Graph::read().unwrap();
         for problem in graph.problems() {
-            for limit in graph.limits(problem) {
-                let least = on_as_many(problem, &limit.cost);
-                let ways = graph.ways(problem);
-                for sure in ways.iter().filter(|it| it.way.only_if.is_none()) {
-                    let way = on_as_many(problem, &sure.cost);
-                    assert!(!is_lower(&way, &least), "{}", problem.name());
-                }
-                assert!(limit.told().unwrap().contains("https://"));
+            for limit in graph.limits(problem).unwrap() {
+                assert!(limit.is_shown(), "{}", problem.name());
+                assert!(is_kept(&graph, problem, &limit), "{}", problem.name());
             }
         }
+    }
+
+    #[test]
+    fn limits_come_from_what_a_problem_gives_in_its_own_sizes() {
+        let graph = Graph::read().unwrap();
+        let told = |name: &str| {
+            let problem = graph.problems().find(|it| it.name() == name).unwrap();
+            let limits = graph.limits(problem).unwrap();
+            limits.iter().map(Least::told).collect::<Vec<_>>()
+        };
+        let [all, compared] = told("triangulate").try_into().unwrap();
+        assert!(all.starts_with("no way grows more slowly than O(n), as"));
+        assert!(compared.contains("O(n log n), as what solves this also finds whether"));
+        assert!(compared.contains("(go round the outer edges; then put each x at (x, x²)"));
+        assert!(compared.contains("65Reductions.pdf and https://ibr"));
+
+        let [_, compared] = told("merge_sorted").try_into().unwrap();
+        assert!(compared.contains("than O(k log k), as"), "{compared}");
+
+        let [of_case] = told("nearest_in_plane").try_into().unwrap();
+        assert!(of_case.contains("O(n log n), if both are as large, as"));
     }
 
     #[test]
@@ -278,7 +307,7 @@ mod tests {
                 assert_eq!(by.count(), 1, "{ask:?}");
             }
             assert_eq!(sizes(problem), "n, q)");
-            assert!(!problem.ways.is_empty() || !graph.limits(problem).is_empty());
+            assert!(!problem.ways.is_empty() || !graph.limits(problem).unwrap().is_empty());
             let all = on_as_many(problem, "n * q");
             for costing in &problem.ways {
                 assert!(is_lower(&on_as_many(problem, &costing.cost), &all));

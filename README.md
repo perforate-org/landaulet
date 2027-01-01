@@ -180,6 +180,17 @@ A problem is known by the name of the function, `lis` as well, or by what it dec
 `#[cost(n^2, solves: longest_increasing_subsequence(n))]`. Give it the sizes in the order of
 [the list](crates/cli/advice/problems.json).
 
+If it declares that and nothing faster is known, landaulet tells what is known that no way can do:
+
+```text
+  solves    triangulate(n), for which landaulet knows nothing faster
+            no way grows more slowly than O(n), as on some inputs it has to read every point
+            no way by arithmetic and comparisons alone grows more slowly than O(n log n), as what solves this also finds whether, or which, elements occur twice (go round the outer edges; then put each x at (x, x²), and go round the hull; then compare neighbours afterwards): see ...
+```
+
+The steps in parentheses are how any way to triangulate could be used for the other problem, of which the
+limit is proved. Where no limit is told, none is in the list, which does not mean that there is none.
+
 - Each way to solve a problem names where its cost is shown. The cost holds for every input, unless
   it says `expected`: then it is the mean over the random choices that the way makes, as those of a
   hash function or a pivot.
@@ -377,13 +388,16 @@ nearest_shops
   rescan    _nearest_shop: GOES THROUGH THE SAME AGAIN: O(n²) elements read for O(n) elements held, gone through 112 times at n = 112
             given x, y as q, it finds the nearest of n points in the plane to each of q: build the Voronoi diagram, and find the cell that each is in (O(n log n + q log n) in place of O(n · q))
             see https://courses.csail.mit.edu/6.854/21/Scribe/s28-voronoi/s28-voronoi.html
-            no way by arithmetic and comparisons alone grows more slowly than O(n log n), if q is as large as n: see https://ibr.cs.tu-bs.de/courses/ws2223/ag/papers/Ch3/BenOr.pdf
+            no way by arithmetic and comparisons alone grows more slowly than O(n log n), if both are as large, as what solves this also finds the elements that two collections share (see whether the nearest is as far as 0): see https://ibr.cs.tu-bs.de/courses/ws2223/ag/papers/Ch3/BenOr.pdf
             the same each time: shops
 ```
 
 - The list says which problem is a case of which. What solves the wider one solves its cases, and what no
-  way can do for a case, none can for the wider one.
-- What no way can do is told with what that rests on: a proof for all that go by some operations alone, or
+  way can do for a case, none can for the wider one. It also says which problems can be solved with little
+  more than one call of another, as numbers are sorted by a convex hull: what no way can do for those,
+  none can for the other.
+- What no way can do is told with what that rests on: that all of the input has to be read, a proof for all
+  that go by some operations alone, or
   a belief such as the Strong Exponential Time Hypothesis, of which nobody has shown that it is true.
 - The orders are for large `n` and `q`. For few elements, or few calls, to go through all may cost less.
 

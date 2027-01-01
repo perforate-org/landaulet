@@ -72,6 +72,21 @@ fn count_few(numbers: &[u64]) -> usize {
     count(numbers)
 }
 
+/// Says what it solves, though nothing can do that faster.
+#[cost(n, solves: majority(n))]
+#[inline(never)]
+fn most_of(numbers: &[u64]) -> Option<u64> {
+    let (mut held, mut more) = (None, 0_usize);
+    for number in numbers {
+        match more.checked_sub(1) {
+            None => (held, more) = (Some(*number), 1),
+            Some(_) if held == Some(*number) => more = more.saturating_add(1),
+            Some(fewer) => more = fewer,
+        }
+    }
+    held
+}
+
 /// Named as what it is.
 #[cost(n^2)]
 #[inline(never)]
@@ -172,6 +187,7 @@ fn main() -> ExitCode {
     let liar = Bench::new(of!(liar), points(), input).rounds(8);
     let sum = Bench::new(of!(sum), points(), input).rounds(8);
     let count = Bench::new(of!(count), points(), input).rounds(8);
+    let most_of = Bench::new(of!(most_of), points(), input).rounds(8);
     let count_few = Bench::new(of!(count_few), points(), input).rounds(8);
     let among = Bench::new(of!(among), points(), input).rounds(8);
     let contains = Bench::new(of!(contains), points(), input).rounds(8);
@@ -201,6 +217,7 @@ fn main() -> ExitCode {
         .with(twice.run(|numbers| self::twice(numbers)))
         .with(liar.run(|numbers| self::liar(numbers)))
         .with(count.run(|numbers| self::count(numbers)))
+        .with(most_of.run(|numbers| self::most_of(numbers)))
         .with(count_few.run(|numbers| self::count_few(numbers)))
         .with(among.run(|numbers| self::among(numbers, 1)))
         .with(pairs.run(|numbers| self::pairs(numbers)))

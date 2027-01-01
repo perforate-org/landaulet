@@ -6,7 +6,8 @@ use landaulet_core::{Call, Case, Declaration, Problem as Solves, Rule};
 use landaulet_protocol::Guess;
 
 use crate::Failure;
-use crate::advice::graph::{Graph, Limit, Problem};
+use crate::advice::graph::{Graph, Problem};
+use crate::advice::limit::Least;
 use crate::advice::way::{Advice, Way, is_lower};
 use crate::finding::{Finding, Part};
 
@@ -120,12 +121,12 @@ impl Known {
             let rule = Rule::read(&problem.named(name), &it.cost)?;
             Ok::<_, Failure>((rule, it.way))
         });
-        let limits = graph.limits(problem);
+        let limits = graph.limits(problem)?;
         Ok(Self {
             name: name.to_owned(),
             means: problem.means.clone(),
             ways: ways.collect::<Result<_, _>>()?,
-            limits: limits.iter().map(Limit::told).collect::<Result<_, _>>()?,
+            limits: limits.iter().map(Least::told).collect(),
         })
     }
 

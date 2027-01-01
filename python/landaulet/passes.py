@@ -7,6 +7,7 @@ import types
 from collections.abc import Callable
 from typing import Any
 
+from .asks import Ask, asked
 from .given import is_variable, through, value_of
 from .loops import Loop, Loops, loops_of
 from .operands import Unknown
@@ -60,6 +61,8 @@ class Passes:
         self._functions: dict[tuple[str, ...], int] = {}
         # How each uses its inputs, where that is known.
         self._uses: list[list[Use] | None] = []
+        # What each asks of its data, where that is known.
+        self._asks: list[Ask | None] = []
         self._inputs_of: dict[tuple[types.CodeType, int], tuple[str, ...]] = {}
         self._named: dict[str, tuple[types.CodeType, int]] = {}
         self._rows: list[Row] = []
@@ -134,9 +137,13 @@ class Passes:
         inputs = (name, *read, _EACH)
         path = frame.f_code.co_filename
 
-        def used() -> list[Use] | None:
+        def used() -> tuple[list[Use] | None, Ask | None]:
             found = uses(path, loop.position, inputs[:-1])
-            return found and [*found, Use.FREE]
+            ask = asked(path, loop.position)
+            if found and ask:
+                # That of them is taken which is asked for, whatever came before.
+                found = [Use.FREE if it in ask.kept else use for it, use in zip(inputs, found)]
+            return found and [*found, Use.FREE], ask
 
         self._tell(row, (self._name_in(frame, loop, what), *inputs), given, used)
         return row
@@ -161,7 +168,7 @@ class Passes:
         given = [data, wanted if scan.wanted else Unknown]
         use = Use.EQUAL if scan.wanted else Use.FREE
         row: Row = [None, within, [], None, None, count]
-        self._tell(row, (name, *inputs), given, lambda: [Use.FREE, use])
+        self._tell(row, (name, *inputs), given, lambda: ([Use.FREE, use], None))
         return count
 
     def _tell(
@@ -169,12 +176,14 @@ class Passes:
         row: Row,
         function: tuple[str, ...],
         given: list[Any],
-        used: Callable[[], list[Use] | None],
+        used: Callable[[], tuple[list[Use] | None, Ask | None]],
     ) -> None:
         """Adds a row for a function, by its name and those of its inputs."""
         if function not in self._functions:
             self._functions[function] = len(self._functions)
-            self._uses.append(used())
+            use, ask = used()
+            self._uses.append(use)
+            self._asks.append(ask)
         row[0] = self._functions[function]
         for at, value in enumerate(given):
             number = None if value is Unknown else self._values.number(value, (function, at))
@@ -195,7 +204,8 @@ class Passes:
                 "inputs": inputs,
                 "fixed": [None] * (len(inputs) - 1) + [1],
                 "uses": use and [it.name.lower() for it in use],
+                "asks": ask and ask.told(),
             }
-            for (name, *inputs), use in zip(self._functions, self._uses)
+            for (name, *inputs), use, ask in zip(self._functions, self._uses, self._asks)
         ]
         return functions, [[after + row[0], *row[1:]] for row in self._rows]

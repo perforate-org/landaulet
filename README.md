@@ -155,7 +155,7 @@ what a cache miss costs, so it is no measure of time.
 ## A faster way
 
 landaulet knows some calls that are needlessly dear when made many times, and what to do instead.
-It also knows [some 90 problems](crates/cli/advice/problems.json) with the best ways to solve them,
+It also knows [some 110 problems](crates/cli/advice/problems.json) with the best ways to solve them,
 from range sums and longest increasing subsequences to shortest paths and convex hulls:
 
 ```text
@@ -366,15 +366,34 @@ could be kept instead:
 | asks what comes before or after it | the elements in order |
 | asks for the places before or after it | prefix sums, a sparse table or a segment tree |
 | nothing: only the data tells the calls apart | the result, or a heap |
+| something that solves a known problem, as to take the nearest | what solves that |
 | anything else | not known |
 
-The last ones come after the others and in small letters: `goes through the same again`. Each call may
-need all of the data for what it computes, as the value of a polynomial does, or there may be a way that
-is not known here. No rule tells which, so it is yours to judge. For the other languages nothing is told
-of how, only what could be.
+What is more than to compare is looked up in [the list of problems](crates/cli/advice/problems.json) by
+what is told of each element and how that is put together, such as the least of all distances:
 
-To try: [`rescans.py`](python/examples/rescans.py), [`scans.py`](python/examples/scans.py) and
-[`scans.rs`](crates/cli/examples/scans.rs). [`rescans.md`](crates/cli/tests/rescans.md) has how often it
+```text
+nearest_shops
+  rescan    _nearest_shop: GOES THROUGH THE SAME AGAIN: O(n²) elements read for O(n) elements held, gone through 112 times at n = 112
+            given x, y as q, it finds the nearest of n points in the plane to each of q: build the Voronoi diagram, and find the cell that each is in (O(n log n + q log n) in place of O(n · q))
+            see https://courses.csail.mit.edu/6.854/21/Scribe/s28-voronoi/s28-voronoi.html
+            no way by arithmetic and comparisons alone grows more slowly than O(n log n), if q is as large as n: see https://ibr.cs.tu-bs.de/courses/ws2223/ag/papers/Ch3/BenOr.pdf
+            the same each time: shops
+```
+
+- The list says which problem is a case of which. What solves the wider one solves its cases, and what no
+  way can do for a case, none can for the wider one.
+- What no way can do is told with what that rests on: a proof for all that go by some operations alone, or
+  a belief such as the Strong Exponential Time Hypothesis, of which nobody has shown that it is true.
+- The orders are for large `n` and `q`. For few elements, or few calls, to go through all may cost less.
+
+Where the better way has conditions that landaulet cannot check, or none is known, that comes after the
+others and in small letters: `goes through the same again`.
+Each call may need all of the data for what it computes, or there may be a way that is not known here. It
+is yours to judge. For the other languages nothing is told of how, only what could be.
+
+To try: [`rescans.py`](python/examples/rescans.py), [`rescans_asked.py`](python/examples/rescans_asked.py),
+[`scans.py`](python/examples/scans.py) and [`scans.rs`](crates/cli/examples/scans.rs). [`rescans.md`](crates/cli/tests/rescans.md) has how often it
 is right on small programs of which that is known.
 
 ### Leaning on what nobody promised

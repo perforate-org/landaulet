@@ -30,7 +30,15 @@
 //!   `name, for data`. Such a function may have `uses`: what is done with each input for each element
 //!   of the data, `equal`, `order` or `place` if it is only compared, by whether it is the same as
 //!   something in the element, comes before or after that, or before or after the element's place,
-//!   `free` if the same is done whatever the element holds, and `mixed` for anything else.
+//!   `free` if the same is done whatever the element holds, and `mixed` for anything else. What that
+//!   comes to may be told as `asks`, or null: `{"gathers": ..., "each": ...}`, with what is told of
+//!   each element, given what is asked for, and whether the `least`, the `most` or the `sum` of that
+//!   is taken, or `any` elements of which it is so. It is the `distance` of two numbers, of two points
+//!   in the `plane` or of two `points` of any dimension, the value of a `line`, the inner product
+//!   with a vector of two numbers, a `direction`, or of more, a `product`, a `polynomial` of a fixed
+//!   degree, a `power` as high as the element's place, times the element, a `wave`, a `gaussian`, how
+//!   many `bits` differ, the exclusive or, `xor`, the greatest common `divisor`, or whether the
+//!   element holds it, a `member`.
 //! - `driver given <function> <average|worst|amortized> <fresh|work> <rounds> [<size>=<value> ...]`
 //!   (optional, advertised via [`Varying::Giver`]) readies the input and prints as JSON the
 //!   sequences in it, as [`Given`]. Such a driver takes `with <JSON>` after the sizes of a run too:

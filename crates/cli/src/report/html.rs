@@ -91,6 +91,9 @@ struct WithinDoc {
     function: String,
     /// What to do about data gone through again, if that is known.
     how: Option<String>,
+    /// Where that is shown, and what no way can do.
+    #[serde(default)]
+    notes: Vec<String>,
     overlap: Option<SignatureDoc>,
     headroom: Option<SignatureDoc>,
     rescan: Option<SignatureDoc>,
@@ -394,12 +397,15 @@ fn write_signature(
             format!("<code>{}</code>: ", escape(&it.function))
         });
         let how = within.filter(|_| kind == Kind::Rescan);
-        let how = how.and_then(|it| it.how.as_deref());
+        let how = how.and_then(|it| {
+            let how = it.how.iter().chain(&it.notes).cloned();
+            it.how.as_ref().map(|_| how.collect::<Vec<_>>().join("; "))
+        });
         _ = writeln!(
             out,
             "  <h3>{}</h3>\n  <p>{of}{growth}: {}</p>",
             words.title,
-            escape(how.unwrap_or(words.advice))
+            escape(how.as_deref().unwrap_or(words.advice))
         );
     }
 }

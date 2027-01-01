@@ -274,9 +274,9 @@ fn collect_signatures(name: &str, checked: &Checked, results: &mut Vec<SarifResu
         collect_signature(name, name, signature, advice, results);
     }
     for within in &checked.within {
-        for signature in &within.signatures {
+        for signature in &within.within.signatures {
             let advice = advice(within, signature);
-            collect_signature(name, &within.function, signature, &advice, results);
+            collect_signature(name, &within.within.function, signature, &advice, results);
         }
     }
 }

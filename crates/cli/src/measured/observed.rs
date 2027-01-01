@@ -46,11 +46,6 @@ pub(crate) fn behaviours(observed: &[(Sizes, Observed)]) -> Vec<Behaviour> {
             .iter()
             .any(|(name, data)| it.is_part_of(name, data))
     });
-    // What may have to be as it is comes last.
-    all.sort_by_key(|it| {
-        let way = it.scanned.as_ref().and_then(|scan| scan.way.as_ref());
-        matches!(way, Some(Way::Unknown(_)))
-    });
     all
 }
 

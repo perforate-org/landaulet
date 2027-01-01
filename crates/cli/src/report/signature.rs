@@ -2,9 +2,11 @@
 
 use landaulet_core::number;
 
+use crate::advice::answer::Answered;
 use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::within::Within;
 use crate::measured::observed::{Data, Scan, Way};
+use crate::report::answer;
 
 /// What is said of a [`Kind`] of signature, in all formats.
 pub(super) struct Words {
@@ -117,18 +119,22 @@ fn seen(signature: &Signature) -> String {
 }
 
 /// What was found of a function called within the one measured.
-pub(super) fn within(within: &Within, signature: &Signature) -> Vec<String> {
+pub(super) fn within(answered: &Answered, signature: &Signature) -> Vec<String> {
+    let within = &answered.within;
     let mut lines = words(signature.kind).lines(signature);
     let scan = scan_of(within, signature);
-    if let (Some(how), Some(advice)) = (scan.and_then(how), lines.get_mut(1)) {
+    if let (Some(_), Some(how), Some(advice)) = (scan, how(answered), lines.get_mut(1)) {
         *advice = how;
     }
     if let Some(first) = lines.first_mut() {
-        if scan.is_some_and(|it| matches!(it.way, Some(Way::Unknown(_)))) {
+        if scan.is_some() && answered.may_need_all() {
             let found = words(signature.kind).found;
             *first = first.replacen(found, &found.to_lowercase(), 1);
         }
         *first = format!("{}: {first}", within.function);
+    }
+    if scan.is_some() {
+        lines.extend(notes(answered));
     }
     if signature.kind == Kind::Overlap && !within.without.is_empty() {
         let without = within.without.join(", ");
@@ -144,9 +150,21 @@ pub(super) fn within(within: &Within, signature: &Signature) -> Vec<String> {
 }
 
 /// What to do about something found of a function called within the one measured.
-pub(super) fn advice(within: &Within, signature: &Signature) -> String {
-    let how = scan_of(within, signature).and_then(how);
-    how.unwrap_or_else(|| words(signature.kind).advice.to_owned())
+pub(super) fn advice(answered: &Answered, signature: &Signature) -> String {
+    let scan = scan_of(&answered.within, signature);
+    let Some(how) = scan.and_then(|_| how(answered)) else {
+        return words(signature.kind).advice.to_owned();
+    };
+    let all: Vec<_> = [how].into_iter().chain(notes(answered)).collect();
+    all.join("; ")
+}
+
+/// Where what is known of what the calls ask for is shown, and what no way to do that can do.
+pub(super) fn notes(answered: &Answered) -> Vec<String> {
+    answered
+        .answer
+        .as_ref()
+        .map_or_else(Vec::new, answer::notes)
 }
 
 fn scan_of<'a>(within: &'a Within, signature: &Signature) -> Option<&'a Scan> {
@@ -154,19 +172,23 @@ fn scan_of<'a>(within: &'a Within, signature: &Signature) -> Option<&'a Scan> {
     scanned.filter(|_| signature.kind == Kind::Rescan)
 }
 
-/// What the data could be kept as, in a word for other programs. None if that is not known.
-pub(super) const fn way_str(way: &Way) -> &'static str {
-    match way {
+/// What the data could be kept as, in a word for other programs, "problem" if what the calls ask is
+/// a well-known one. None if nothing is known of them.
+pub(super) fn way_str(answered: &Answered) -> Option<&'static str> {
+    let scan = answered.within.scanned.as_ref()?;
+    Some(match scan.way.as_ref()? {
         Way::Kept => "keep",
         Way::Table(_) => "table",
         Way::Sorted(_) => "sort",
         Way::Ranges(_) => "ranges",
-        Way::Unknown(_) => "unknown",
-    }
+        Way::More(..) if answered.answer.is_some() => "problem",
+        Way::More(..) => "unknown",
+    })
 }
 
 /// The same for a person.
-pub(super) fn how(scan: &Scan) -> Option<String> {
+pub(super) fn how(answered: &Answered) -> Option<String> {
+    let scan = answered.within.scanned.as_ref()?;
     let all = |by: &[String]| by.join(", ");
     let how = match scan.way.as_ref()? {
         Way::Kept => "only the data tells the calls apart: keep the result".to_owned(),
@@ -184,21 +206,30 @@ pub(super) fn how(scan: &Scan) -> Option<String> {
              segment tree for the least or the most",
             all(by)
         ),
-        Way::Unknown(by) => format!(
-            "what it does with {} is more than to compare, so each call may need all of them: no \
-             better way is known here",
-            all(by)
-        ),
+        Way::More(by, _) => match &answered.answer {
+            Some(answer) => answer::how(answer, &all(by)),
+            None => format!(
+                "what it does with {} is more than to compare, so each call may need all of them: no \
+                 better way is known here",
+                all(by)
+            ),
+        },
     };
-    let is_kept = !matches!(scan.way, Some(Way::Unknown(_)));
-    let follows = if is_kept && scan.data == Data::Changing {
-        if matches!(scan.way, Some(Way::Kept)) {
+    let is_known = answered
+        .answer
+        .as_ref()
+        .is_some_and(|it| !it.better.is_empty());
+    let follows = match (scan.data, scan.way.as_ref()?) {
+        (Data::Changing, Way::Kept) => {
             ", brought up to date with what changes; a heap, if it wants the least or the most"
-        } else {
+        }
+        (Data::Changing, Way::More(..)) if is_known => {
+            ", if what is kept can be brought up to date with what changes"
+        }
+        (Data::Changing, Way::Table(_) | Way::Sorted(_) | Way::Ranges(_)) => {
             ", brought up to date with what changes"
         }
-    } else {
-        ""
+        (Data::Same, _) | (Data::Changing, Way::More(..)) => "",
     };
     Some(how + follows)
 }

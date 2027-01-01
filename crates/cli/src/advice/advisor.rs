@@ -5,10 +5,13 @@ use landaulet_protocol::{Function, Guess, Questions};
 use serde::Deserialize;
 
 use crate::Failure;
+use crate::advice::answer::Answered;
+use crate::advice::graph::Graph;
 use crate::advice::problems::{Problems, Solved};
 use crate::advice::switch::Switch;
 use crate::advice::way::{Advice, Way, is_lower};
 use crate::finding::Finding;
+use crate::finding::within::Within;
 use crate::known::Known;
 
 /// The least share of a function's cost that is worth a change.
@@ -18,6 +21,7 @@ const WORTH: f64 = 0.1;
 pub(crate) struct Advisor {
     rules: Vec<(Rule, Way)>,
     problems: Problems,
+    graph: Graph,
 }
 
 /// A rule as its file has it.
@@ -56,8 +60,22 @@ impl Advisor {
             Ok::<_, Failure>((rule, written.way))
         });
         let rules = rules.collect::<Result<_, _>>()?;
-        let problems = Problems::read()?;
-        Ok(Self { rules, problems })
+        let graph = Graph::read()?;
+        let problems = Problems::of(&graph)?;
+        Ok(Self {
+            rules,
+            problems,
+            graph,
+        })
+    }
+
+    /// What is known of what the functions within another ask, those of which nothing better is sure
+    /// last.
+    pub(crate) fn answers(&self, within: Vec<Within>) -> Result<Vec<Answered>, Failure> {
+        let answered = within.into_iter().map(|it| Answered::new(&self.graph, it));
+        let mut answered: Vec<_> = answered.collect::<Result<_, _>>()?;
+        answered.sort_by_key(Answered::may_need_all);
+        Ok(answered)
     }
 
     /// What to ask about the functions of which nobody says what they solve.

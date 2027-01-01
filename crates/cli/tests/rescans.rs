@@ -9,6 +9,42 @@ use std::process::Command;
 
 use serde_json::Value;
 
+/// What is found of a function that goes through data again.
+enum Found {
+    /// In what way the data could be kept instead, or which problem is solved, and whether that is
+    /// settled.
+    Way(String),
+    /// The problem, if no better way is known, and that none can be much better.
+    Hard(String),
+}
+
+impl Found {
+    /// None if nothing was found.
+    fn of(within: &Value) -> Option<Self> {
+        let way = match at(within, "/way") {
+            "problem" => at(within, "/problem"),
+            way => way,
+        };
+        let told = match at(within, "/rescan/verdict") {
+            "rescanned" => way.to_owned(),
+            "unclear" => format!("{way} (unsettled)"),
+            _ => return None,
+        };
+        let has = |key| within.get(key).is_some();
+        let is_hard = has("problem") && has("notes") && !has("better");
+        Some(if is_hard {
+            Self::Hard(told)
+        } else {
+            Self::Way(told)
+        })
+    }
+
+    fn as_str(&self) -> &str {
+        let (Self::Way(told) | Self::Hard(told)) = self;
+        told
+    }
+}
+
 /// What the example says of a function, in the line before the function.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Known {
@@ -35,9 +71,11 @@ impl Known {
     }
 
     /// Whether what is found of a function is the truth.
-    const fn judged(self, found: &[String]) -> &'static str {
+    const fn judged(self, found: &[Found]) -> &'static str {
         match (self, found) {
             (Self::Savable, []) => "WRONG: missed",
+            (Self::Savable, [Found::Hard(_)]) => "WRONG: said to need all",
+            (Self::Needed, [Found::Hard(_)]) => "right: said to need all",
             (Self::Savable, _) | (Self::Needed, []) => "right",
             (Self::Needed, _) => "WRONG: false alarm",
         }
@@ -56,19 +94,10 @@ fn at<'a>(value: &'a Value, pointer: &str) -> &'a str {
     found.unwrap_or_default()
 }
 
-/// In what ways the data could be kept instead, one for each time that something was found, and
-/// whether that is settled.
-fn ways(function: &Value) -> Vec<String> {
+/// One for each time that something was found.
+fn found(function: &Value) -> Vec<Found> {
     let within = function.get("within").and_then(Value::as_array);
-    let ways = within.into_iter().flatten().filter_map(|it| {
-        let way = at(it, "/way");
-        match at(it, "/rescan/verdict") {
-            "rescanned" => Some(way.to_owned()),
-            "unclear" => Some(format!("{way} (unsettled)")),
-            _ => None,
-        }
-    });
-    ways.collect()
+    within.into_iter().flatten().filter_map(Found::of).collect()
 }
 
 fn table(example: &str) -> String {
@@ -91,13 +120,14 @@ fn table(example: &str) -> String {
     assert_eq!(known.len(), functions.len());
     let rows = known.iter().map(|(known, name)| {
         let is_it = |it: &&Value| at(it, "/name") == name;
-        let ways = ways(functions.iter().find(is_it).unwrap());
-        let found = if ways.is_empty() {
+        let all = found(functions.iter().find(is_it).unwrap());
+        let found = if all.is_empty() {
             "nothing".to_owned()
         } else {
-            ways.join(", ")
+            let told = all.iter().map(Found::as_str);
+            told.collect::<Vec<_>>().join(", ")
         };
-        let judged = known.judged(&ways);
+        let judged = known.judged(&all);
         format!("| `{name}` | {} | {found} | {judged} |\n", known.as_str())
     });
     let rows: String = rows.collect();
@@ -121,4 +151,9 @@ fn what_it_was_made_for() {
 #[test]
 fn what_it_was_not_made_for() {
     check("rescans_more.py");
+}
+
+#[test]
+fn what_asks_for_known_problems() {
+    check("rescans_asked.py");
 }

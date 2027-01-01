@@ -5,15 +5,15 @@ use std::collections::BTreeMap;
 use landaulet_core::{Case, Mean, Piece, Point, Shape, Sizes};
 use serde::Serialize;
 
+use crate::advice::answer::Answered;
 use crate::advice::way::{Advice, Bound};
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::versions::Facts;
-use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::outcome::Outcome;
-use crate::report::signature::{how, times, way_str, words};
+use crate::report::signature::{how, notes, times, way_str, words};
 use crate::report::switch::Told;
 use crate::report::{Checked, adversary, leaning};
 
@@ -103,12 +103,22 @@ struct WithinJson {
     /// The input that many calls go through though it is much the same.
     #[serde(skip_serializing_if = "Option::is_none")]
     scanned: Option<String>,
-    /// What it could be kept as instead, "unknown" if what the calls do with it is something that
-    /// no known way answers in general, and in words.
+    /// What it could be kept as instead, "problem" if what the calls do with it solves a
+    /// well-known one, "unknown" if it is anything else that is more than to compare, and in words.
     #[serde(skip_serializing_if = "Option::is_none")]
     way: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     how: Option<String>,
+    /// The name of the well-known problem that the calls solve together, for `q` of them on `n`
+    /// elements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<String>,
+    /// How the cost of the first better way to solve it grows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    better: Option<String>,
+    /// Where that is shown, and what no way to solve it can do.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
     /// The inputs that did not matter to its result, though they told states apart.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     without: Vec<String>,
@@ -309,16 +319,21 @@ fn metric_json(finding: &MetricFinding) -> MetricJson {
     }
 }
 
-fn within_json(within: &Within) -> WithinJson {
+fn within_json(answered: &Answered) -> WithinJson {
+    let Answered { within, answer } = answered;
     let scan = within.scanned.as_ref();
+    let better = answer.as_ref().and_then(|it| it.better.first());
     WithinJson {
         function: within.function.clone(),
         without: within.without.clone(),
         overlap: signature_json(&within.signatures, Kind::Overlap),
         headroom: signature_json(&within.signatures, Kind::Headroom),
         scanned: scan.map(|it| it.input.clone()),
-        way: scan.and_then(|it| it.way.as_ref()).map(way_str),
-        how: scan.and_then(how),
+        way: way_str(answered),
+        how: how(answered),
+        problem: answer.as_ref().map(|it| it.problem.clone()),
+        better: better.map(|it| it.to.to_string()),
+        notes: notes(answered),
         rescan: signature_json(&within.signatures, Kind::Rescan),
     }
 }

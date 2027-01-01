@@ -37,11 +37,23 @@ class LoopsTest(unittest.TestCase):
     def test_what_is_more_than_compared(self) -> None:
         def mix(numbers: list[int], by: int, state: int) -> int:
             for number in numbers:
-                state = state * by + number
+                state = (state ^ number) * by
             return state
 
         found = self.loops(mix, [1, 2], 3, 4)
         self.assertEqual(found, {"for numbers": ({"by": "mixed", "state": "mixed"}, 1)})
+
+    def test_what_is_known_of_it(self) -> None:
+        def nearest(numbers: list[int], to: int, least: int) -> int:
+            for number in numbers:
+                least = min(least, abs(number - to))
+            return least
+
+        found = self.loops(nearest, [1, 2], 3, 4)
+        self.assertEqual(found, {"for numbers": ({"to": "mixed", "least": "free"}, 1)})
+        seen = observe(lambda: None, lambda: nearest([1, 2], 3, 4))
+        asks = [told["asks"] for told in seen["functions"] if told.get("asks")]
+        self.assertEqual(asks, [{"gathers": "least", "each": "distance"}])
 
     def test_one_in_another_and_one_in_brackets(self) -> None:
         def all_pairs(numbers: list[int]) -> int:

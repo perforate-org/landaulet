@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::measured::seen::{Observed, ObservedFunction, Use};
+use crate::measured::seen::{Ask, Observed, ObservedFunction, Use};
 
 use super::calls::Calls;
 
@@ -35,18 +35,18 @@ pub(crate) enum Way {
     Sorted(Vec<String>),
     /// What is told of ranges of places.
     Ranges(Vec<String>),
-    /// Something that no known way answers in general.
-    Unknown(Vec<String>),
+    /// Something more than to compare, and what that is if it can be told.
+    More(Vec<String>, Option<Ask>),
 }
 
 impl Way {
-    fn new(how: Use, by: Vec<String>) -> Self {
+    fn new(how: Use, by: Vec<String>, ask: Option<Ask>) -> Self {
         match how {
             Use::Free => Self::Kept,
             Use::Equal => Self::Table(by),
             Use::Order => Self::Sorted(by),
             Use::Place => Self::Ranges(by),
-            Use::Mixed => Self::Unknown(by),
+            Use::Mixed => Self::More(by, ask),
         }
     }
 }
@@ -55,6 +55,7 @@ impl Way {
 /// functions too, say what they do with what differs from call to call.
 pub(super) fn way(observed: &Observed, function: &str, data: &str) -> Option<Way> {
     let mut uses = Vec::new();
+    let mut asks = Vec::new();
     let mut are_any = false;
     for within in observed.functions() {
         let is_it = within.name() == function || is_part_of(within.name(), function);
@@ -64,7 +65,11 @@ pub(super) fn way(observed: &Observed, function: &str, data: &str) -> Option<Way
         if let Some(used) = within.uses()
             && is_it
         {
-            uses.extend(differing(observed, within, used, input)?);
+            let found = differing(observed, within, used, input)?;
+            if found.iter().any(|(how, _)| *how == Use::Mixed) {
+                asks.push(within.asks());
+            }
+            uses.extend(found);
             are_any = true;
         }
     }
@@ -76,7 +81,13 @@ pub(super) fn way(observed: &Observed, function: &str, data: &str) -> Option<Way
         .into_iter()
         .filter_map(|(how, name)| (how == most).then_some(name))
         .collect();
-    Some(Way::new(most, by.into_iter().collect()))
+    // Of more than one loop, all have to ask the same.
+    asks.dedup();
+    let ask = match asks.as_slice() {
+        [ask] => *ask,
+        _ => None,
+    };
+    Some(Way::new(most, by.into_iter().collect(), ask))
 }
 
 /// What a loop does with its inputs that differ, but for the data.

@@ -121,6 +121,7 @@ fn each(
         let metrics = known.find_metrics(declaration, &measured)?;
         let signatures = Signature::all(&metrics);
         let within = within(&counting, &known, function, &measured, &signatures)?;
+        let within = advisor.answers(within)?;
         let adversary = match measure.inputs {
             Inputs::Own => None,
             Inputs::Searched => adversary(&counting, &known, function, declaration, &findings)?,

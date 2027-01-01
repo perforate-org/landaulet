@@ -49,6 +49,61 @@ pub(crate) struct ObservedFunction {
     /// that is told.
     #[serde(default)]
     uses: Option<Vec<Use>>,
+    /// What that comes to, if it is something known.
+    #[serde(default)]
+    asks: Option<Ask>,
+}
+
+/// What a loop asks of its data that is more than to compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Ask {
+    gathers: Gathers,
+    each: Each,
+}
+
+/// How what is told of each element is put together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Gathers {
+    Least,
+    Most,
+    Sum,
+    /// Those elements of which it is so.
+    Any,
+}
+
+/// What is told of an element, given what is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Each {
+    /// How far two numbers are from each other.
+    Distance,
+    /// The same of two points in the plane.
+    Plane,
+    /// The same of two points of any dimension.
+    Points,
+    /// The value of a line at a place.
+    Line,
+    /// The inner product with a vector of two numbers.
+    Direction,
+    /// The same with any vector.
+    Product,
+    /// The value of a polynomial of a fixed degree.
+    Polynomial,
+    /// The element times a power as high as its place.
+    Power,
+    /// The sine or cosine of a product.
+    Wave,
+    /// The exponential of a square less than zero.
+    Gaussian,
+    /// How many bits differ.
+    Bits,
+    /// The exclusive or.
+    Xor,
+    /// The greatest common divisor.
+    Divisor,
+    /// Whether the element holds it.
+    Member,
 }
 
 /// What each element of some data is given an input for. The later, the more it takes to answer
@@ -184,6 +239,7 @@ impl ObservedFunction {
             fixed: Vec::new(),
             symbol: String::new(),
             uses: None,
+            asks: None,
         }
     }
 
@@ -206,6 +262,10 @@ impl ObservedFunction {
 
     pub(crate) fn uses(&self) -> Option<&[Use]> {
         self.uses.as_deref()
+    }
+
+    pub(crate) fn asks(&self) -> Option<Ask> {
+        self.asks
     }
 
     /// The function's name.

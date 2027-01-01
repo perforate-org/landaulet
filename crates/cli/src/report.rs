@@ -2,6 +2,7 @@
 //! `n`.
 
 mod adversary;
+mod answer;
 mod compare;
 mod html;
 mod json;
@@ -19,16 +20,16 @@ use landaulet_core::{
 };
 
 use crate::advice::advisor::Advised;
+use crate::advice::answer::Answered;
 use crate::advice::leaning::Leaning;
 use crate::advice::problems::Solved;
-use crate::advice::way::{Advice, Bound};
+use crate::advice::way::Advice;
 use crate::args::Format;
 use crate::finding::adversary::Adversary;
 use crate::finding::limits::{Limit, Stands, What};
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::Signature;
 use crate::finding::versions::{Comparison, Facts};
-use crate::finding::within::Within;
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::measured::row::again::Pace;
 use crate::measured::row::{Dearest, Found};
@@ -41,7 +42,7 @@ pub(crate) struct Checked {
     pub(crate) findings: Vec<Finding>,
     pub(crate) metrics: Vec<MetricFinding>,
     pub(crate) signatures: Vec<Signature>,
-    pub(crate) within: Vec<Within>,
+    pub(crate) within: Vec<Answered>,
     /// What a search for dearer inputs came to, if there was one.
     pub(crate) adversary: Option<Adversary>,
     pub(crate) leanings: Vec<Leaning>,
@@ -157,7 +158,7 @@ pub(crate) fn checked(item: &Checked) -> String {
         write(&mut out, words.label, &words.lines(signature));
     }
     for within in &item.within {
-        for signature in &within.signatures {
+        for signature in &within.within.signatures {
             let words = signature::words(signature.kind);
             write(&mut out, words.label, &signature::within(within, signature));
         }
@@ -174,11 +175,14 @@ pub(crate) fn checked(item: &Checked) -> String {
     let limits: Vec<_> = item.limits.iter().map(|it| limit(it, &cost)).collect();
     write(&mut out, "limits", &limits);
     let problem = match &item.advised.problem {
-        Solved::Nothing => None,
-        Solved::Best(call) => Some(format!("{call}, for which landaulet knows nothing faster")),
-        Solved::Unknown(call) => Some(format!("{call}, of which landaulet knows nothing")),
+        Solved::Nothing => Vec::new(),
+        Solved::Best(call, limits) => {
+            let best = format!("{call}, for which landaulet knows nothing faster");
+            [best].into_iter().chain(limits.iter().cloned()).collect()
+        }
+        Solved::Unknown(call) => vec![format!("{call}, of which landaulet knows nothing")],
     };
-    write(&mut out, "solves", &Vec::from_iter(problem));
+    write(&mut out, "solves", &problem);
     let faster: Vec<_> = item.advised.faster.iter().flat_map(faster).collect();
     write(&mut out, "faster", &faster);
     let switches = item.advised.switches.iter();
@@ -222,15 +226,9 @@ fn faster(advice: &Advice) -> Vec<String> {
         let calls = Formula::from(call.clone()).composition();
         format!("for {}", calls.unwrap_or_default())
     };
-    let condition = way.only_if.as_ref();
-    let condition = condition.map_or_else(String::new, |it| format!(", if {it}"));
-    let bound = match way.bound {
-        Bound::Worst => "",
-        Bound::Expected => " expected",
-    };
     let mut lines = vec![
-        format!("{to}{bound} in place of {from} {what}:"),
-        format!("{}{condition}", way.how),
+        format!("{to}{} in place of {from} {what}:", answer::bound(way)),
+        answer::done(way),
     ];
     let less = saves.iter().filter(|(_, by)| *by > 0.0).count();
     let most = saves.last().map(|(sizes, by)| (sizes, by * 100.0));

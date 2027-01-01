@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
@@ -11,6 +11,9 @@ from typing import Any
 import z3
 
 from terms import Formula, Of, Term, apart, exactly
+
+# How many binary digits a number has, where it stands within other formulas.
+DIGITS = z3.Function("digits", z3.IntSort(), z3.IntSort())
 
 
 @dataclass
@@ -57,6 +60,15 @@ class Lemmas:
             value = z3.Real(name) if of is Of.POWER else z3.Int(name)
             self._known[key] = _Known(of, x, value, [])
         return self._known[key]
+
+    def known(self, formula: Any) -> Any:
+        """The formula with a number that the lemmas are about for the digits of each size in it."""
+        if isinstance(formula, int):
+            return formula
+        while (found := next(_digits(formula), None)) is not None:
+            value = self._function(Of.BITS, found.arg(0)).value
+            formula = z3.substitute(formula, (found, value))
+        return formula
 
     def facts(self) -> list[Any]:
         """What holds of them, for all numbers."""
@@ -125,6 +137,23 @@ class Lemmas:
             z3.Implies(z3.And(x >= 2**i, x < 2 ** (i + 1)), value == i + 1) for i in range(65)
         ]
         return [z3.Implies(x <= 0, value == 0), *digits]
+
+
+def _digits(formula: Any) -> Iterator[Any]:
+    """The digits of sizes in it that are not within other ones."""
+    left, seen = [formula], set()
+    while left:
+        it = left.pop()
+        if it.get_id() in seen:
+            continue
+        seen.add(it.get_id())
+        if z3.is_app(it) and it.decl().eq(DIGITS) and not any(map(_has_digits, it.children())):
+            yield it
+        left += it.children()
+
+
+def _has_digits(formula: Any) -> bool:
+    return next(_digits(formula), None) is not None
 
 
 def _constant(value: Any) -> Any:

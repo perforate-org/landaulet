@@ -3,27 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from fractions import Fraction
 from trace import Step
 from typing import Any
 
-from invariants import Relation
+from function import START, Function
 from linear import Row
-from mir import START, Function
+from proved import Proved
 from terms import Family, Formula, Term, total
 
 # A formula for the entry and for each head.
 Formulas = dict[str, Formula]
-
-
-@dataclass
-class Proved:
-    """What a function is known to take at most, and to return."""
-
-    bound: Formula
-    base: Fraction | None
-    returns: list[Relation]
 
 
 class Rows:

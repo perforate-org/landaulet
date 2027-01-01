@@ -652,7 +652,7 @@ sieve
 strides
   endless   NEVER ENDS for xs = [0, 1, 2, 3, 4], step = 0
             measured as O(xs.len), for inputs for which it ends
-not understood, an argument of the type `&[String]`: joined
+not understood, a call of a function that it is given: twice
 of the functions, 1 proved for every input; 1 NEVER END for some input; 1 only measured; 1 not understood
 ```
 
@@ -661,19 +661,25 @@ that it can prove; with it, first for the one that is measured. `--format json` 
 formulas, and for a function without one what was tried.
 
 - **A step is a call of a function or a turn of a loop, not an instruction.** The compiler may do away
-  with steps, or do more in one of them: of two equal calls it may make one. Calls of the standard
-  library that are understood count as no step.
+  with steps, or do more in one of them: of two equal calls it may make one. A call of the standard
+  library takes a step for each element that it goes over, for each comparison of a search or a sort,
+  and for the length of each text that it copies, compares or shows, and none if it goes over nothing.
 - A bound holds where each size is 1 or more, on a 64-bit machine, in a build without overflow checks.
-  In one with them a run can only be shorter.
-- **It understands little so far**: functions of numbers without a sign and of slices of them, with
-  `Vec`s within, loops, recursion and calls of each other. It knows nothing of what slices hold, so a
-  bound that depends on that is not found. Methods, closures, structs, floats and iterators other than
-  ranges and slices are told as not understood, which most functions of a large program are.
+  In one with them a run can only be shorter. Of a hash table it takes for granted that few keys
+  share a place.
+- It understands structs, enums, methods, closures, iterators, texts, floats and what the standard
+  library offers for them. A generic function has a bound for each thing that it is called with, and
+  none by itself. Told as not understood are `dyn`, `RefCell`, what other libraries do, and functions
+  that call something not understood.
+- It knows nothing of what collections hold, so a bound that depends on that is not found.
+- A bound can be far above what a function takes. Where a loop goes over lists in a list, for one, each
+  of them is counted as long as the longest.
 - It reads what the compiler makes of the source before it optimizes, as the compiler that is pinned
   here writes it. Another version may write it differently, which is then told as not understood.
 - What has to be right for a proof to hold is how [`prove`](prove/prover.py) reads that, what it
   takes for granted of logarithms, and [Z3](https://github.com/Z3Prover/z3). Its tests hold the
-  first against the compiled program and the second against numbers. Nothing else checks a proof.
+  first against the compiled program and the second against numbers. What it says of the [standard
+  library](prove/library/__init__.py) is written by hand. Nothing else checks a proof.
 - It looks for up to a minute for each function, or as long as `PROVE_SECONDS` says. On a slower
   machine it may find less.
 - This fails no check, not even for a function that never ends.

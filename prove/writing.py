@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 
-from terms import Formula, Of
+from terms import Formula, Of, Term
+
+# A longer formula is written shorter, though that makes it larger.
+MOST_TERMS = 12
 
 # How a bound is written for landaulet: with logarithms and roots that are not rounded. Of each, what
 # it is at most if it adds, and at least if it takes off, where the size is 1 or more.
@@ -21,6 +25,7 @@ WRITTEN: dict[Of, tuple[Callable[[str], str], int, int]] = {
 def written(formula: Formula, base: Fraction | None, called: Callable[[str], str]) -> str:
     """A formula that landaulet reads, which is nowhere below this one for sizes of 1 or more."""
     terms: dict[str, Fraction] = {}
+    formula = _shorter(formula) if len(formula) > MOST_TERMS else formula
 
     def add(factors: list[str], by: Fraction) -> None:
         name = " * ".join(factors)
@@ -41,6 +46,23 @@ def written(formula: Formula, base: Fraction | None, called: Callable[[str], str
         else:
             add(sizes, by)
     return _sum(terms)
+
+
+def _shorter(formula: Formula) -> Formula:
+    """One of fewer terms that is not below it for sizes of 1 or more.
+
+    Where a term has all factors of another it is no smaller than that, and can stand for it too.
+    """
+    kept: Formula = {}
+    for term, by in sorted(formula.items(), key=lambda it: -_factors(it[0]).total()):
+        over = next((it for it in kept if _factors(term) <= _factors(it)), term)
+        if by > 0:
+            kept[over] = kept.get(over, Fraction(0)) + by
+    return kept
+
+
+def _factors(term: Term) -> Counter[tuple[str, ...]]:
+    return Counter([*((it,) for it in term.sizes), *([(term.of, *term.args)] if term.of else [])])
 
 
 def _sum(terms: Mapping[str, Fraction]) -> str:

@@ -1,0 +1,36 @@
+"""What tells runs on numbers from looks at all that may be."""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from structure import BITS, SIGNED
+from values import Most, Number
+
+# A slice has no more elements than this if they take room at all.
+MOST = 2**63 - 1
+
+# What references that are written through lead to.
+CELL = "*"
+
+
+class World(Protocol):
+    """What tells numbers from unknowns."""
+
+    def fresh(self) -> str: ...
+    def number(self, name: str, least: int, most: int) -> Number: ...
+    def truth(self, name: str) -> Any: ...
+    def bound(self, name: str, most: Number) -> None: ...
+    def choose(self, condition: Any) -> bool: ...
+    def larger(self, a: Number, b: Number) -> Number: ...
+    def smaller(self, a: Number, b: Number) -> Number: ...
+    def counted(self, value: Any) -> Most: ...
+    def digits(self, of: Number) -> Number: ...
+    def product(self, a: Number, b: Number, type_: str) -> Number: ...
+    def parted(self, a: Number, b: Number, type_: str) -> tuple[Number, Number]: ...
+
+
+def span(name: str) -> tuple[int, int]:
+    """The least and the most that a number of this type can be."""
+    bits = BITS[name]
+    return (-(2 ** (bits - 1)), 2 ** (bits - 1) - 1) if name in SIGNED else (0, 2**bits - 1)

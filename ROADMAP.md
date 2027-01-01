@@ -123,7 +123,7 @@ Exit criterion: developers no longer have to anticipate every `worst:` case or n
 
 Goal: turn `landaulet` into a foundational complexity verifier for both human developers and AI coding agents.
 
-**Where it stands:** begun. An agent can read the JSON output today, and `landaulet prove` proves bounds for small functions in Rust.
+**Where it stands:** begun. An agent can read the JSON output today, and `landaulet prove` proves bounds for most functions of `landaulet-core`.
 
 - **Deterministic verification oracle for AI agents**
   - ⬜ Broaden `--guess` beyond the default decision-model endpoint to support standard LLM APIs and local models.\
@@ -135,7 +135,7 @@ Goal: turn `landaulet` into a foundational complexity verifier for both human de
   _Status:_ in compiled programs, `measure` charges the calls of declared functions what these declare, and finds in the machine code calls that no input measured makes. `compare` tells which callers a weaker declaration affects. Nothing is told before a measurement, nor in an editor.
 - 🚧 **Proved upper bounds next to measured ones**
   Prove for every input what measurements show for some, without anything written in the code, and tell functions apart by it: proved, only measured, or never ending for some input. What is measured says which bound to look for, and what cannot be proved stays measured.\
-  _Status:_ experimental. `landaulet prove` bounds the steps of functions in Rust over unsigned numbers, slices and `Vec`: loops, recursion and amortized costs, up to cubic and exponential bounds. Missing are structs, methods, closures, iterators and signed numbers, bounds that depend on what slices hold, a check of the proofs by a second solver, other languages, and a bound in instructions rather than steps.
+  _Status:_ experimental. `landaulet prove` bounds the steps of functions in Rust, with structs, closures, iterators and the standard library: 691 of the 823 functions of `landaulet-core` have a bound, for 366 of them one that depends on sizes. Missing are `dyn`, other libraries, bounds that depend on what collections hold, a check of the proofs by a second solver, other languages, and a bound in instructions rather than steps.
 
 ---
 

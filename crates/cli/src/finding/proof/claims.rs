@@ -35,7 +35,8 @@ impl Claims {
 
 /// What a prover can say of a function, whatever it is given.
 ///
-/// A step is the entry of a function or a turn of a loop, those of the functions called too.
+/// A step is the entry of a function or a turn of a loop, those of the functions called too. The
+/// standard library takes one for each element that it goes over.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Answer {

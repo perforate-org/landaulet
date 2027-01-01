@@ -3,19 +3,11 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from invariants import Kind, Relation
+from relations import Kind, Relation
 from unknowns import Piece
-
-GIVEN = "given "
-
-
-def given_as(sizes: Mapping[str, Any]) -> dict[str, Any]:
-    """Sizes as those that a function was called with."""
-    return {GIVEN + name: size for name, size in sizes.items()}
 
 
 @dataclass

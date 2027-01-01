@@ -7,188 +7,105 @@ and methods are spelled out. What is not understood here is found out later, whe
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping
 
-START = "bb0"
+from flow import heads, live_at, telling
+from function import Function
+from kinds import ANY_ITERATOR, Type, parted, split
+from names import Names
+from places import Part, Place, places
 
-# The numbers that are understood, with their bits. Landaulet counts on 64-bit machines.
-BITS = {"usize": 64, "u64": 64, "u32": 32, "u16": 16, "u8": 8}
-
-LOCAL = re.compile(r"_\d+")
-ASSIGNED = re.compile(r"(_\d+) = (.*)")
-COMPARED = re.compile(r"(Lt|Le|Gt|Ge|Eq|Ne)\(")
-READS_ELEMENT = re.compile(r"\)\[|as Index<usize>>|::pop\(|as Some\)\.0: &")
-
-
-@dataclass
-class Function:
-    name: str
-    args: list[str]
-    types: dict[str, str]
-    returns: str
-    blocks: dict[str, list[str]]
-    # What the source calls them.
-    names: dict[str, str]
-    # Where loops begin, and what is still needed at the start of each block.
-    heads: list[str] = field(default_factory=list)
-    live: dict[str, set[str]] = field(default_factory=dict)
-    # What decides how long a run is.
-    telling: set[str] = field(default_factory=set)
-
-    @property
-    def cuts(self) -> list[str]:
-        """Where pieces of it start: the entry and the heads of its loops."""
-        return [START, *self.heads]
-
-    def needed(self, at: str) -> list[str]:
-        """The locals that matter from there on. One of the type ``()`` never does."""
-        live = (it for it in self.live[at] if self.types[it] != "()")
-        return self.args if at == START else sorted(live, key=lambda it: int(it[1:]))
-
-    def called(self, size: str) -> str:
-        """A size as the source has it: ``xs.len`` for ``_1.len``."""
-        local, *rest = size.split(".")
-        return ".".join([self.names.get(local, local), *rest])
-
-    def statements(self) -> Iterable[str]:
-        return (line for block in self.blocks.values() for line in block)
+FUNCTION = re.compile(r"^fn ([^\n]+?)\(((?:_1: |\))[^\n]*) \{\n(.*?)^\}", re.MULTILINE | re.DOTALL)
+BLOCK = re.compile(r"^    (bb\d+)(?: \(cleanup\))?: \{\n(.*?)^    \}", re.MULTILINE | re.DOTALL)
+CONSTANT = re.compile(r"^(?:const|static) (\S+): .*? = const (.*);$", re.MULTILINE)
 
 
-def read(text: str) -> tuple[dict[str, Function], list[str]]:
-    """The functions in it, and the names of those that are none by themselves, such as methods."""
-    functions, others = {}, []
-    for found in re.finditer(
-        r"^fn (.+?)\((_1.*?|)\) -> (.*?) \{\n(.*?)^\}", text, re.MULTILINE | re.DOTALL
-    ):
-        name, args, returns, body = found.groups()
-        if re.fullmatch(r"[\w:]+", name):
-            functions[name] = _function(name, args, returns, body)
-        else:
-            others.append(name)
-    return functions, others
+def read(text: str, names: Names, items: Callable[[str], str | None]) -> dict[str, Function]:
+    """The functions in it. ``items`` tells what goes into one that makes something of an iterator."""
+    return {it[1]: _function(it, names.read, items(it[1])) for it in FUNCTION.finditer(text)}
 
 
-def _function(name: str, args: str, returns: str, body: str) -> Function:
-    types = {"_0": returns, **dict(re.findall(r"(_\d+): (.+?)(?=, _\d+: |$)", args))}
-    count = len(types) - 1
-    types.update(re.findall(r"let (?:mut )?(_\d+): (.*?);", body))
-    names: dict[str, str] = {}
-    for called, local in re.findall(r"debug (\w+) => (_\d+);", body):
-        names.setdefault(local, called)
-    blocks = {}
-    for block, code in re.findall(
-        r"^    (bb\d+): \{\n(.*?)^    \}", body, re.MULTILINE | re.DOTALL
-    ):
-        blocks[block] = [line.strip().rstrip(";") for line in code.strip().split("\n")]
-    args_ = [f"_{at}" for at in range(1, count + 1)]
-    function = Function(name, args_, types, returns, blocks, names)
-    function.heads = _heads(function)
-    function.live = _live(function)
-    function.telling = _telling(function)
+def constants(text: str) -> dict[str, str]:
+    """What is written for each constant that is given by a plain value."""
+    return dict(CONSTANT.findall(text))
+
+
+def other_constants(text: str, names: Names) -> dict[str, Type]:
+    """The types of those that some code makes."""
+    found = re.findall(r"^(?:const|static) (.+) = \{$", text, re.MULTILINE)
+    return {name: names.read(type_) for name, type_ in (split(it, ": ")[:2] for it in found)}
+
+
+def _function(found: re.Match[str], read_type: Callable[[str], Type], item: str | None) -> Function:
+    name, head, body = found.groups()
+    args, returns = parted(f"({head}")
+    given = dict(it.split(": ", 1) for it in split(args))
+    declared = re.findall(r"^ *let (?:mut )?(_\d+): (.*);$", body, re.MULTILINE)
+    texts = {"_0": returns.removeprefix(" -> "), **given, **dict(declared)}
+    types = {local: read_type(it) for local, it in texts.items()}
+    for param, each in _iterated(body, read_type, item).items():
+        types = {local: _put(it, param, each) for local, it in types.items()}
+    blocks = {
+        block: [it.strip().rstrip(";") for it in code.strip("\n").split("\n")]
+        for block, code in BLOCK.findall(body)
+    }
+    function = Function(name, list(given), types, blocks, _names(body, read_type))
+    read_ = (it for line in function.statements() for it in places(line, read_type))
+    function.fields = [it for place in read_ for it in _fields(types, place)]
+    function.heads = heads(function)
+    function.live = live_at(function)
+    function.telling = telling(function)
     return function
 
 
-def next_blocks(function: Function, block: str) -> list[str]:
-    """Where a block goes on. What is done while a panic unwinds is left out."""
-    last = function.blocks[block][-1]
-    _, arrow, to = last.partition(" -> ")
-    to = re.sub(r"unwind[^\],]*", "", to if arrow or not last.startswith("goto") else last)
-    return [it for it in re.findall(r"bb\d+", to) if it in function.blocks]
+def _iterated(body: str, read_type: Callable[[str], Type], item: str | None) -> dict[str, Type]:
+    """The parameters of a function that are iterators, or make one, each as what it gives."""
+    found = {}
+    for param in set(re.findall(r" = <(\w+) as (?:IntoIterator|Iterator)>::", body)):
+        next_ = rf"(_\d+) = <(?:{param}|<{param} as IntoIterator>::IntoIter) as Iterator>::next\("
+        if (taken := re.search(next_, body)) and (
+            option := re.search(
+                rf"let (?:mut )?{taken[1]}: std::option::Option<(.*)>;$", body, re.MULTILINE
+            )
+        ):
+            found[param] = Type(ANY_ITERATOR, (read_type(option[1]),))
+        elif item:
+            found[param] = Type(ANY_ITERATOR, (read_type(item),))
+    return found
 
 
-def _heads(function: Function) -> list[str]:
-    """The blocks that some block goes back to. Every cycle has one."""
-    done: set[str] = set()
-    heads: set[str] = set()
-    path = [(START, iter(next_blocks(function, START)))]
-    while path:
-        block, to = path[-1]
-        done.add(block)
-        following = next(to, None)
-        if following is None:
-            path.pop()
-        elif any(following == it for it, _ in path):
-            heads.add(following)
-        elif following not in done:
-            path.append((following, iter(next_blocks(function, following))))
-    return sorted(heads, key=lambda it: int(it[2:]))
+def _put(type_: Type, param: str, found: Type) -> Type:
+    """The type with what a parameter stands for in its place."""
+    is_it = type_.name == param and not type_.args
+    if (
+        is_it
+        or type_.name.startswith(f"<{param} <{param} as ")
+        and type_.name.endswith("::IntoIter")
+    ):
+        return found
+    return Type(type_.name, tuple(_put(it, param, found) for it in type_.args))
 
 
-def _live(function: Function) -> dict[str, set[str]]:
-    used, set_ = {}, {}
-    for block, code in function.blocks.items():
-        used[block], set_[block] = _used(code)
-    live: dict[str, set[str]] = {block: set() for block in function.blocks}
-    changed = True
-    while changed:
-        changed = False
-        for block in function.blocks:
-            after = set().union(*(live[it] for it in next_blocks(function, block)))
-            now = used[block] | (after - set_[block])
-            changed |= now != live[block]
-            live[block] = now
-    return live
+def _names(body: str, read_type: Callable[[str], Type]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for called, local in re.findall(r"debug (\w+) => (.*);", body):
+        if re.fullmatch(r"_\d+", local):
+            names.setdefault(local, called)
+        elif found := places(local, read_type):
+            parts = [it.at[1] for it in found[0].steps if isinstance(it, Part)]
+            if len(parts) == 1:
+                names.setdefault(f"{found[0].local}.{parts[0]}", called)
+    return names
 
 
-def _used(code: list[str]) -> tuple[set[str], set[str]]:
-    """What a block reads that it did not set before, and what it sets."""
-    used: set[str] = set()
-    set_: set[str] = set()
-    for line in code:
-        assigned = ASSIGNED.match(line)
-        read_ = (
-            {"_0"} if line == "return" else set(LOCAL.findall(assigned[2] if assigned else line))
-        )
-        used |= read_ - set_
-        if assigned:
-            set_.add(assigned[1])
-    return used, set_
-
-
-def _telling(function: Function) -> set[str]:
-    """What a branch or a call depends on, without the elements of slices.
-
-    It only chooses which sizes a bound may speak of: too few lose a proof, and make no false one.
-    """
-    made = _made_of(function)
-    elements = _elements(function, made)
-    asked: set[str] = set()
-    for line in function.statements():
-        call = re.match(r"_\d+ = \w+\((.*)\) -> ", line)
-        if line.startswith("switchInt") or "::next(" in line:
-            asked |= set(LOCAL.findall(line))
-        elif call:
-            asked |= set(LOCAL.findall(call[1]))
-    return _closed(asked, made) - elements
-
-
-def _made_of(function: Function) -> dict[str, set[str]]:
-    made: dict[str, set[str]] = {}
-    for line in function.statements():
-        if assigned := ASSIGNED.match(line):
-            made.setdefault(assigned[1], set()).update(LOCAL.findall(assigned[2]))
-    return made
-
-
-def _elements(function: Function, made: dict[str, set[str]]) -> set[str]:
-    """The numbers that come from the elements of slices. A comparison with one tells no size."""
-    lines = [it for it in map(ASSIGNED.match, function.statements()) if it]
-    elements = {line[1] for line in lines if READS_ELEMENT.search(line[2])}
-    while True:
-        more = {it for it, of in made.items() if of & elements and function.types.get(it) in BITS}
-        if more <= elements:
-            break
-        elements |= more
-    for line in lines:
-        if COMPARED.match(line[2]) and made[line[1]] & elements:
-            made[line[1]] = set()
-    return elements
-
-
-def _closed(start: set[str], made: Mapping[str, set[str]]) -> set[str]:
-    while True:
-        more = start.union(*(made.get(it, set()) for it in start))
-        if more == start:
-            return start
-        start = more
+def _fields(types: Mapping[str, Type], place: Place) -> Iterable[tuple[Type, Part]]:
+    """What each field in a place is a field of."""
+    type_ = types.get(place.local)
+    for step in place.steps:
+        if type_ is None:
+            return
+        if isinstance(step, Part):
+            yield type_, step
+            type_ = step.type
+        else:
+            type_ = type_.args[0] if type_.args else None

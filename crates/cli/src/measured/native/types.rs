@@ -8,7 +8,7 @@ pub(super) const DEEPEST: usize = 24;
 pub(super) struct TypeId(usize);
 
 /// A part of a value: how far from its start it lies.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Field {
     pub(super) name: String,
     pub(super) at: u64,
@@ -30,7 +30,9 @@ pub(super) enum Plain {
     Float,
     /// A byte of a text.
     Letter,
-    /// Which of several it is, and not all numbers are one of them: a truth value, a character.
+    /// One of two.
+    Truth,
+    /// Which of several it is, and not all numbers are one of them, as with a character.
     Choice,
 }
 
@@ -38,13 +40,15 @@ impl Plain {
     pub(super) const fn kind(self) -> Kind {
         match self {
             Self::Float => Kind::Float,
-            Self::Signed | Self::Unsigned | Self::Letter | Self::Choice => Kind::Integer,
+            Self::Signed | Self::Unsigned | Self::Letter | Self::Truth | Self::Choice => {
+                Kind::Integer
+            }
         }
     }
 }
 
 /// What a value is made of. All distances are in bytes from the start of the value.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Shape {
     Plain(Plain),
     /// Where something is that there is no telling the length of.
@@ -96,7 +100,7 @@ pub(super) enum Shape {
 }
 
 /// The B-tree of Rust's standard library.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Tree {
     /// Where the map holds the root and its height, and how many entries there are.
     pub(super) node: u64,

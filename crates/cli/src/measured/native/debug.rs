@@ -3,6 +3,7 @@
 mod entries;
 mod layout;
 mod library;
+mod lines;
 
 use std::collections::BTreeSet;
 
@@ -12,6 +13,8 @@ use super::types::{TypeId, Types};
 pub(super) use entries::Language;
 use entries::{At, Bytes, Entries, Sections};
 use layout::Layouts;
+pub(super) use lines::lines;
+pub(crate) use lines::{By, Line};
 
 /// Where a part of a value is when a function starts.
 #[derive(Clone, Debug)]

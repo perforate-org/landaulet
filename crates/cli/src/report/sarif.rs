@@ -9,9 +9,9 @@ use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::{Growth, Kind, Signature};
 use crate::finding::{Finding, Part, Verdict};
 use crate::report::Checked;
-use crate::report::leaning;
 use crate::report::signature::{advice, words};
 use crate::report::switch::Told;
+use crate::report::{leaning, secret};
 
 const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 const SARIF_VERSION: &str = "2.1.0";
@@ -24,6 +24,7 @@ const RULE_RECURRING: &str = "landaulet/recurring-exceeded";
 const RULE_FASTER: &str = "landaulet/faster-way";
 const RULE_SWITCH: &str = "landaulet/switch-out-of-place";
 const RULE_ADVERSARY: &str = "landaulet/worst-case-input";
+const RULE_SECRET: &str = "landaulet/gives-secret-away";
 const RULE_LEANS: &str = "landaulet/leans-on-unpromised";
 const RULE_STALE_KEEP: &str = "landaulet/stale-keep";
 
@@ -136,6 +137,10 @@ fn rules() -> Vec<SarifRule> {
             "An input makes the function grow faster than declared",
         ),
         rule(
+            RULE_SECRET,
+            "What the function does depends on an input that it is to keep secret",
+        ),
+        rule(
             RULE_LEANS,
             "Holds only as long as a function called costs less than it declares",
         ),
@@ -177,6 +182,7 @@ fn collect_function(checked: &Checked, results: &mut Vec<SarifResult>) {
     }
     collect_signatures(name, checked, results);
     collect_search(name, checked, results);
+    collect_secrets(name, checked, results);
     for limit in &checked.limits {
         collect_limit(name, limit, results);
     }
@@ -355,4 +361,13 @@ fn collect_advice(name: &str, advice: &Advice, results: &mut Vec<SarifResult>) {
             advice.to, advice.from, advice.call, advice.way.how
         ),
     );
+}
+
+fn collect_secrets(name: &str, checked: &Checked, results: &mut Vec<SarifResult>) {
+    for told in checked.secrets.iter().map(secret::Told::of) {
+        if let Some(level) = told.level() {
+            let text = format!("{name}: {}", told.lines().join(": "));
+            push_result(results, RULE_SECRET, level, name, text);
+        }
+    }
 }

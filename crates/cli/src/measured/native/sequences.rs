@@ -1,5 +1,7 @@
 //! The sequences in the memory of a program, and what to write there to have others.
 
+mod numbers;
+
 use std::collections::BTreeSet;
 
 use landaulet_protocol::{Patch, Values};
@@ -7,13 +9,33 @@ use landaulet_protocol::{Patch, Values};
 use super::process::{MOST, Process};
 use super::types::{DEEPEST, Field, Plain, Shape, TypeId, Types};
 use super::value::number;
+pub(crate) use numbers::Domain;
+use numbers::halves;
 
-/// The most to tell of.
-const MOST_SEQUENCES: usize = 6;
+/// What to look for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sought {
+    /// What can be rearranged: several elements, each of them as a whole too.
+    Sequences,
+    /// Every number, also one that stands alone.
+    Numbers,
+}
+
+impl Sought {
+    /// The fewest elements that something has, and the most of such to tell of.
+    const fn limits(self) -> (u64, usize) {
+        match self {
+            Self::Sequences => (2, 6),
+            Self::Numbers => (1, 64),
+        }
+    }
+}
 
 /// A sequence of numbers, of letters, or of anything else that has an order.
 pub(crate) struct Sequence {
     pub(crate) name: String,
+    /// Where it starts.
+    at: u64,
     /// How to get there from the start of the input.
     path: Vec<u64>,
     every: u64,
@@ -47,6 +69,7 @@ struct Place {
 pub(super) struct Finder<'a> {
     types: &'a Types,
     process: &'a Process,
+    sought: Sought,
     /// Where those found start: what two point to is one.
     starts: BTreeSet<u64>,
     found: Vec<Sequence>,
@@ -75,19 +98,21 @@ impl<'a> Finder<'a> {
     pub(super) fn all(
         types: &'a Types,
         process: &'a Process,
+        sought: Sought,
         of: TypeId,
         at: u64,
     ) -> Vec<Sequence> {
         let mut finder = Self {
             types,
             process,
+            sought,
             starts: BTreeSet::new(),
             found: Vec::new(),
         };
         let place = Place { at, path: vec![0] };
         // What cannot be read has none.
         _ = finder.within("input", of, &place, DEEPEST);
-        finder.found.truncate(MOST_SEQUENCES);
+        finder.found.truncate(sought.limits().1);
         finder.found
     }
 
@@ -114,12 +139,12 @@ impl<'a> Finder<'a> {
                 of,
             } => {
                 let count = word(*length)?;
-                self.add(name, *of, count, &place.to(*pointer, self.process)?)?;
+                self.add(name, *of, count, &place.to(*pointer, self.process)?, deep)?;
             }
             Shape::Span { start, end, of } => {
                 let long = word(*end)?.checked_sub(word(*start)?)?;
                 let count = long.checked_div(self.types.size(*of))?;
-                self.add(name, *of, count, &place.to(*start, self.process)?)?;
+                self.add(name, *of, count, &place.to(*start, self.process)?, deep)?;
             }
             Shape::Ring {
                 pointer,
@@ -133,10 +158,13 @@ impl<'a> Finder<'a> {
                 if head.checked_add(count)? <= word(*capacity)? {
                     let start = head.checked_mul(self.types.size(*of))?;
                     let place = place.to(*pointer, self.process)?.on(start)?;
-                    self.add(name, *of, count, &place)?;
+                    self.add(name, *of, count, &place, deep)?;
                 }
             }
-            Shape::Array { of, count } => self.add(name, *of, *count, place)?,
+            Shape::Array { of, count } => self.add(name, *of, *count, place, deep)?,
+            Shape::Plain(_) if self.sought == Sought::Numbers => {
+                self.add(name, of, 1, place, deep)?;
+            }
             Shape::Plain(_)
             | Shape::Address
             | Shape::Table { .. }
@@ -148,10 +176,21 @@ impl<'a> Finder<'a> {
     }
 
     /// Adds the sequence, and one for each number that all of its elements have.
-    fn add(&mut self, name: &str, of: TypeId, count: u64, place: &Place) -> Option<()> {
+    fn add(
+        &mut self,
+        name: &str,
+        of: TypeId,
+        count: u64,
+        place: &Place,
+        deep: usize,
+    ) -> Option<()> {
+        let (of, count) = match self.sought {
+            Sought::Sequences => (of, count),
+            Sought::Numbers => self.joined(of, count)?,
+        };
         let every = self.types.size(of);
         let long = every.checked_mul(count)?;
-        if count < 2 || every == 0 || !self.starts.insert(place.at) {
+        if count < self.sought.limits().0 || every == 0 || !self.starts.insert(place.at) {
             return Some(());
         }
         if usize::try_from(long).ok()? > MOST {
@@ -161,28 +200,14 @@ impl<'a> Finder<'a> {
         let all: Vec<_> = bytes.chunks(usize::try_from(every).ok()?).collect();
         let mut columns = Vec::new();
         let owns = self.columns(name, of, 0, &mut columns);
+        if self.sought == Sought::Numbers && owns == Owns::Something {
+            return self.each(name, of, count, place, deep);
+        }
         // A number in a type of its own is just that.
         let is_number = matches!(columns.as_slice(), [(_, 0, _, size)] if *size == every);
-        if !is_number {
-            let elements = all.iter().map(|bytes| {
-                let mut order = Vec::new();
-                self.order(of, bytes, &mut order, DEEPEST)?;
-                Some(Element {
-                    order,
-                    bytes: bytes.to_vec(),
-                })
-            });
-            if let Some(elements) = elements.collect::<Option<Vec<_>>>() {
-                self.found.push(Sequence {
-                    name: name.to_owned(),
-                    path: place.path.clone(),
-                    every,
-                    size: every,
-                    plain: None,
-                    elements,
-                    owns,
-                });
-            }
+        if !is_number && self.sought == Sought::Sequences {
+            let whole = self.whole(name, of, &all, place, owns);
+            self.found.extend(whole);
         }
         for (column, at, plain, size) in columns {
             let elements = all.iter().map(|bytes| {
@@ -194,9 +219,11 @@ impl<'a> Finder<'a> {
                     bytes: bytes.to_vec(),
                 })
             });
+            let place = place.on(at)?;
             self.found.push(Sequence {
                 name: if is_number { name.to_owned() } else { column },
-                path: place.on(at)?.path,
+                at: place.at,
+                path: place.path,
                 every,
                 size,
                 plain: Some(plain),
@@ -205,6 +232,36 @@ impl<'a> Finder<'a> {
             });
         }
         Some(())
+    }
+
+    /// The elements as a whole. None if they have no order.
+    fn whole(
+        &self,
+        name: &str,
+        of: TypeId,
+        all: &[&[u8]],
+        place: &Place,
+        owns: Owns,
+    ) -> Option<Sequence> {
+        let elements = all.iter().map(|bytes| {
+            let mut order = Vec::new();
+            self.order(of, bytes, &mut order, DEEPEST)?;
+            Some(Element {
+                order,
+                bytes: bytes.to_vec(),
+            })
+        });
+        let size = self.types.size(of);
+        Some(Sequence {
+            name: name.to_owned(),
+            at: place.at,
+            path: place.path.clone(),
+            every: size,
+            size,
+            plain: None,
+            elements: elements.collect::<Option<_>>()?,
+            owns,
+        })
     }
 
     /// The numbers right within an element, each with its name, its place and its size.
@@ -220,6 +277,10 @@ impl<'a> Finder<'a> {
         };
         match &it.shape {
             Shape::Plain(_) | Shape::Unreadable if it.size == 0 => Owns::Nothing,
+            Shape::Plain(Plain::Unsigned) if it.size == 16 && self.sought == Sought::Numbers => {
+                found.extend(halves(name, from));
+                Owns::Nothing
+            }
             Shape::Plain(plain) => {
                 found.push((name.to_owned(), from, *plain, it.size));
                 Owns::Nothing
@@ -235,6 +296,8 @@ impl<'a> Finder<'a> {
                 }
                 owns
             }
+            // For each of its numbers by itself, elements are to be looked into one by one.
+            Shape::Array { .. } if self.sought == Sought::Numbers => Owns::Something,
             Shape::Array { of, .. } => self.columns(name, *of, from, &mut Vec::new()),
             Shape::Address
             | Shape::Reference(_)
@@ -310,11 +373,11 @@ fn order_of(plain: Plain, bytes: &[u8]) -> Option<i128> {
     match (plain, bytes.len()) {
         (Plain::Float, _) => Some(float(float_of(bytes)?)),
         (Plain::Signed, _) => signed(bytes),
-        (Plain::Unsigned | Plain::Letter | Plain::Choice, 0..=8) => {
+        (Plain::Unsigned | Plain::Letter | Plain::Truth | Plain::Choice, 0..=8) => {
             let size = u64::try_from(bytes.len()).ok()?;
             number(bytes, 0, size).map(i128::from)
         }
-        (Plain::Unsigned | Plain::Letter | Plain::Choice, _) => None,
+        (Plain::Unsigned | Plain::Letter | Plain::Truth | Plain::Choice, _) => None,
     }
 }
 
@@ -352,7 +415,7 @@ impl Sequence {
                     return Some(Values::Integers(whole));
                 }
             }
-            Some(Plain::Choice) | None => {}
+            Some(Plain::Truth | Plain::Choice) | None => {}
         }
         let sorted = self.sorted();
         let rank = |it: &Element| {
@@ -384,6 +447,12 @@ impl Sequence {
             Values::Text(text) => text.as_bytes().to_vec(),
             Values::Ranks(ranks) => self.ranked(ranks)?,
         };
+        self.laid(bytes)
+    }
+
+    /// What to write to have these bytes there, one element after the other.
+    fn laid(&self, bytes: Vec<u8>) -> Option<Vec<Patch>> {
+        let size = usize::try_from(self.size).ok()?;
         if bytes.len() != size.checked_mul(self.elements.len())? {
             return None;
         }
@@ -453,6 +522,7 @@ mod tests {
         let size = u64::try_from(N).unwrap();
         Sequence {
             name: "xs".to_owned(),
+            at: 0,
             path: vec![0],
             every: size,
             size,

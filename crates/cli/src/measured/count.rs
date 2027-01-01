@@ -3,6 +3,7 @@
 mod batch;
 mod dhat;
 mod events;
+pub(crate) mod followed;
 mod history;
 mod image;
 pub(crate) mod looking;
@@ -19,12 +20,13 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use landaulet_core::{Case, Metric, Point, Sizes};
-use landaulet_protocol::{Counted, Description, Function, Instead, Part, Run};
+use landaulet_protocol::{Counted, Description, Function, Instead, Part, Run, Varying};
 use serde::de::DeserializeOwned;
 
 use crate::Failure;
 use crate::measured::native::Program;
 use events::Counts;
+use followed::Followed;
 use past::Past;
 use trace::Trace;
 
@@ -102,6 +104,8 @@ pub(crate) struct Counting<'a> {
     observer: Option<String>,
     /// How to put other values into the inputs, if there is a way.
     varying: Variation<'a>,
+    /// The functions that the driver calls with each input, and before and after each run.
+    marks: Option<[String; 2]>,
     /// The program, if its functions can be looked at from outside.
     program: Option<Program>,
     /// The runs counted: sums of calls in a row all start from the same.
@@ -242,13 +246,34 @@ impl<'a> Counting<'a> {
             metrics,
             observer: description.observer().map(str::to_owned),
             varying: Variation::of(description, backend, isolation),
+            marks: marks(description),
             program: Program::open(&driver.program, &driver.arguments),
             counted: Mutex::default(),
         })
     }
 }
 
+fn marks(description: &Description) -> Option<[String; 2]> {
+    let Some(Varying::Marker(input)) = description.varying() else {
+        return None;
+    };
+    // That of runs is a pattern for the whole name.
+    let run = description.batch_marker()?.trim_matches('*');
+    Some([input, run].map(str::to_owned))
+}
+
 impl Counting<'_> {
+    /// Readies following a function on the driver's own input. None if the driver is no compiled
+    /// program that shows its inputs, or that cannot be looked at here.
+    pub(crate) fn followed(&self, function: &Function, sizes: &Sizes) -> Option<Followed<'_>> {
+        // One that is part of its callers has none.
+        let symbols = self.symbols_of(&[function]).remove(function.name());
+        let symbols = symbols.unwrap_or_default();
+        let run = Run::new(function.name(), Case::Average, Part::Work, 1, sizes.clone());
+        let (program, marks) = (self.program.as_ref()?, self.marks.as_ref()?);
+        Followed::new(self.driver, program, marks, symbols, run)
+    }
+
     /// Finds out which of what was counted before still holds for these functions.
     pub(crate) fn recall(&self, functions: &[&Function]) -> Result<(), String> {
         let count = |runs: &str| self.count_all(&Runs::read(runs)?).ok();
@@ -463,7 +488,7 @@ fn workers() -> usize {
 }
 
 /// Does the work on all items, on all processors, and gives the results in the same order.
-fn at_once<T: Sync, R: Send>(
+pub(crate) fn at_once<T: Sync, R: Send>(
     items: &[T],
     work: impl Fn(&T) -> Result<R, String> + Sync,
 ) -> Result<Vec<R>, String> {

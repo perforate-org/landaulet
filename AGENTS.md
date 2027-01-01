@@ -55,6 +55,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p landaulet-cli --no-deps    # apart: it h
 (cd python && python3 -m unittest discover -s tests)
 (cd guess && python3 -m unittest discover -s tests)
 (cd prove && python3 -m unittest discover -s tests)    # needs what `prove/requirements.txt` names
+cargo test --release -p landaulet-cli --test secrets    # left out without `--release`
 cargo build --release --workspace --bins --examples
 drivers/check.sh target/release/landaulet    # C, C++, Go and WebAssembly; needs gcc, clang, Go and Node
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std

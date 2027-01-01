@@ -4,28 +4,34 @@
 //! it starts. The machine code stays that of the release build.
 
 mod changes;
+mod code;
 mod debug;
 mod process;
 mod registers;
 mod result;
+mod secret;
 mod sequences;
 mod types;
 mod value;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 use object::{Object, ObjectSegment, ObjectSymbol};
 use sha2::{Digest, Sha256};
 
 use crate::measured::seen::{Observed, ObservedCall, ObservedFunction};
 use changes::fresh;
+pub(crate) use code::Kind;
+pub(crate) use debug::{By, Line};
 use debug::{Function, Language, Parameter, Place, Told, Whose};
+pub(crate) use process::start_of;
 use process::{Event, Process};
 use registers::{R14, RDI, Registers};
 use result::returned;
-use sequences::Finder;
-pub(crate) use sequences::Sequence;
-use types::{Shape, TypeId};
+pub(crate) use sequences::{Domain, Sequence};
+use sequences::{Finder, Sought};
+use types::{Shape, TypeId, Types};
 use value::{Contents, Held, Seen};
 
 /// A number that is far too large for a size counts as endless.
@@ -43,8 +49,8 @@ pub(crate) struct Program {
     /// What it is always given.
     arguments: Vec<String>,
     bytes: Vec<u8>,
-    /// The first address that it takes.
-    lowest: u64,
+    /// The addresses that it takes, as it says itself.
+    addresses: Range<u64>,
 }
 
 /// Where a driver shows the inputs that it readied.
@@ -52,6 +58,18 @@ pub(crate) struct Shown<'a> {
     program: &'a Program,
     /// The functions given the address of one, each for a type of its own.
     told: Told,
+}
+
+/// Where an input lies, and what it is.
+struct Input {
+    of: TypeId,
+    at: u64,
+}
+
+impl Input {
+    fn find(&self, types: &Types, process: &Process, sought: Sought) -> Vec<Sequence> {
+        Finder::all(types, process, sought, self.of, self.at)
+    }
 }
 
 /// Those of its functions to look at.
@@ -129,11 +147,14 @@ impl Program {
         let bytes = std::fs::read(path).ok()?;
         let file = object::File::parse(bytes.as_slice()).ok()?;
         file.section_by_name(".debug_info")?;
-        let lowest = file.segments().map(|segment| segment.address()).min()?;
+        let ends = file
+            .segments()
+            .filter_map(|it| it.address().checked_add(it.size()));
+        let addresses = file.segments().map(|it| it.address()).min()?..ends.max()?;
         Some(Self {
             path: path.to_owned(),
             arguments: arguments.to_vec(),
-            lowest,
+            addresses,
             bytes,
         })
     }
@@ -141,12 +162,7 @@ impl Program {
     /// Readies looking at the inputs that the driver shows to the function of this name. None if it
     /// does not say what they are made of.
     pub(crate) fn shown(&self, marker: &str) -> Option<Shown<'_>> {
-        let file = object::File::parse(self.bytes.as_slice()).ok()?;
-        let marked = file.symbols().filter(|symbol| {
-            let name = symbol.name();
-            name.is_ok_and(|name| name.contains(marker))
-        });
-        let starts = marked.map(|symbol| symbol.address()).collect();
+        let starts = self.starts(marker)?;
         let told = debug::read(&self.bytes, &starts, Whose::Driver)?;
         (!told.functions.is_empty()).then_some(Shown {
             program: self,
@@ -154,8 +170,55 @@ impl Program {
         })
     }
 
-    /// Readies looking at the functions with the symbols. None if it does not say enough of any.
-    pub(crate) fn watch(&self, symbols: &BTreeSet<String>) -> Option<Watched<'_>> {
+    /// Where the functions start whose names contain this, as the program says itself.
+    pub(crate) fn starts(&self, name: &str) -> Option<BTreeSet<u64>> {
+        let file = object::File::parse(self.bytes.as_slice()).ok()?;
+        let named = file
+            .symbols()
+            .filter(|symbol| symbol.name().is_ok_and(|it| it.contains(name)));
+        Some(named.map(|symbol| symbol.address()).collect())
+    }
+
+    /// For each list of an instruction and the calls that it was made in, the innermost line that is
+    /// the program's own.
+    pub(crate) fn lines(&self, places: &[&[u64]]) -> Vec<Option<Line>> {
+        debug::lines(&self.bytes, places).unwrap_or_else(|| vec![None; places.len()])
+    }
+
+    /// Whether an instruction calls a function, or divides. None if it does neither, or is not the
+    /// program's own.
+    pub(crate) fn kind(&self, address: u64) -> Option<Kind> {
+        let file = object::File::parse(self.bytes.as_slice()).ok()?;
+        code::kind(&file, address)
+    }
+
+    /// The numbers that stand in its instructions at these addresses, for something to be compared with.
+    pub(crate) fn constants(&self, addresses: &BTreeSet<u64>) -> BTreeSet<u64> {
+        let Ok(file) = object::File::parse(self.bytes.as_slice()) else {
+            return BTreeSet::new();
+        };
+        let each = addresses.iter();
+        each.filter_map(|at| code::constant(&file, *at)).collect()
+    }
+
+    /// Whether an address is one of its own.
+    pub(crate) fn holds(&self, address: u64) -> bool {
+        self.addresses.contains(&address)
+    }
+
+    /// How much further each of its addresses is than it says, where it starts there.
+    pub(crate) fn moved(&self, start: u64) -> u64 {
+        start.wrapping_sub(self.addresses.start)
+    }
+
+    /// Runs it with these arguments after its own, and lets it read the input.
+    fn start(&self, arguments: &[String], input: &str) -> Option<Process> {
+        let arguments = [self.arguments.as_slice(), arguments].concat();
+        Process::start(&self.path, &arguments, self.addresses.start, input)
+    }
+
+    /// What is told of the functions with the symbols, and which symbol is where.
+    fn functions(&self, symbols: &BTreeSet<String>) -> Option<(Told, BTreeMap<u64, String>)> {
         let file = object::File::parse(self.bytes.as_slice()).ok()?;
         let named = file.symbols().filter_map(|symbol| {
             let name = symbol.name().ok().and_then(|name| symbols.get(name))?;
@@ -163,6 +226,12 @@ impl Program {
         });
         let symbols: BTreeMap<_, _> = named.collect();
         let told = debug::read(&self.bytes, &symbols.keys().copied().collect(), Whose::Own)?;
+        Some((told, symbols))
+    }
+
+    /// Readies looking at the functions with the symbols. None if it does not say enough of any.
+    pub(crate) fn watch(&self, symbols: &BTreeSet<String>) -> Option<Watched<'_>> {
+        let (told, symbols) = self.functions(symbols)?;
         (!told.functions.is_empty()).then_some(Watched {
             program: self,
             told,
@@ -174,8 +243,18 @@ impl Program {
 impl Shown<'_> {
     /// The sequences in the first input of a run. None if there is no telling.
     pub(crate) fn sequences(&self, run: &[String]) -> Option<Vec<Sequence>> {
-        let arguments = [self.program.arguments.as_slice(), run].concat();
-        let mut process = Process::start(&self.program.path, &arguments, self.program.lowest)?;
+        let (process, input) = self.stopped(run, "")?;
+        Some(input.find(&self.told.types, &process, Sought::Sequences))
+    }
+
+    /// What is told of the functions with the symbols.
+    fn functions(&self, symbols: &BTreeSet<String>) -> Option<Told> {
+        self.program.functions(symbols).map(|(told, _)| told)
+    }
+
+    /// A run that stands where it shows its first input, and where that is.
+    fn stopped(&self, run: &[String], read: &str) -> Option<(Process, Input)> {
+        let mut process = self.program.start(run, read)?;
         for function in &self.told.functions {
             process.stop_at_own(function.start)?;
         }
@@ -187,12 +266,12 @@ impl Shown<'_> {
         let [parameter] = functions.find(|it| it.start == own)?.parameters.as_slice() else {
             return None;
         };
-        let types = &self.told.types;
-        let Shape::Reference(of) = types.get(parameter.of)?.shape else {
+        let Shape::Reference(of) = self.told.types.get(parameter.of)?.shape else {
             return None;
         };
         let at = process.registers()?.get(RDI)?;
-        Some(Finder::all(types, &process, of, at))
+        process.pass(address)?;
+        Some((process, Input { of, at }))
     }
 }
 
@@ -225,14 +304,13 @@ impl Watched<'_> {
                 .copied()
                 .unwrap_or_default()
         });
-        let arguments = [self.program.arguments.as_slice(), run].concat();
         let mut watch = Watch {
             told: &self.told,
             costs: costs.collect(),
             symbols: &self.symbols,
             single: BTreeMap::new(),
             long: BTreeMap::new(),
-            process: Process::start(&self.program.path, &arguments, self.program.lowest)?,
+            process: self.program.start(run, "")?,
             by_start: BTreeMap::new(),
             numbers: HashMap::new(),
             held: BTreeMap::new(),
@@ -300,7 +378,7 @@ impl Watch<'_> {
         }
         let parameters = function.parameters.iter();
         let given: Vec<_> = parameters
-            .map(|parameter| self.given(parameter, registers))
+            .map(|parameter| given(&told.types, &self.process, parameter, registers))
             .collect();
         self.process.stop_at(back)?;
         let (held, _) = self.contents(number, function, &given);
@@ -321,28 +399,6 @@ impl Watch<'_> {
             changed: None,
         });
         Some(())
-    }
-
-    /// The bytes of a parameter when the function starts.
-    fn given(&self, parameter: &Parameter, registers: &Registers) -> Option<Vec<u8>> {
-        let size = self.told.types.size(parameter.of);
-        let mut bytes = Vec::new();
-        for (long, place) in parameter.pieces.as_ref()? {
-            let long = long.unwrap_or(size);
-            let of_word = |word: u64| {
-                let long = usize::try_from(long).ok()?;
-                word.to_le_bytes().get(..long).map(<[u8]>::to_vec)
-            };
-            bytes.extend(match place {
-                Place::Register(register) => of_word(registers.get(*register)?)?,
-                Place::Known(value) => of_word(*value)?,
-                Place::Memory(register, offset) => {
-                    let at = registers.get(*register)?.checked_add_signed(*offset)?;
-                    self.process.read(at, long)?
-                }
-            });
-        }
-        Some(bytes)
     }
 
     /// The numbers of what the parameters hold now, and whether each was seen in whole.
@@ -516,4 +572,31 @@ impl Watch<'_> {
             .sized(self.single, self.long)
             .with_crowded(crowded)
     }
+}
+
+/// The bytes of a parameter when the function starts.
+fn given(
+    types: &Types,
+    process: &Process,
+    parameter: &Parameter,
+    registers: &Registers,
+) -> Option<Vec<u8>> {
+    let size = types.size(parameter.of);
+    let mut bytes = Vec::new();
+    for (long, place) in parameter.pieces.as_ref()? {
+        let long = long.unwrap_or(size);
+        let of_word = |word: u64| {
+            let long = usize::try_from(long).ok()?;
+            word.to_le_bytes().get(..long).map(<[u8]>::to_vec)
+        };
+        bytes.extend(match place {
+            Place::Register(register) => of_word(registers.get(*register)?)?,
+            Place::Known(value) => of_word(*value)?,
+            Place::Memory(register, offset) => {
+                let at = registers.get(*register)?.checked_add_signed(*offset)?;
+                process.read(at, long)?
+            }
+        });
+    }
+    Some(bytes)
 }

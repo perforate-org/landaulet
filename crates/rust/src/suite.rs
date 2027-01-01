@@ -110,10 +110,13 @@ impl Suite {
                 serde_json::from_str(trimmed).map_err(|error| format!("bad batch run: {error}"))?;
             let run = Run::from_args(&args).map_err(|error| error.to_string())?;
             let function = self.find(run.function())?;
-            plan.push((function, run));
+            plan.push((function, run, args, line));
         }
-        for (function, run) in plan {
-            function.go_batch(&run);
+        // All that was read is kept until the end. Small gaps in memory would be filled in turn, so that
+        // the same input lay elsewhere each time.
+        for (function, run, ..) in &plan {
+            // In one place, as a program that is not optimized reads it during the run.
+            function.go_batch(&run.clone());
         }
         Ok(())
     }

@@ -44,6 +44,11 @@ impl<'a> Sections<'a> {
         };
         Some(Self(DwarfSections::load(section).ok()?))
     }
+
+    pub(super) fn dwarf(&self) -> Dwarf<Bytes<'_>> {
+        self.0
+            .borrow(|section| EndianSlice::new(section, LittleEndian))
+    }
 }
 
 /// What a section holds. Go packs its debug information.
@@ -71,9 +76,7 @@ pub(super) struct Entries<'a> {
 
 impl<'a> Entries<'a> {
     pub(super) fn read(sections: &'a Sections<'_>) -> Option<Self> {
-        let dwarf = sections
-            .0
-            .borrow(|section| EndianSlice::new(section, LittleEndian));
+        let dwarf = sections.dwarf();
         let mut units = Vec::new();
         let mut headers = dwarf.units();
         while let Some(header) = headers.next().ok()? {

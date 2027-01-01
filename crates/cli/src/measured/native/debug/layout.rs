@@ -87,6 +87,7 @@ impl<'a> Layouts<'a> {
                     Some(dw::DW_ATE_float) => Plain::Float,
                     Some(dw::DW_ATE_signed | dw::DW_ATE_signed_char) => Plain::Signed,
                     Some(dw::DW_ATE_unsigned | dw::DW_ATE_unsigned_char) => Plain::Unsigned,
+                    Some(dw::DW_ATE_boolean) => Plain::Truth,
                     _ => Plain::Choice,
                 }))
             }

@@ -52,6 +52,26 @@ jobs:
       - run: python3 -m unittest discover -s tests
         working-directory: guess
 
+  # The prover, and that `landaulet prove` and it understand each other.
+  prove:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/prove"
+          "$RUNNER_TEMP/prove/bin/pip" install --quiet --only-binary :all: --requirement prove/requirements.txt
+      - run: $RUNNER_TEMP/prove/bin/python -m unittest discover -s tests
+        working-directory: prove
+      - run: cargo build --package landaulet-cli --bin landaulet
+      - run: |
+          target/debug/landaulet prove --only sum --with "$RUNNER_TEMP/prove/bin/python prove/rust.py" \
+            prove/tests/functions.rs | tee told.txt
+          grep --fixed-strings "T(xs.len) ≤ xs.len + 2 steps for every input" told.txt
+
   # The drivers in other languages: their own tests, that their ghost builds compile, and that they
   # speak the protocol. The compilers are those of the image.
   drivers:
@@ -228,6 +248,7 @@ jobs:
     needs:
       - lint
       - test
+      - prove
       - drivers
       - msrv
       - costs

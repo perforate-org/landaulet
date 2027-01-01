@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use landaulet_core::Declaration;
+use landaulet_core::{Declaration, Order};
 use serde::{Deserialize, Serialize};
 
 use super::ceiling::Ceiling;
@@ -39,6 +39,13 @@ impl Facts {
             names: declaration.calls().map(str::to_owned).collect(),
             leads_to,
         }
+    }
+
+    /// How a call is measured to grow: at worst if that was measured, and else on average.
+    pub(super) fn measured(&self) -> Vec<Order> {
+        let of = |is: fn(&Fact) -> bool| self.each.iter().find(|it| is(it)).map(Fact::measured);
+        let worst = of(Fact::is_worst).filter(|orders| !orders.is_empty());
+        worst.or_else(|| of(Fact::is_mean)).unwrap_or_default()
     }
 
     /// The functions that it is known to call.

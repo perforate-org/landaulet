@@ -7,6 +7,7 @@ mod compare;
 mod html;
 mod json;
 mod leaning;
+mod proof;
 mod sarif;
 mod signature;
 mod svg;
@@ -15,8 +16,8 @@ mod switch;
 use std::fmt::Write as _;
 
 use landaulet_core::{
-    Case, Class, Cost, Declaration, Explained, Formula, Kept, Math, Mean, Piece, Point, Shape,
-    Sizes, number,
+    Case, Class, Cost, Declaration, Explained, Formula, Kept, Math, Mean, Order, Piece, Point,
+    Shape, Sizes, number,
 };
 
 use crate::advice::advisor::Advised;
@@ -27,6 +28,7 @@ use crate::advice::way::Advice;
 use crate::args::Format;
 use crate::finding::adversary::Adversary;
 use crate::finding::limits::{Limit, Stands, What};
+use crate::finding::proof::Proof;
 use crate::finding::recurring::{Holds, Often, Recurring};
 use crate::finding::signature::Signature;
 use crate::finding::versions::{Comparison, Facts};
@@ -111,6 +113,14 @@ pub(crate) fn comparison(
     match format {
         Format::Json => compare::json(comparison),
         Format::Text | Format::Sarif => Ok(compare::text(comparison)),
+    }
+}
+
+/// What is proved of functions, and what is not.
+pub(crate) fn proofs(proofs: &[Proof], format: Format) -> Result<String, serde_json::Error> {
+    match format {
+        Format::Json => proof::json(proofs),
+        Format::Text | Format::Sarif => Ok(proof::text(proofs)),
     }
 }
 
@@ -304,6 +314,15 @@ fn calls_of(pace: Pace) -> String {
     } else {
         format!("{} ± {}", number(calls), number(error))
     }
+}
+
+/// `O(n) or O(n²)`.
+fn either(orders: &[Order]) -> String {
+    let orders: Vec<_> = orders.iter().map(Order::to_string).collect();
+    if orders.is_empty() {
+        return "nothing known".to_owned();
+    }
+    orders.join(" or ")
 }
 
 fn write(out: &mut String, label: &str, lines: &[String]) {

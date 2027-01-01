@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use landaulet_core::Order;
 use serde::{Deserialize, Serialize};
 
 use super::change::{Change, Unsettled, What};
@@ -31,8 +32,20 @@ impl Fact {
 
     /// Whether it is about the same cost. Either mean may stand for the other.
     pub(super) fn is_like(&self, other: &Self) -> bool {
-        let is_mean = |of: &Of| matches!(of, Of::Average | Of::Expected);
-        self.of == other.of || is_mean(&self.of) && is_mean(&other.of)
+        self.of == other.of || self.is_mean() && other.is_mean()
+    }
+
+    pub(super) fn is_mean(&self) -> bool {
+        matches!(self.of, Of::Average | Of::Expected)
+    }
+
+    pub(super) fn is_worst(&self) -> bool {
+        self.of == Of::Worst
+    }
+
+    /// How it is measured to grow.
+    pub(super) fn measured(&self) -> Vec<Order> {
+        self.measured.orders()
     }
 
     /// What there is to say of it if it was not there before.

@@ -2,13 +2,13 @@
 
 use std::fmt::Write as _;
 
-use landaulet_core::{Order, number};
+use landaulet_core::number;
 use serde::Serialize;
 
 use crate::finding::versions::{
     Change, Changed, Comparison, Limited, Measured, Of, Presence, Standing, Unsettled, What,
 };
-use crate::report::write;
+use crate::report::{either, write};
 
 const VERSION: u32 = 1;
 
@@ -323,15 +323,6 @@ const fn limited(limit: Limited) -> &'static str {
         Limited::Half => "n½",
         Limited::Fixed => "the fixed part",
     }
-}
-
-/// `O(n) or O(n²)`.
-fn either(orders: &[Order]) -> String {
-    let orders: Vec<_> = orders.iter().map(Order::to_string).collect();
-    if orders.is_empty() {
-        return "nothing known".to_owned();
-    }
-    orders.join(" or ")
 }
 
 /// ` on average and at worst`.

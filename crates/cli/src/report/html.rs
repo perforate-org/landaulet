@@ -10,7 +10,7 @@ use crate::finding::signature::Kind;
 use crate::report::signature::words;
 use crate::report::svg::{escape, plot};
 use crate::report::switch::Told;
-use crate::report::{adversary, leaning};
+use crate::report::{adversary, leaning, secret};
 
 const STYLE: &str = r"
 :root {
@@ -78,6 +78,8 @@ struct FunctionDoc {
     #[serde(default)]
     within: Vec<WithinDoc>,
     search: Option<adversary::Told>,
+    #[serde(default)]
+    secrets: Vec<secret::Told>,
     #[serde(default)]
     advice: Vec<AdviceDoc>,
     #[serde(default)]
@@ -254,11 +256,10 @@ fn write_function(out: &mut String, function: &FunctionDoc, base: Option<&Functi
         write_signature(out, Kind::Rescan, within.rescan.as_ref(), Some(within));
     }
     if let Some(told) = &function.search {
-        out.push_str("  <h3>Search for dearer inputs</h3>\n  <ul>\n");
-        for line in told.lines() {
-            _ = writeln!(out, "    <li>{}</li>", escape(&line));
-        }
-        out.push_str("  </ul>\n");
+        write_lines(out, "Search for dearer inputs", &told.lines());
+    }
+    for told in &function.secrets {
+        write_lines(out, "What it does with a secret", &told.lines());
     }
     write_advice(out, &function.advice);
     let leans = function.leans.iter();
@@ -431,6 +432,15 @@ fn write_advice(out: &mut String, advice: &[AdviceDoc]) {
             escape(&item.call),
             escape(&item.how),
         );
+    }
+    out.push_str("  </ul>\n");
+}
+
+/// What was found, line by line.
+fn write_lines(out: &mut String, title: &str, lines: &[String]) {
+    _ = writeln!(out, "  <h3>{title}</h3>\n  <ul>");
+    for line in lines {
+        _ = writeln!(out, "    <li>{}</li>", escape(line));
     }
     out.push_str("  </ul>\n");
 }

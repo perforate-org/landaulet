@@ -11,6 +11,7 @@
 //!         | "every" "(" number ")" ":" sum          what is added once in so many calls
 //!         | "solves" ":" name "(" [ sum { "," sum } ] ")"     the problem, by a known name
 //!         | "keep" "(" name ")" ":" text            why it calls that function all the same
+//!         | "constant_time" ":" name                an input that what it does must not depend on
 //! ranged  = sum
 //!         | "if" name when "{" sum "}" "else" ( ranged | "{" sum "}" )
 //! when    = ( "<=" | "<" ) number
@@ -155,6 +156,7 @@ pub struct Declaration {
     limits: Limits,
     solves: Option<Call>,
     kept: Vec<Kept>,
+    secrets: Vec<String>,
     /// The sizes in the order in which a call gives them.
     sizes: Vec<String>,
 }
@@ -222,7 +224,8 @@ impl Declaration {
     /// are [`Limits`]. `every(TAIL): merge(LEAF)` is what one in so many calls costs more than the
     /// others. Its share of that is added to the average cost, and all of it to that is the worst, if
     /// no other is given. `solves: convex_hull(n)` names the problem that it solves. `keep(find): "..."` says why it calls `find` though something else would
-    /// cost less.
+    /// cost less. `constant_time: key` says that nothing it does may depend on what the input `key`
+    /// holds, and may be said of several.
     ///
     /// # Errors
     ///
@@ -265,12 +268,13 @@ impl Declaration {
         let mut metrics = BTreeMap::new();
         let mut limits = Limits::default();
         let mut kept = Vec::new();
+        let mut secrets = Vec::new();
         let (mut solves, mut every) = (None, None);
         let mut first = true;
         while first || !reader.is_done() {
             let other = reader.expected(
                 "`average`, `expected`, `amortized`, `worst`, `max`, `half`, `fixed`, \
-                 `every`, `solves`, `keep`, or a metric name",
+                 `every`, `solves`, `keep`, `constant_time`, or a metric name",
             );
             match reader.label() {
                 None if !first && reader.eat_word("keep") => kept.push(Kept::read(&mut reader)?),
@@ -297,6 +301,7 @@ impl Declaration {
                 Some("max") => put(&mut limits.max, reader.number()?, "max")?,
                 Some("half") => put(&mut limits.half, reader.number()?, "half")?,
                 Some("solves") => put(&mut solves, problem(&mut reader)?, "solves")?,
+                Some("constant_time") => secrets.push(secret(&mut reader)?),
                 Some("fixed") => put(&mut limits.fixed, reader.number()?, "fixed")?,
                 label => put_metric(&mut metrics, label, &mut reader, other)?,
             }
@@ -329,6 +334,7 @@ impl Declaration {
             limits,
             solves,
             kept,
+            secrets,
             sizes: Vec::new(),
         };
         let mut named = Vec::new();
@@ -395,6 +401,12 @@ impl Declaration {
     pub fn kept_among(&self, dear: &[&str]) -> (Vec<Kept>, Vec<Kept>) {
         let kept = self.kept.iter().cloned();
         kept.partition(|kept| dear.contains(&kept.callee()))
+    }
+
+    /// The inputs that it keeps secret: what it does must not depend on what they hold.
+    #[must_use]
+    pub fn secrets(&self) -> &[String] {
+        &self.secrets
     }
 
     /// The cost declared for a case, if one is known. Without one for calls in a row, each of them
@@ -591,6 +603,16 @@ fn problem(from: &mut Reader<'_>) -> Result<Call, ParseError> {
     let call = formula.only_call().filter(|call| call.is_single());
     call.cloned()
         .ok_or_else(|| ParseError::NoProblem(text.to_owned()))
+}
+
+/// Reads `key` or `input.0`.
+fn secret(from: &mut Reader<'_>) -> Result<String, ParseError> {
+    let none = from.expected("the name of an input");
+    let name = from.name();
+    if name.is_empty() {
+        return Err(none);
+    }
+    Ok(name.to_owned())
 }
 
 fn unknown(name: &str) -> ExpandError {

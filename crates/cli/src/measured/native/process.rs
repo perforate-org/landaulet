@@ -7,12 +7,13 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use nix::sys::personality::{self, Persona};
 use nix::sys::ptrace::{self, Options};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
 
-use super::registers::Registers;
+use super::registers::{Registers, Words};
 
 /// The most bytes to read at once, and to tell a value by.
 pub(super) const MOST: usize = 1 << 16;
@@ -49,8 +50,14 @@ pub(super) struct Process {
 
 impl Process {
     /// Starts the program, which then stands before its first instruction. None where that is not
-    /// allowed. `lowest` is the address that it says it starts at.
-    pub(super) fn start(program: &str, arguments: &[String], lowest: u64) -> Option<Self> {
+    /// allowed. `lowest` is the address that it says it starts at, and `input` what it can read.
+    pub(super) fn start(
+        program: &str,
+        arguments: &[String],
+        lowest: u64,
+        input: &str,
+    ) -> Option<Self> {
+        let _in_place = InPlace::new();
         // A shell that waits to be let go, so as to be watched before the program starts.
         let mut child = Command::new("sh")
             .args(["-c", "read -r _ && exec \"$0\" \"$@\"", program])
@@ -79,7 +86,11 @@ impl Process {
             moved: 0,
             stops: BTreeMap::new(),
         };
-        child.stdin.take()?.write_all(b"\n").ok()?;
+        let mut read = child.stdin.take()?;
+        let input = format!("\n{input}");
+        // It may be more than what is taken before the program goes on. If it ends first, nobody
+        // needs the rest.
+        std::thread::spawn(move || read.write_all(input.as_bytes()));
         let program = std::fs::canonicalize(program).ok()?;
         // The shell itself may also be still to come.
         while !process.is_at_start_of(&program)? {
@@ -105,12 +116,8 @@ impl Process {
 
     /// Where the program starts in memory.
     fn start_address(&self) -> Option<u64> {
-        let pid = self.pid;
-        let program = self.program()?;
-        let program = program.to_str()?;
-        let parts = std::fs::read_to_string(format!("/proc/{pid}/maps")).ok()?;
-        let first = parts.lines().find(|line| line.ends_with(program))?;
-        u64::from_str_radix(first.split('-').next()?, 16).ok()
+        let pid = u32::try_from(self.pid.as_raw()).ok()?;
+        start_of(pid, &self.program()?)
     }
 
     /// What it holds at an address. None if that is not its own, or too much.
@@ -130,6 +137,22 @@ impl Process {
 
     pub(super) fn registers(&self) -> Option<Registers> {
         Registers::read(self.thread).ok()
+    }
+
+    /// Writes into its memory.
+    pub(super) fn write(&self, at: u64, bytes: &[u8]) -> Option<()> {
+        self.memory.write_all_at(bytes, at).ok()
+    }
+
+    /// What it holds at an address where it was told to stop, as it was before that.
+    pub(super) fn without_stop(&self, at: u64, size: u64) -> Option<Vec<u8>> {
+        let mut bytes = (1..=size).rev().find_map(|size| self.read(at, size))?;
+        *bytes.first_mut()? = *self.stops.get(&at)?;
+        Some(bytes)
+    }
+
+    pub(super) fn words(&self) -> Option<Words> {
+        Words::read(self.thread).ok()
     }
 
     /// Has the program stop at the address, one that it says itself.
@@ -230,6 +253,27 @@ impl Process {
     }
 }
 
+/// While there is one, programs started from this thread lie at the same addresses each time, where
+/// that is allowed.
+struct InPlace(Option<Persona>);
+
+impl InPlace {
+    fn new() -> Self {
+        let before = personality::get().ok();
+        let set = |before: &Persona| personality::set(*before | Persona::ADDR_NO_RANDOMIZE).is_ok();
+        Self(before.filter(set))
+    }
+}
+
+impl Drop for InPlace {
+    fn drop(&mut self) {
+        if let Some(before) = self.0 {
+            // At worst, more programs lie at the same addresses.
+            _ = personality::set(before);
+        }
+    }
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
         // It may have ended by itself.
@@ -242,6 +286,14 @@ impl Drop for Process {
             }
         }
     }
+}
+
+/// Where a program starts in the memory of a process.
+pub(crate) fn start_of(process: u32, program: &Path) -> Option<u64> {
+    let program = program.to_str()?;
+    let parts = std::fs::read_to_string(format!("/proc/{process}/maps")).ok()?;
+    let first = parts.lines().find(|line| line.ends_with(program))?;
+    u64::from_str_radix(first.split('-').next()?, 16).ok()
 }
 
 fn wait(pid: Pid) -> Option<WaitStatus> {

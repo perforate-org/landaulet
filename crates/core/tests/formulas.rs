@@ -522,6 +522,20 @@ fn what_is_kept_needs_a_reason() {
 }
 
 #[test]
+fn several_inputs_can_be_secret() {
+    let both = declaration("f", "n, constant_time: key, constant_time: input.0, max: 9");
+    assert_eq!(both.secrets(), ["key", "input.0"]);
+    assert!(declaration("f", "n").secrets().is_empty());
+    for text in [
+        "n, constant_time:",
+        "n, constant_time: (key)",
+        "constant_time: key",
+    ] {
+        assert!(Declaration::read("f", text, &|_| None).is_err(), "{text}");
+    }
+}
+
+#[test]
 fn a_cost_can_change_with_a_remainder() {
     let text =
         "if n % 2 == 0 { 1 } else if n <= 9 { n } else if n % 4 == 1 { n^2 } else { log(n) }";

@@ -97,6 +97,18 @@ jobs:
       - run: cargo +1.88 check --workspace
       - run: cargo +1.88 check -p landaulet --no-default-features
 
+  # Whether landaulet finds which functions give their secrets away by what they do.
+  timing:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: sudo apt-get update && sudo apt-get install --yes valgrind
+      - run: cargo test --release -p landaulet-cli --test secrets
+
   # The costs that landaulet brings along are those of the pinned standard library, on the C library
   # of this image: its allocator is part of what a push costs.
   costs:
@@ -252,6 +264,7 @@ jobs:
       - drivers
       - msrv
       - costs
+      - timing
       - promises
       - design
       - proofs

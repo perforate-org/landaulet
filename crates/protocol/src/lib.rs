@@ -49,7 +49,8 @@
 //! - A driver whose program has debug information needs none of that. If it names a function as
 //!   [`Varying::Marker`], and calls it with the address of the input each time that it
 //!   has readied that, landaulet reads the sequences from memory there. `with <JSON>` is then a
-//!   list of [`Patch`]es: bytes to write into the input after that.
+//!   list of [`Patch`]es: bytes to write into the input after that. The driver calls the function
+//!   once more when they are written.
 //!
 //! Landaulet counts the instructions of whole runs. The start of the program is the same whatever
 //! the number of rounds, and the readying is the same with the call and without, so both cancel:

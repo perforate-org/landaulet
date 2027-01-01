@@ -16,9 +16,10 @@ use crate::finding::versions::{Facts, callees_first};
 use crate::finding::within::Within;
 use crate::known::Known;
 use crate::measured::Measured;
-use crate::measured::adversary::seek;
 use crate::measured::count::{Backend, Counting, Driver, Manner};
 use crate::measured::observed::behaviours;
+use crate::measured::tried::adversary::seek;
+use crate::measured::tried::secret;
 use crate::outcome::Outcome;
 use crate::record::{Entry, Record};
 use crate::report::Checked;
@@ -126,6 +127,7 @@ fn each(
             Inputs::Own => None,
             Inputs::Searched => adversary(&counting, &known, function, declaration, &findings)?,
         };
+        let secrets = secret::all(&counting, function, declaration.secrets())?;
         let recurring = known.recurring(declaration, measured.row.again.as_ref())?;
         let limits = Limit::all(declaration, &findings);
         let advised = advisor.advise(&known, declaration, &findings, guesses.get(function.name()));
@@ -148,6 +150,7 @@ fn each(
             signatures,
             within,
             adversary,
+            secrets,
             leanings: calls.leanings,
             recurring,
             limits,

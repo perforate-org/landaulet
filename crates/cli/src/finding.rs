@@ -4,6 +4,7 @@ pub(crate) mod adversary;
 pub(crate) mod limits;
 pub(crate) mod proof;
 pub(crate) mod recurring;
+mod secret;
 pub(crate) mod signature;
 pub(crate) mod versions;
 pub(crate) mod within;

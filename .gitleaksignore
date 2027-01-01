@@ -1,0 +1,3 @@
+# Each line is one finding that was looked at and is no secret.
+# A made-up text that an example compares; the commit that had it stays in the history.
+59894ef2796b91b41213da161990c7255ae2a552:crates/cli/examples/secrets_more.rs:generic-api-key:684

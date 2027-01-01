@@ -20,7 +20,8 @@ pub(crate) fn put<I>(input: &mut I, run: &Run) {
         for patch in patches {
             write(std::ptr::from_mut(input).cast(), patch);
         }
-        black_box(input);
+        // As it is now: from here on nothing but the function is at work.
+        landaulet_input(input);
     }
 }
 

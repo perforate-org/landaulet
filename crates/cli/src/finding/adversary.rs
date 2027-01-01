@@ -4,7 +4,7 @@ use landaulet_core::{Order, Point};
 
 use crate::Failure;
 use crate::finding::{Finding, Part, Verdict};
-use crate::measured::adversary::{Hard, Lead, Sought};
+use crate::measured::tried::adversary::{Hard, Lead, Sought};
 use crate::outcome::Outcome;
 
 /// What a search for dearer inputs says of a function.

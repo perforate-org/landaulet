@@ -109,6 +109,9 @@ can tell whether that can be done faster.
 `keep(slice::contains): "never more than 16"` says why a function is called though landaulet
 [knows something faster](#a-faster-way).
 
+`constant_time: key` says that nothing the function does may depend on what its input `key` holds, so
+that [how long it takes gives nothing away](#giving-a-secret-away).
+
 `name: Table::get` sets the function's name for other formulas.
 
 Other languages write the same in a string: `@cost("1, worst: n")`.
@@ -568,6 +571,50 @@ their places there: `input.0.points` is the field `points` in the first part of 
 To try: `landaulet measure --search --backend driver -- python3 python/examples/adversaries.py`
 ([source](python/examples/adversaries.py)), which counts steps of Python, as above, and
 `cargo landaulet measure --search --example adversaries` ([source](crates/rust/examples/adversaries.rs)).
+
+### Giving a secret away
+
+A comparison that stops at the first wrong byte tells by its time how many were right, and a table read at
+a secret place leaves a trace in the cache. Name what is secret, and `landaulet measure` looks for two values
+of it that the function treats differently:
+
+```rust
+#[cost(bits, constant_time: exponent)]
+#[inline(never)]
+fn power(base: u64, exponent: u64, bits: u32) -> u64 {
+```
+
+```text
+power
+  secret    GIVES exponent AWAY by which way it goes
+            crates/cli/examples/secrets.rs:67: which way it goes
+            227 instructions and 234 at bits = 4, where
+            input.1 is 0 or 1
+```
+
+- The function is called on inputs that differ in the secret alone, up to some 250 of them for each of three
+  sizes. No other instruction may run, nothing in memory may be read or written elsewhere, and no division in
+  the program's own code may be given another number: dividing takes longer for some. If anything differs, the
+  check fails.
+- `constant_time` takes the name of a parameter, or of a place in what `Bench` readies: `input.1` is the second
+  part of a tuple, and `key` the field of that name in any struct. Say it once for each secret. The function has
+  to be one that the compiler does not put into its callers, as with `#[inline(never)]`.
+- How long an input is counts as known to all, and only its contents are changed. A secret on which the function
+  panics or takes more than 0.1 s is left out.
+- The result is part of what it does: a function that builds an error only if the key is wrong goes another way
+  then. Check the part that compares by itself, where whether it succeeded is no secret.
+- That nothing was found does not show that there is nothing. Values are tried that lie near the driver's own or
+  near the other inputs, that are drawn by chance, or that stand in the code, but a branch on a rare one can be
+  missed. Nor does it look at what the processor does on its own, at other instructions that take longer for some
+  numbers, as those on floats, or at divisions in libraries. It is about the program as it was compiled there:
+  another compiler may make a branch where this one made none.
+- [How often it is right](crates/cli/tests/secrets.md).
+
+It works with drivers in Rust, on x86-64 Linux, with `cargo landaulet` or `debug = true` in the profile.
+Elsewhere it says that it was not checked.
+
+To try: `cargo landaulet measure --package landaulet-cli --example secrets`
+([source](crates/cli/examples/secrets.rs)).
 
 ## Checking for changes
 

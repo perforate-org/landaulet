@@ -268,7 +268,7 @@ fn busy(program: u32) -> Duration {
 
 impl Driver {
     /// Whether a run ends well and soon.
-    fn ends(&self, run: &Run) -> bool {
+    pub(super) fn ends(&self, run: &Run) -> bool {
         let mut command = self.command();
         steady(command.args(run.to_args()))
             .stdin(Stdio::null())

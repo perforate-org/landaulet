@@ -9,6 +9,7 @@ mod json;
 mod leaning;
 mod proof;
 mod sarif;
+mod secret;
 mod signature;
 mod svg;
 mod switch;
@@ -35,6 +36,7 @@ use crate::finding::versions::{Comparison, Facts};
 use crate::finding::{Finding, MetricFinding, Part, Verdict};
 use crate::measured::row::again::Pace;
 use crate::measured::row::{Dearest, Found};
+use crate::measured::tried::secret::Secrecy;
 use crate::outcome::Outcome;
 use crate::report::switch::Told;
 
@@ -47,6 +49,8 @@ pub(crate) struct Checked {
     pub(crate) within: Vec<Answered>,
     /// What a search for dearer inputs came to, if there was one.
     pub(crate) adversary: Option<Adversary>,
+    /// What it does with each input that it is to keep secret.
+    pub(crate) secrets: Vec<Secrecy>,
     pub(crate) leanings: Vec<Leaning>,
     pub(crate) recurring: Option<Recurring>,
     pub(crate) limits: Vec<Limit>,
@@ -65,6 +69,7 @@ impl Checked {
             .chain(recurring)
             .chain(limits)
             .chain(self.adversary.iter().map(Adversary::outcome))
+            .chain(self.secrets.iter().map(Secrecy::outcome))
             .collect()
     }
 }
@@ -175,6 +180,9 @@ pub(crate) fn checked(item: &Checked) -> String {
     }
     let searched = item.searched().map(|told| told.lines());
     write(&mut out, "search", &searched.unwrap_or_default());
+    for kept in &item.secrets {
+        write(&mut out, "secret", &secret::Told::of(kept).lines());
+    }
     for leaning in &item.leanings {
         write(&mut out, "leans", &leaning::Told::of(leaning).lines());
     }

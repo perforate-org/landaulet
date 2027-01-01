@@ -7,8 +7,8 @@ use landaulet_protocol::{Given, Values};
 use serde::{Deserialize, Serialize};
 
 use crate::finding::adversary::{Adversary, Found, Stands};
-use crate::measured::adversary::recipe::{Fill, Move, Recipe, Scope, Step};
-use crate::measured::adversary::{Plan, Unlike};
+use crate::measured::tried::adversary::recipe::{Fill, Move, Recipe, Scope, Step};
+use crate::measured::tried::adversary::{Plan, Unlike};
 
 /// The most values of a sequence to show.
 const SHOWN: usize = 16;

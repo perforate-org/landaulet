@@ -681,7 +681,7 @@ fn leaking_later(suite: Suite) -> Suite {
         .with(on(
             of!(is_allowed),
             |count| {
-                let token = "t0k3n-of-s0me-l3ngth-"
+                let token = "words that repeat, "
                     .chars()
                     .cycle()
                     .take(count)

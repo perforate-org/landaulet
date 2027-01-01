@@ -580,15 +580,28 @@
   },
   {
     "problem": "least_of_lines(n, q)",
-    "means": "finds the lowest of n lines at q places",
+    "means": "finds the lowest or the highest of n lines at q places",
     "also": [
       "convex_hull_trick",
       "li_chao"
     ],
+    "within": [
+      "farthest_along"
+    ],
+    "asks": [
+      {
+        "gathers": "least",
+        "each": "line"
+      },
+      {
+        "gathers": "most",
+        "each": "line"
+      }
+    ],
     "ways": [
       {
         "cost": "n * log(n) + q * log(n)",
-        "how": "keep the lower hull of the lines in order, and search it in halves",
+        "how": "keep the hull of the lines in order, and search it in halves",
         "source": "https://cp-algorithms.com/geometry/convex_hull_trick.html"
       }
     ]
@@ -1493,6 +1506,403 @@
         "cost": "n * log(n)",
         "how": "sweep over the edges, with the heights in a heap",
         "source": "https://algomaster.io/learn/dsa/the-skyline-problem"
+      }
+    ]
+  },
+  {
+    "problem": "nearest_number(n, q)",
+    "means": "finds the nearest of n numbers to each of q",
+    "also": [
+      "nearest_numbers",
+      "closest_number"
+    ],
+    "within": [
+      "nearest_in_plane"
+    ],
+    "asks": [
+      {
+        "gathers": "least",
+        "each": "distance"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n) + q * log(n)",
+        "how": "sort the numbers once, search each by halves, and take the nearer of its two neighbours",
+        "source": "https://www.geeksforgeeks.org/find-closest-number-array/"
+      }
+    ],
+    "limits": [
+      {
+        "cost": "n * log(n)",
+        "if": "q is as large as n",
+        "by": "arithmetic and comparisons alone",
+        "source": "https://ibr.cs.tu-bs.de/courses/ws2223/ag/papers/Ch3/BenOr.pdf"
+      }
+    ]
+  },
+  {
+    "problem": "farthest_number(n, q)",
+    "means": "finds how far the farthest of n numbers is from each of q",
+    "also": [
+      "farthest_numbers"
+    ],
+    "within": [
+      "farthest_in_plane"
+    ],
+    "asks": [
+      {
+        "gathers": "most",
+        "each": "distance"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n + q",
+        "how": "keep the least and the greatest: one of them is the farthest",
+        "source": "https://www.geeksforgeeks.org/maximum-absolute-difference-in-an-array/"
+      }
+    ]
+  },
+  {
+    "problem": "sums_of_distances(n, q)",
+    "means": "adds up how far n numbers are from each of q",
+    "also": [
+      "sum_of_absolute_differences"
+    ],
+    "asks": [
+      {
+        "gathers": "sum",
+        "each": "distance"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n) + q * log(n)",
+        "how": "sort the numbers once and add up every prefix: a search by halves tells how many are below, and two of the sums the rest",
+        "source": "https://leetcode.doocs.org/en/lc/2602/"
+      }
+    ]
+  },
+  {
+    "problem": "sums_of_polynomials(n, q)",
+    "means": "adds up squares of differences or the like, of n numbers and each of q",
+    "also": [
+      "sums_of_squared_distances"
+    ],
+    "asks": [
+      {
+        "gathers": "sum",
+        "each": "polynomial"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n + q",
+        "how": "multiply it out, and add up once what the elements put before each power",
+        "source": "https://www.geeksforgeeks.org/sum-of-squares-of-distances-between-all-pairs-from-given-points/"
+      }
+    ]
+  },
+  {
+    "problem": "farthest_along(n, q)",
+    "means": "finds which of n points in the plane lies farthest in each of q directions",
+    "also": [
+      "extreme_points"
+    ],
+    "within": [
+      "greatest_product"
+    ],
+    "asks": [
+      {
+        "gathers": "most",
+        "each": "direction"
+      },
+      {
+        "gathers": "least",
+        "each": "direction"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n) + q * log(n)",
+        "how": "keep the convex hull of the points, and search it by halves",
+        "source": "https://atcoder.jp/contests/abc244/editorial/3620"
+      }
+    ]
+  },
+  {
+    "problem": "greatest_product(n, q)",
+    "means": "finds which of n vectors has the greatest or least inner product with each of q",
+    "also": [
+      "maximum_inner_product"
+    ],
+    "asks": [
+      {
+        "gathers": "most",
+        "each": "product"
+      },
+      {
+        "gathers": "least",
+        "each": "product"
+      }
+    ],
+    "ways": [],
+    "limits": [
+      {
+        "cost": "n^2",
+        "if": "q is as large as n, and the vectors have more numbers than any fixed count",
+        "unless": "the Strong Exponential Time Hypothesis",
+        "source": "https://arxiv.org/pdf/1802.02325"
+      }
+    ]
+  },
+  {
+    "problem": "nearest_in_plane(n, q)",
+    "means": "finds the nearest of n points in the plane to each of q",
+    "within": [
+      "nearest_vector"
+    ],
+    "asks": [
+      {
+        "gathers": "least",
+        "each": "plane"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n) + q * log(n)",
+        "how": "build the Voronoi diagram, and find the cell that each is in",
+        "source": "https://courses.csail.mit.edu/6.854/21/Scribe/s28-voronoi/s28-voronoi.html"
+      }
+    ]
+  },
+  {
+    "problem": "farthest_in_plane(n, q)",
+    "means": "finds the farthest of n points in the plane from each of q",
+    "within": [
+      "farthest_vector"
+    ],
+    "asks": [
+      {
+        "gathers": "most",
+        "each": "plane"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n) + q * log(n)",
+        "how": "build the farthest-point Voronoi diagram, and find the cell that each is in",
+        "bound": "expected",
+        "source": "https://cw.fel.cvut.cz/b241/_media/courses/cg/lectures/07-voronoi-ii.pdf"
+      }
+    ]
+  },
+  {
+    "problem": "nearest_vector(n, q)",
+    "means": "finds the nearest of n vectors to each of q",
+    "also": [
+      "nearest_neighbor",
+      "nearest_neighbors",
+      "nearest_neighbour",
+      "nearest_neighbours"
+    ],
+    "asks": [
+      {
+        "gathers": "least",
+        "each": "points"
+      }
+    ],
+    "ways": [],
+    "limits": [
+      {
+        "cost": "n^2",
+        "if": "q is as large as n, and the vectors have more numbers than any fixed count",
+        "unless": "the Strong Exponential Time Hypothesis",
+        "source": "https://arxiv.org/pdf/1709.05282"
+      }
+    ]
+  },
+  {
+    "problem": "farthest_vector(n, q)",
+    "means": "finds the farthest of n vectors from each of q",
+    "asks": [
+      {
+        "gathers": "most",
+        "each": "points"
+      }
+    ],
+    "ways": [],
+    "limits": [
+      {
+        "cost": "n^2",
+        "if": "q is as large as n, and the vectors have more numbers than any fixed count",
+        "unless": "the Strong Exponential Time Hypothesis",
+        "source": "https://arxiv.org/pdf/1709.05282"
+      }
+    ]
+  },
+  {
+    "problem": "nearest_by_bits(n, q)",
+    "means": "finds which of n numbers differs from each of q in the fewest or the most bits",
+    "also": [
+      "nearest_by_hamming"
+    ],
+    "within": [
+      "nearest_vector"
+    ],
+    "asks": [
+      {
+        "gathers": "least",
+        "each": "bits"
+      },
+      {
+        "gathers": "most",
+        "each": "bits"
+      }
+    ],
+    "ways": [],
+    "limits": [
+      {
+        "cost": "n^2",
+        "if": "q is as large as n, and there are more bits than any fixed number of times log(n)",
+        "unless": "the Strong Exponential Time Hypothesis",
+        "source": "https://arxiv.org/pdf/1507.05106"
+      }
+    ]
+  },
+  {
+    "problem": "greatest_xor(n, q)",
+    "means": "finds the greatest or least exclusive or of each of q numbers with one of n",
+    "also": [
+      "maximum_xor",
+      "max_xor"
+    ],
+    "asks": [
+      {
+        "gathers": "most",
+        "each": "xor"
+      },
+      {
+        "gathers": "least",
+        "each": "xor"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n + q",
+        "how": "keep the bits of the numbers in a binary trie, and take the better branch at each",
+        "if": "the numbers fit in a word",
+        "source": "https://www.geeksforgeeks.org/find-maximum-xor-given-integer-stream-integers/"
+      }
+    ]
+  },
+  {
+    "problem": "values_of_polynomial(n, q)",
+    "means": "finds the values of a polynomial of n coefficients at q places, or the hashes of a text to q bases",
+    "also": [
+      "multipoint_evaluation",
+      "evaluate_polynomial"
+    ],
+    "asks": [
+      {
+        "gathers": "sum",
+        "each": "power"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n)^2 + q * log(n)^2",
+        "how": "go down a tree of remainders, multiplied by the fast Fourier transform",
+        "if": "all the places are known beforehand, and it is calculated modulo a number that has such a transform",
+        "source": "https://arxiv.org/pdf/2002.10304"
+      }
+    ]
+  },
+  {
+    "problem": "sums_of_waves(n, q)",
+    "means": "adds up n waves, each at q places",
+    "also": [
+      "nonuniform_fourier_transform",
+      "nufft"
+    ],
+    "asks": [
+      {
+        "gathers": "sum",
+        "each": "wave"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n) + q",
+        "how": "use a nonuniform fast Fourier transform, such as FINUFFT",
+        "if": "all the places are known beforehand, a small error is fine, and the widest frequency times the widest place is no more than about n",
+        "source": "https://arxiv.org/pdf/1808.06736v1"
+      }
+    ]
+  },
+  {
+    "problem": "sums_of_gaussians(n, q)",
+    "means": "adds up n Gaussians, each at q places",
+    "also": [
+      "fast_gauss_transform",
+      "kernel_density"
+    ],
+    "asks": [
+      {
+        "gathers": "sum",
+        "each": "gaussian"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n + q",
+        "how": "use the fast Gauss transform",
+        "if": "a small error is fine, and all are equally wide",
+        "source": "https://math.nyu.edu/~greengar/fgt_1991.pdf"
+      }
+    ]
+  },
+  {
+    "problem": "sums_of_divisors(n, q)",
+    "means": "adds up the greatest common divisors of n numbers with each of q",
+    "also": [
+      "gcd_sums"
+    ],
+    "asks": [
+      {
+        "gathers": "sum",
+        "each": "divisor"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n * log(n) + q",
+        "how": "count the numbers that each d divides, times Euler's totient of d, and add that to all multiples of d: the sum for each number is then at hand",
+        "if": "the numbers are no greater than about n",
+        "source": "https://math.libretexts.org/Bookshelves/Combinatorics_and_Discrete_Mathematics/Yet_Another_Introductory_Number_Theory_Textbook_-_Cryptology_Emphasis_(Poritz)/05%3A_Indices__Discrete_Logarithms/5.02%3A_Gauss's_Theorem_on_Sums_of_Euler's_Function"
+      }
+    ]
+  },
+  {
+    "problem": "holding(n, q)",
+    "means": "finds which collections, of n things in all, hold each of q",
+    "also": [
+      "inverted_index"
+    ],
+    "asks": [
+      {
+        "gathers": "any",
+        "each": "member"
+      }
+    ],
+    "ways": [
+      {
+        "cost": "n + q",
+        "how": "keep for each thing a list of those that hold it",
+        "if": "they hold things and not text, and those found are few, or only counted",
+        "bound": "expected",
+        "source": "https://plg.uwaterloo.ca/~ir/ir/book/04-static-inverted-indices.pdf"
       }
     ]
   }

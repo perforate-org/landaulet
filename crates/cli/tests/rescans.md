@@ -6,8 +6,9 @@ it needs all, or that nothing worth the trouble is known that would do without. 
 were written for this, so how many are right says little of how many would be elsewhere.
 
 What is found stands as the way to keep the data that is told with it: `table` for a hash table, `sort`
-for elements in order, `ranges` for prefix sums and the like, `keep` for the result itself, `unknown`
-where what each call does with the data is more than to compare. `unsettled` is what the measurements do
+for elements in order, `ranges` for prefix sums and the like, `keep` for the result itself. Where what
+each call does with the data is more than to compare, it is the name of the problem in
+[`problems.json`](../advice/problems.json) that the calls solve together, or `unknown`. `unsettled` is what the measurements do
 not tell for sure.
 
 `cargo test -p landaulet-cli --test rescans` measures the programs again and fails if a table is no
@@ -33,30 +34,30 @@ were false alarms.
 | `search_from_within` | yes | table | right |
 | `search_by_value` | yes | table | right |
 | `ranks` | yes | sort | right |
-| `nearest` | yes | unknown | right |
+| `nearest` | yes | nearest_number | right |
 | `greatest_below` | yes | sort | right |
 | `open_spans` | yes | sort | right |
 | `prefixes` | yes | sort | right |
-| `distances` | yes | unknown | right |
+| `distances` | yes | sums_of_distances | right |
 | `in_order` | yes | keep | right |
 | `range_sums` | yes | ranges | right |
 | `range_minima` | yes | ranges | right |
-| `farthest` | yes | unknown | right |
-| `spreads` | yes | unknown | right |
-| `highest_line` | yes | unknown | right |
+| `farthest` | yes | farthest_number | right |
+| `spreads` | yes | sums_of_polynomials | right |
+| `highest_line` | yes | least_of_lines | right |
 | `least_first` | yes | keep, table | right |
 | `middles` | yes | keep | right |
 | `windows` | yes | keep | right |
 | `sums_of_changing` | yes | keep | right |
-| `polynomial` | no | unknown | WRONG: false alarm |
-| `waves` | no | unknown | WRONG: false alarm |
+| `polynomial` | no | values_of_polynomial | WRONG: false alarm |
+| `waves` | no | sums_of_waves | WRONG: false alarm |
 | `checksums` | no | unknown | WRONG: false alarm |
 | `scaled` | no | nothing | right |
 | `written` | no | nothing | right |
 | `product` | no | nothing | right |
 | `product_in_one` | no | nothing | right |
 | `pairs` | no | nothing | right |
-| `nearest_by_bits` | no | unknown | WRONG: false alarm |
+| `nearest_by_bits` | no | nearest_by_bits | right: said to need all |
 | `three_times` | no | nothing | right |
 | `ends_early` | no | nothing | right |
 
@@ -84,7 +85,7 @@ The programs are in [`rescans_more.py`](../../../python/examples/rescans_more.py
 | `changes_between` | no | nothing | right |
 | `yes_or_no_product` | no | nothing | right |
 | `by_halves` | no | nothing | right |
-| `common_divisors` | no | unknown | WRONG: false alarm |
+| `common_divisors` | no | sums_of_divisors | WRONG: false alarm |
 | `orders` | yes | table | right |
 | `filtered` | yes | nothing | WRONG: missed |
 | `anagrams` | yes | table | right |
@@ -92,8 +93,8 @@ The programs are in [`rescans_more.py`](../../../python/examples/rescans_more.py
 | `inventory` | yes | table | right |
 | `sorted_queue` | yes | keep (unsettled) | right |
 | `growing_text` | yes | keep | right |
-| `dependents` | yes | unknown | right |
-| `closest_pair` | yes | unknown | right |
+| `dependents` | yes | holding | right |
+| `closest_pair` | yes | nearest_number | right |
 | `rates_of_days` | yes | sort | right |
 | `shortest_ways` | no | unknown | WRONG: false alarm |
 | `convolution` | no | nothing | right |
@@ -103,11 +104,38 @@ The programs are in [`rescans_more.py`](../../../python/examples/rescans_more.py
 | `main_direction` | no | nothing | right |
 | `scores` | no | unknown | WRONG: false alarm |
 
-- Each false alarm is one of `unknown`. Whether there is a quicker way to answer those is not to be told
-  by what the calls are given and return, nor by how they are written, so they are told all the same,
-  after the others, and say that no better way is known. Some of the programs with something to save are
-  among them too: `nearest`, `distances`, `farthest`, `spreads`, `highest_line`, `dependents` and
-  `closest_pair`.
+## What is more than to compare
+
+The programs are in [`rescans_asked.py`](../../../python/examples/rescans_asked.py). They were written
+once it was told which problem such calls solve, in other words than those that it was made for. Of the
+11 whose problem is in the list, 10 were known at once. `nearest_shops` was not, as it gives two
+variables their values in one line, and is since that is read too.
+
+| Program | To save | Found | |
+| --- | --- | --- | --- |
+| `nearest_shops` | yes | nearest_in_plane | right |
+| `reaches` | yes | farthest_in_plane | right |
+| `widths` | yes | farthest_along | right |
+| `strongest_pair` | yes | greatest_xor | right |
+| `densest` | yes | sums_of_gaussians | right |
+| `best_slope` | yes | sums_of_polynomials | right |
+| `cheapest_offers` | yes | least_of_lines | right |
+| `best_school` | yes | sums_of_distances | right |
+| `best_liked` | yes | holding | right |
+| `clipped` | yes | unknown | right |
+| `alike` | no | nearest_by_bits | right: said to need all |
+| `colours` | no | nearest_vector | right: said to need all |
+| `settled` | no | unknown | WRONG: false alarm |
+| `shared` | no | unknown | WRONG: false alarm |
+
+- Five of the false alarms are `unknown`: `checksums`, `shortest_ways`, `scores` and `settled`, where
+  each step goes by what came of the one before, and `shared`. Whether there is a quicker way to
+  answer those is not to be told by what the calls are given and return, nor by how they are written, so
+  they are told all the same, after the others, and say that no better way is known. `clipped` is among
+  them too, though there is something to save.
+- The other three, `polynomial`, `waves` and `common_divisors`, have a way that grows more slowly, which
+  is told with what must hold for it. They are written down as functions that need all, as that is a
+  lot to ask for.
 - `scaled`, `written`, `pairs` and `convolution` are no false alarms, as what they write is as much as
   what they read.
 - In `selection_sort` and `filtered` Python goes through the data itself and calls a function for each

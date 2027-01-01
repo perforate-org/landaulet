@@ -5,7 +5,7 @@ This roadmap outlines the planned progression from a prototype to a practical, m
 
 All phases keep the core principles from [`AGENTS.md`](AGENTS.md): deterministic measurements, honest reporting of unsettled results, language-agnostic protocol design, and formal proofs in `lean/` for order and cost algebra.
 
-The marks say what the code held on 2026-12-31. [`CHANGELOG.md`](CHANGELOG.md) has the details of what is done.
+The marks say what the code held on 2027-01-01. [`CHANGELOG.md`](CHANGELOG.md) has the details of what is done.
 
 - ✅ done
 - 🚧 begun: the status line says what is there and what is missing
@@ -75,7 +75,7 @@ Goal: move beyond "instruction counts on x86-64 Linux only" by generalizing `cra
   - 🚧 **Wasm and JIT/VM runtimes (JS/TS, JVM, .NET)**: support WebAssembly fuel as a cross-platform deterministic backend, and extend `crates/protocol` with an explicit `warmup` phase (or `--jitless` order-only mode) so JIT compilation noise does not corrupt curve fitting.\
     _Status:_ WebAssembly fuel is there. JavaScript, the JVM, .NET and a `warmup` phase are missing.
   - 🚧 **Scaling to community languages**: ship a protocol conformance test suite so external drivers (Ruby, OCaml, Swift, etc.) can be validated automatically, and keep advice DRY by mapping each language's standard library calls to shared concept nodes in the algorithm knowledge graph.\
-    _Status:_ `landaulet check-driver` is the conformance suite. Advice is still written for each language, as there is no knowledge graph.
+    _Status:_ `landaulet check-driver` is the conformance suite. Advice is still written for each language, as the knowledge graph has no standard library calls.
 
 Exit criterion: regressions that trade fewer instructions for worse locality, memory, parallelism, I/O, or round trips are caught; incremental caching works on both x86-64 and ARM64; and drivers for Python, C/C++, and Wasm are supported alongside Rust.
 
@@ -99,11 +99,12 @@ Goal: move from checking hand-written inputs to automatically discovering worst 
     _Status:_ the share of the nodes that led to no result is measured. What each node costs in instructions is not, and a search for the best has to say itself what is `useful`.
   - 🚧 **Indexing, sparsity, laziness, layout, and branchability**: flag repeated linear scans over immutable data (suggesting sorting/hashing/prefix sums/segment trees), high zero/empty read ratios (suggesting sparse representations), write-heavy eager recomputation (suggesting lazy propagation or batching), low cache-line utilization or pointer chasing (suggesting SoA, hot/cold splitting, or MLP batching), and high branch-misprediction rates on hot branches (suggesting branchless `CMOV` or data partitioning).\
     _Status:_ a first version finds repeated scans of the same data in Python, Rust, C++ and Go. What it reports is being revised. Sparsity, laziness, layout and branchability are not begun.
-- ⬜ **Algorithm knowledge graph (evolving `advice/problems.json`)**
+- 🚧 **Algorithm knowledge graph (evolving `advice/problems.json`)**
   Evolve the flat problem list into a structured, domain-extensible knowledge graph connecting problems via specialization and reduction edges (e.g., general shortest path → non-negative Dijkstra → 0-1 BFS → BFS / DAG), paired with the points below.\
-  _Status:_ `advice/problems.json` is still a flat list, of 92 problems.
+  _Status:_ `advice/problems.json` has 109 problems. Those that repeated scans ask for know which others they are a case of, and what no way can do for them. The others are still a flat list, and there are no reductions that change the sizes.
   - ⬜ **Machine-checkable properties**: replace free-text `if` clauses with typed predicates (`immutable`, `sorted`, `non_negative`, `bounded_int`, `sparse`, `online`/`offline`) that can be observed from driver inputs.
-  - ⬜ **Lower bounds and measured baselines**: record theoretical lower bounds ($\Omega$) and multi-dimensional tradeoffs (time, space, cache, preprocessing) alongside reference implementations measured with `landaulet`, so advice accounts for leading constants and crossover sizes rather than asymptotic order alone.
+  - 🚧 **Lower bounds and measured baselines**: record theoretical lower bounds ($\Omega$) and multi-dimensional tradeoffs (time, space, cache, preprocessing) alongside reference implementations measured with `landaulet`, so advice accounts for leading constants and crossover sizes rather than asymptotic order alone.\
+    _Status:_ five problems have a lower bound, with what it rests on. There are no baselines.
   - ⬜ **Domain packs and graph indexing**: split knowledge into core and domain packs (`db`, `text`, `geometry`, `numeric`, `streaming`, `coding` for ECC / erasure coding / repair-bandwidth bounds) plus user-defined extensions; keep human-editable source files as the source of truth, with [`lara-graph`](https://github.com/perforate-org/lara) (topology, labels, and fixed-width metrics plus a side table for variable-length text) as an optional zero-parse (`CowMemory`) index as the graph grows.
 - **Complexity fuzzing and constant-time security verification**
   - 🚧 Extend `crates/protocol` with structured input mutation hooks (integrating with `arbitrary` / `proptest` in Rust) and add an instruction-count-guided fuzzer. Given a bound such as `#[cost(n * log(n))]` or a pruned search bound, `landaulet` searches for and minimizes adversarial inputs (e.g., HashDoS, degenerate pivots, pruning-defeating inputs) that violate the declared order.\

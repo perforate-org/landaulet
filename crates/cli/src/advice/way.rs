@@ -16,6 +16,17 @@ pub(crate) struct Way {
     pub(crate) source: Option<String>,
 }
 
+impl Way {
+    /// The same, on the condition that what it is to do is this: `sorts all suffixes`.
+    pub(crate) fn if_it(mut self, means: &str) -> Self {
+        self.only_if = Some(match self.only_if {
+            Some(also) => format!("it {means} and {also}"),
+            None => format!("it {means}"),
+        });
+        self
+    }
+}
+
 /// What the cost of a way holds for.
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]

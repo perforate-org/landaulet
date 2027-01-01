@@ -167,6 +167,10 @@ fn a_call_that_is_given_as_much_more_goes_through_that_too() {
 /// The same with as many elements new in each value of the data, and with what is said of a loop that
 /// goes through it.
 fn looks_at_changing(n: u32, fresh: u32, how: &str) -> Observed {
+    asks_of_changing(n, fresh, how, &Value::Null)
+}
+
+fn asks_of_changing(n: u32, fresh: u32, how: &str, asks: &Value) -> Observed {
     let seen = looks(n, |n| 5 * n + 20, |at| 10_000 + at, 1);
     let calls: Vec<_> = seen.calls().unwrap().to_vec();
     let mut told: Vec<_> = calls
@@ -191,7 +195,7 @@ fn looks_at_changing(n: u32, fresh: u32, how: &str) -> Observed {
     let functions = json!([
         { "name": "all", "inputs": [] },
         { "name": "look", "inputs": inputs },
-        { "name": "look, for data", "inputs": inputs, "uses": ["free", how] },
+        { "name": "look, for data", "inputs": inputs, "uses": ["free", how], "asks": asks },
     ]);
     let all = json!({ "functions": functions, "calls": told, "held": held, "fresh": fresh });
     serde_json::from_value(all).unwrap()
@@ -216,9 +220,15 @@ fn data_that_changes_is_not_the_same_again() {
 
 #[test]
 fn what_is_more_than_compared_is_told_too() {
-    let seen = on_more(|n| looks_at_changing(n, 1, "mixed"));
-    let way = seen[0].scanned.as_ref().unwrap().way.clone();
-    assert_eq!(way, Some(Way::Unknown(vec!["wanted".to_owned()])));
+    for asks in [
+        Value::Null,
+        json!({ "gathers": "least", "each": "distance" }),
+    ] {
+        let seen = on_more(|n| asks_of_changing(n, 1, "mixed", &asks));
+        let way = seen[0].scanned.as_ref().unwrap().way.clone();
+        let ask = serde_json::from_value(asks).unwrap();
+        assert_eq!(way, Some(Way::More(vec!["wanted".to_owned()], ask)));
+    }
 }
 
 /// A call that returns as much as it is given has to write that, and one that finds the same each time

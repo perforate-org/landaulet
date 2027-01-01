@@ -6,6 +6,7 @@ use landaulet_core::Metric;
 
 use crate::Failure;
 use crate::advice::guesser::Guesser;
+use crate::measured::asked::Program;
 use crate::measured::cargo::{CargoTarget, TargetKind};
 use crate::measured::count::{Backend, Before, Driver, Isolation, Metrics};
 
@@ -16,6 +17,7 @@ const USAGE: &str = "usage:
   landaulet report [--against BASE.json] [--output FILE] REPORT.json
   landaulet compare [--format text|json] BEFORE.json AFTER.json
   landaulet compare --since REVISION [OPTIONS] (--example NAME | --bin NAME) [--package PKG] [--profile PROFILE]
+  landaulet prove --with COMMAND [--report REPORT.json] [--only NAME] [--format text|json] SOURCE
   landaulet check-driver -- DRIVER [ARGUMENT ...]
 
 measure       counts the instructions of the driver's functions with Valgrind, and fails when one grows
@@ -50,6 +52,12 @@ compare       tells whether functions still keep what an earlier version of them
   --since REVISION  measures the Cargo target as it was where the current commit and REVISION parted,
                     and as it is now, in place of reading reports. OPTIONS are those of `measure`
   --format FORMAT  writes the result as `text` (default) or `json`
+prove         (experimental) tells for which functions in SOURCE it is proved how many steps they take at
+              most, whatever they are given, which are only measured, and which never end for some input
+  --with COMMAND   the program that proves it, `python3 prove/rust.py` for Rust: see the README
+  --report FILE    what the functions are measured to cost, as written by `measure --format json`
+  --only NAME      looks at this function alone
+  --format FORMAT  writes the result as `text` (default) or `json`
 check-driver  runs the protocol conformance test suite against a driver without Valgrind";
 
 /// How to write the result.
@@ -77,6 +85,7 @@ pub(crate) enum Command {
     Fit(PathBuf, Format),
     Report(Report),
     Compare(Compare),
+    Prove(Prove),
     CheckDriver(Driver),
 }
 
@@ -85,6 +94,15 @@ pub(crate) struct Report {
     pub(crate) input: PathBuf,
     pub(crate) against: Option<PathBuf>,
     pub(crate) output: Option<PathBuf>,
+}
+
+/// What to prove, and with what.
+pub(crate) struct Prove {
+    pub(crate) source: PathBuf,
+    pub(crate) prover: Program,
+    pub(crate) report: Option<PathBuf>,
+    pub(crate) only: Option<String>,
+    pub(crate) format: Format,
 }
 
 /// Which versions to set against each other.
@@ -161,6 +179,7 @@ impl Command {
             Some("fit") => fit_args(args),
             Some("report") => Ok(Self::Report(report_args(args)?)),
             Some("compare") => Ok(Self::Compare(compare_args(args.collect())?)),
+            Some("prove") => Ok(Self::Prove(prove_args(args)?)),
             Some("check-driver") => Ok(Self::CheckDriver(check_driver_args(args)?)),
             _ => Err(USAGE.into()),
         }
@@ -179,11 +198,7 @@ fn fit_args(mut args: impl Iterator<Item = String>) -> Result<Command, Failure> 
     let mut format = Format::Text;
     let first = args.next().ok_or(USAGE)?;
     let table = if first == "--format" {
-        let chosen = args.next().as_deref().and_then(Format::read).ok_or(USAGE)?;
-        if chosen == Format::Sarif {
-            return Err(USAGE.into());
-        }
-        format = chosen;
+        format = report_format(&args.next().ok_or(USAGE)?)?;
         args.next().ok_or(USAGE)?
     } else {
         first
@@ -209,6 +224,38 @@ fn report_args(mut args: impl Iterator<Item = String>) -> Result<Report, Failure
         against,
         output,
     })
+}
+
+fn prove_args(mut args: impl Iterator<Item = String>) -> Result<Prove, Failure> {
+    let (mut source, mut prover, mut report, mut only) = (None, None, None, None);
+    let mut format = Format::Text;
+    while let Some(arg) = args.next() {
+        if !arg.starts_with("--") && source.is_none() {
+            source = Some(arg.into());
+            continue;
+        }
+        let value = args.next().ok_or(USAGE)?;
+        match arg.as_str() {
+            "--with" => prover = Some(Program::new(&value).ok_or(USAGE)?),
+            "--report" => report = Some(value.into()),
+            "--only" => only = Some(value),
+            "--format" => format = report_format(&value)?,
+            _ => return Err(USAGE.into()),
+        }
+    }
+    Ok(Prove {
+        source: source.ok_or(USAGE)?,
+        prover: prover.ok_or(USAGE)?,
+        report,
+        only,
+        format,
+    })
+}
+
+/// One of the formats of what is no list of findings in files.
+fn report_format(name: &str) -> Result<Format, Failure> {
+    let format = Format::read(name).filter(|it| *it != Format::Sarif);
+    Ok(format.ok_or(USAGE)?)
 }
 
 fn compare_args(mut args: Vec<String>) -> Result<Compare, Failure> {
@@ -246,8 +293,7 @@ fn compare_reports_args(mut args: impl Iterator<Item = String>) -> Result<Compar
     let mut reports = Vec::new();
     while let Some(arg) = args.next() {
         if arg == "--format" {
-            let chosen = args.next().as_deref().and_then(Format::read);
-            format = chosen.filter(|it| *it != Format::Sarif).ok_or(USAGE)?;
+            format = report_format(&args.next().ok_or(USAGE)?)?;
         } else {
             reports.push(PathBuf::from(arg));
         }
@@ -349,7 +395,7 @@ impl Measure {
             "--record" if self.file.is_none() => self.file = Some(File::Record(value.into())),
             "--against" if self.file.is_none() => self.file = Some(File::Against(value.into())),
             "--only" => self.only = Some(value),
-            "--guess" => self.guesser = Some(Guesser::new(&value).ok_or(USAGE)?),
+            "--guess" => self.guesser = Some(Guesser::new(Program::new(&value).ok_or(USAGE)?)),
             "--format" => self.format = Format::read(&value).ok_or(USAGE)?,
             "--backend" => self.backend = Backend::read(&value).ok_or(USAGE)?,
             "--metric" => {

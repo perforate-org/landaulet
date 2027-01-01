@@ -123,7 +123,7 @@ Exit criterion: developers no longer have to anticipate every `worst:` case or n
 
 Goal: turn `landaulet` into a foundational complexity verifier for both human developers and AI coding agents.
 
-**Where it stands:** not begun, but for the JSON output that an agent can read today.
+**Where it stands:** begun. An agent can read the JSON output today, and `landaulet prove` proves bounds for small functions in Rust.
 
 - **Deterministic verification oracle for AI agents**
   - ⬜ Broaden `--guess` beyond the default decision-model endpoint to support standard LLM APIs and local models.\
@@ -133,6 +133,9 @@ Goal: turn `landaulet` into a foundational complexity verifier for both human de
 - 🚧 **Gradual complexity checking**
   Combine measured leaf costs (data structures and standard library calls) with static call-graph and loop propagation (e.g., via `rust-analyzer` / MIR or Python AST) to surface complexity regressions—such as introducing an $O(n)$ call inside an $O(n)$ loop—directly in editors and pull requests before running a full measurement suite. Use [`lara-graph`](https://github.com/perforate-org/lara) as the persistent call-graph store so large repositories can incrementally propagate cost changes from modified leaves to callers.\
   _Status:_ in compiled programs, `measure` charges the calls of declared functions what these declare, and finds in the machine code calls that no input measured makes. `compare` tells which callers a weaker declaration affects. Nothing is told before a measurement, nor in an editor.
+- 🚧 **Proved upper bounds next to measured ones**
+  Prove for every input what measurements show for some, without anything written in the code, and tell functions apart by it: proved, only measured, or never ending for some input. What is measured says which bound to look for, and what cannot be proved stays measured.\
+  _Status:_ experimental. `landaulet prove` bounds the steps of functions in Rust over unsigned numbers, slices and `Vec`: loops, recursion and amortized costs, up to cubic and exponential bounds. Missing are structs, methods, closures, iterators and signed numbers, bounds that depend on what slices hold, a check of the proofs by a second solver, other languages, and a bound in instructions rather than steps.
 
 ---
 
@@ -174,5 +177,5 @@ To keep `landaulet` focused and honest about what deterministic models can and c
 
 - **Wall-clock benchmarking**: statistical timing of noisy real-world runs belongs to tools like `criterion` or `hyperfine`.
 - **Production APM and distributed tracing**: live latency jitter, network congestion, and noisy-neighbor effects belong to observability tools such as OpenTelemetry.
-- **Full static complexity proofs for arbitrary code**: compile-time proofs over general programs belong to resource type systems (AARA) and interactive theorem provers; `landaulet` proves its order algebra in `lean/` and grounds program costs in deterministic measurement.
+- **Full static complexity proofs for arbitrary code**: compile-time proofs over general programs belong to resource type systems (AARA) and interactive theorem provers; `landaulet` proves its order algebra in `lean/` and grounds program costs in deterministic measurement. `landaulet prove` is for the functions where a proof is found by itself: all others stay measured.
 - **Speculative-execution side-channel verification**: transient-execution leaks (e.g., Spectre) require dedicated symbolic or microarchitectural verification beyond execution traces.

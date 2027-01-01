@@ -631,6 +631,55 @@ of the functions, 7 BREAK what they promised; 3 LEAN on what nobody promises, an
 [`compare.md`](crates/cli/tests/compare.md) has how often it is right on small functions of which that is
 known.
 
+## Proving a bound
+
+Measurements tell what the inputs measured cost. `landaulet prove` is an experiment that tells of some
+functions what holds for every input. It needs nothing written in the code:
+
+```sh
+pip install --requirement prove/requirements.txt
+landaulet measure --format json --example sorts > report.json
+landaulet prove --with "python3 prove/rust.py" --report report.json src/sorts.rs
+```
+
+```text
+binary_search
+  proved    T(xs.len) ≤ log₂ xs.len + 3 steps for every input, which is O(log xs.len)
+            measured as O(log xs.len) too
+sieve
+  measured  no bound was found for every input
+            only measured, as O(composite.len): other inputs may cost more
+strides
+  endless   NEVER ENDS for xs = [0, 1, 2, 3, 4], step = 0
+            measured as O(xs.len), for inputs for which it ends
+not understood, an argument of the type `&[String]`: joined
+of the functions, 1 proved for every input; 1 NEVER END for some input; 1 only measured; 1 not understood
+```
+
+The source is a file, or the directory of a package. Without `--report` it looks for the lowest bound
+that it can prove; with it, first for the one that is measured. `--format json` has the bounds as
+formulas, and for a function without one what was tried.
+
+- **A step is a call of a function or a turn of a loop, not an instruction.** The compiler may do away
+  with steps, or do more in one of them: of two equal calls it may make one. Calls of the standard
+  library that are understood count as no step.
+- A bound holds where each size is 1 or more, on a 64-bit machine, in a build without overflow checks.
+  In one with them a run can only be shorter.
+- **It understands little so far**: functions of numbers without a sign and of slices of them, with
+  `Vec`s within, loops, recursion and calls of each other. It knows nothing of what slices hold, so a
+  bound that depends on that is not found. Methods, closures, structs, floats and iterators other than
+  ranges and slices are told as not understood, which most functions of a large program are.
+- It reads what the compiler makes of the source before it optimizes, as the compiler that is pinned
+  here writes it. Another version may write it differently, which is then told as not understood.
+- What has to be right for a proof to hold is how [`prove`](prove/prover.py) reads that, what it
+  takes for granted of logarithms, and [Z3](https://github.com/Z3Prover/z3). Its tests hold the
+  first against the compiled program and the second against numbers. Nothing else checks a proof.
+- It looks for up to a minute for each function, or as long as `PROVE_SECONDS` says. On a slower
+  machine it may find less.
+- This fails no check, not even for a function that never ends.
+
+For another language write [a program that answers the same question](crates/cli/src/finding/proof/claims.rs).
+
 ## What did not change
 
 Landaulet keeps what it counted in `~/.cache/landaulet`, or in `$XDG_CACHE_HOME/landaulet`, and the

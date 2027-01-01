@@ -16,6 +16,7 @@ mod table;
 use std::process::ExitCode;
 
 use args::{Command, Versions};
+use finding::proof::prove;
 use finding::versions::{Comparison, Version};
 use measured::checkout::Checkout;
 use outcome::Outcome;
@@ -76,6 +77,14 @@ fn go(command: &Command) -> Result<Outcome, Failure> {
             let comparison = Comparison::new(&Version::read(&before)?, &Version::read(&after)?);
             print!("{}", report::comparison(&comparison, spec.format)?);
             Ok(comparison.outcome())
+        }
+        Command::Prove(spec) => {
+            let report = spec.report.as_ref().map(std::fs::read_to_string);
+            let measured = report.transpose()?.as_deref().map(Version::read);
+            let (source, only) = (&spec.source, spec.only.as_deref());
+            let proofs = prove(&spec.prover, source, only, measured.transpose()?.as_ref())?;
+            print!("{}", report::proofs(&proofs, spec.format)?);
+            Ok(Outcome::Holds)
         }
         Command::CheckDriver(driver) => Ok(measured::conformance::check(driver)),
     }

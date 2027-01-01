@@ -16,6 +16,7 @@ mod meant;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use landaulet_core::Order;
 use serde::{Deserialize, Serialize};
 
 use crate::Failure;
@@ -113,6 +114,15 @@ impl Version {
         Ok(read.map_err(|error| {
             format!("not what this version of `landaulet measure --format json` writes: {error}")
         })?)
+    }
+
+    /// How each function is measured to grow: one of these orders, or several where inputs differ.
+    pub(crate) fn measured(&self) -> BTreeMap<String, Vec<Order>> {
+        let functions = self.functions.iter();
+        functions
+            .map(|it| (it.name.clone(), it.facts.measured()))
+            .filter(|(_, orders)| !orders.is_empty())
+            .collect()
     }
 
     fn by_name(&self) -> BTreeMap<&str, &Function> {

@@ -18,6 +18,10 @@ Code, comments, commit messages and pull requests are in English.
 - `guess`: a program that asks a model which known problem a function solves, and the functions that
   tell how often it is right. `landaulet` runs it, or any other that answers the same, for `--guess`.
 
+- `prove`: a program that proves how many steps functions in Rust take at most. `landaulet prove` runs
+  it, or any other that answers the same. `walk.py`, `library.py` and `lemmas.py` say what a proof
+  rests on: a mistake there makes false ones.
+
 - `lean`: proofs that the rules by which orders are compared are right. A change of `Order` or of how
   `Cost` is put together changes them too.
 
@@ -50,6 +54,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude landaulet-cli --no-de
 RUSTDOCFLAGS="-D warnings" cargo doc -p landaulet-cli --no-deps    # apart: it has the library's name
 (cd python && python3 -m unittest discover -s tests)
 (cd guess && python3 -m unittest discover -s tests)
+(cd prove && python3 -m unittest discover -s tests)    # needs what `prove/requirements.txt` names
 cargo build --release --workspace --bins --examples
 drivers/check.sh target/release/landaulet    # C, C++, Go and WebAssembly; needs gcc, clang, Go and Node
 target/release/landaulet measure --against crates/cli/costs/rust.json -- target/release/examples/std

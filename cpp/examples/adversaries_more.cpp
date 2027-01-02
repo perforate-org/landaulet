@@ -225,14 +225,28 @@ landaulet::Entry on_points(const char* name, const char* cost,
         [work](const std::vector<Point>& points) { landaulet::black_box(work(points)); });
 }
 
+/// Letters, each time in another order: what is done with them depends much on that.
+struct Shuffled {
+    std::string text;
+    std::minstd_rand random;
+
+    void shuffle() {
+        for (auto at = text.size() - 1; at > 0; --at) {
+            std::swap(text[at], text[random() % (at + 1)]);
+        }
+    }
+};
+
 landaulet::Entry on_text(const char* name, std::size_t (*work)(const std::string&)) {
-    return bench<std::string>(
-        name, "n",
-        [](const landaulet::Sizes& sizes) {
-            const auto all = many(sizes, [](Random& random) { return "acgt"[random() % 4]; });
-            return std::string(all.begin(), all.end());
-        },
-        [work](const std::string& text) { landaulet::black_box(work(text)); });
+    const auto build = [](const landaulet::Sizes& sizes) {
+        const auto all = many(sizes, [](Random& random) { return "acgt"[random() % 4]; });
+        return Shuffled{std::string(all.begin(), all.end()), std::minstd_rand(1)};
+    };
+    return landaulet::Bench<Shuffled>(landaulet::Declared(name, "n"),
+                                      landaulet::Points::doubling("n", 16, 256), build)
+        .rounds(64)
+        .fresh([](Shuffled& it) { it.shuffle(); })
+        .run([work](const Shuffled& it) { landaulet::black_box(work(it.text)); });
 }
 
 landaulet::Entry on_board(const char* name, std::size_t (Board::*work)() const) {

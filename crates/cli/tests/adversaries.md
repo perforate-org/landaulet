@@ -165,6 +165,9 @@ Those in [`adversaries_more.cpp`](../../../cpp/examples/adversaries_more.cpp) we
 was done. The first time, 4 of the 5 that can be beaten were found, `visited` was missed, and there was no
 false alarm. Each of its moves is an array of two numbers, and such were only rearranged as a whole. Now each
 number in an array of up to three is changed by itself, so that `visited` is found now says nothing of others.
+`border` and `border_by_table` were measured on a single text of each size then. What that costs goes up and
+down by chance, and with another compiler it looked as if `border_by_table` grew faster than it declares, without
+any search. Now their letters are in another order each time.
 
 | Program | Costs more on some | Found | |
 | --- | --- | --- | --- |

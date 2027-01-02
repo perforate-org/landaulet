@@ -9,7 +9,7 @@ const APART: i64 = 1 << 16;
 const CLOSE: f64 = 1e-6;
 
 /// Where the values come from, from the least to the greatest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Fill {
     /// Those that were there.
     Own,
@@ -23,6 +23,19 @@ pub(crate) enum Fill {
     Multiples,
     /// All different, but close to the least of all.
     Close,
+    /// A piece of a text, again and again. What it is made of keeps the order that it had.
+    Again(Start, String),
+}
+
+/// What the first half of a text is in which a piece comes again and again.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Start {
+    /// The same piece too.
+    Same,
+    /// What was there.
+    Own,
+    /// Another piece, again and again.
+    Other(String),
 }
 
 /// Whether to put values into a sequence that none in the input holds.
@@ -86,6 +99,7 @@ pub(crate) struct AllEnds {
 }
 
 impl Fill {
+    /// Those that there are for any sequence.
     pub(crate) const ALL: [Self; 6] = [
         Self::Own,
         Self::Same,
@@ -95,8 +109,24 @@ impl Fill {
         Self::Close,
     ];
 
+    /// As many letters of it as there were. None if it is not made of pieces.
+    fn text(&self, own: &str) -> Option<String> {
+        let Self::Again(start, piece) = self else {
+            return None;
+        };
+        let count = own.chars().count();
+        let half = count.div_ceil(2);
+        let again = |piece: &str, count| -> String { piece.chars().cycle().take(count).collect() };
+        let rest = || again(piece, count.saturating_sub(half));
+        Some(match start {
+            Start::Same => again(piece, count),
+            Start::Own => own.chars().take(half).collect::<String>() + &rest(),
+            Start::Other(first) => again(first, half) + &rest(),
+        })
+    }
+
     fn values<T: Copy>(
-        self,
+        &self,
         sorted: Vec<T>,
         ends: Ends<T>,
         new: impl Fn(Made, i32) -> T,
@@ -114,7 +144,7 @@ impl Fill {
             (0..count).map(of).collect()
         };
         match self {
-            Self::Own => sorted,
+            Self::Own | Self::Again(..) => sorted,
             Self::Same => greatest_from(count),
             Self::OneOther => greatest_from(count.saturating_sub(1)),
             Self::Two => greatest_from(count.div_ceil(2)),
@@ -188,12 +218,48 @@ impl Recipe {
 
     pub(crate) fn then(&self, step: Step) -> Self {
         let steps = self.steps.iter().copied().chain([step]).collect();
-        Self { steps, ..*self }
+        Self {
+            fill: self.fill.clone(),
+            steps,
+        }
+    }
+
+    /// The same with one step more, or with one of these pieces beside its own.
+    pub(crate) fn next(&self, pieces: &[String]) -> Vec<Self> {
+        let Fill::Again(start, piece) = &self.fill else {
+            return Step::all().map(|step| self.then(step)).collect();
+        };
+        if *start != Start::Same {
+            return Vec::new();
+        }
+        let others = pieces.iter().filter(|it| *it != piece).flat_map(|other| {
+            [
+                (Start::Other(other.clone()), piece),
+                (Start::Other(piece.clone()), other),
+            ]
+        });
+        others
+            .map(|(start, piece)| Self::sorted(Fill::Again(start, piece.clone())))
+            .collect()
+    }
+
+    /// Whether its values stand in order, or are as good as one.
+    pub(crate) fn is_sorted(&self) -> bool {
+        self.steps.is_empty() && !matches!(self.fill, Fill::Again(..))
     }
 
     /// How much there is to say about it.
     pub(crate) fn length(&self) -> usize {
-        let fill = usize::from(self.fill != Fill::Own);
+        let fill = match self.fill {
+            Fill::Own => 0,
+            Fill::Again(Start::Own | Start::Other(_), _) => 2,
+            Fill::Again(Start::Same, _)
+            | Fill::Same
+            | Fill::OneOther
+            | Fill::Two
+            | Fill::Multiples
+            | Fill::Close => 1,
+        };
         self.steps.len().saturating_add(fill).saturating_add(1)
     }
 
@@ -203,19 +269,30 @@ impl Recipe {
             let steps = self.steps.iter().enumerate();
             let kept = steps.filter(|(at, _)| *at != left_out);
             Self {
+                fill: self.fill.clone(),
                 steps: kept.map(|(_, step)| *step).collect(),
-                ..*self
             }
         });
+        let alone = if let Fill::Again(Start::Own | Start::Other(_), piece) = &self.fill {
+            Some(Self::sorted(Fill::Again(Start::Same, piece.clone())))
+        } else {
+            None
+        };
         let own = (self.fill != Fill::Own).then(|| Self {
             fill: Fill::Own,
             steps: self.steps.clone(),
         });
-        fewer.chain(own)
+        fewer.chain(alone).chain(own)
     }
 
     /// As many values as there were. None where there are none of this kind.
     pub(crate) fn make(&self, usual: &Values, ends: &AllEnds) -> Option<Values> {
+        if let Fill::Again(..) = self.fill {
+            let Values::Text(own) = usual else {
+                return None;
+            };
+            return self.fill.text(own).map(Values::Text);
+        }
         let is_made = matches!(self.fill, Fill::Multiples | Fill::Close);
         Some(match usual {
             Values::Integers(own) => {
@@ -296,7 +373,7 @@ impl AllEnds {
 
 #[cfg(test)]
 mod tests {
-    use super::{AllEnds, Fill, Move, Recipe, Scope, Step};
+    use super::{AllEnds, Fill, Move, Recipe, Scope, Start, Step};
     use landaulet_protocol::Values;
 
     fn made(fill: Fill, steps: &[(Scope, Move)], own: &[i64]) -> Vec<i64> {
@@ -339,6 +416,31 @@ mod tests {
         assert_eq!(
             made(Fill::Multiples, &[], &own),
             [0, 65536, 131_072, 196_608]
+        );
+    }
+
+    #[test]
+    fn a_piece_of_a_text_comes_again_and_again() {
+        let made = |start| {
+            let own = Values::Text("abcdefg".to_owned());
+            let ends = AllEnds::of([&own].into_iter());
+            let recipe = Recipe::sorted(Fill::Again(start, "xy".to_owned()));
+            match recipe.make(&own, &ends) {
+                Some(Values::Text(made)) => made,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(made(Start::Same), "xyxyxyx");
+        assert_eq!(made(Start::Own), "abcdxyx");
+        assert_eq!(made(Start::Other("z-".to_owned())), "z-z-xyx");
+        let again = Recipe::sorted(Fill::Again(Start::Same, "x".to_owned()));
+        let pieces = ["x".to_owned(), "y".to_owned()];
+        assert_eq!(again.next(&pieces).len(), 2);
+        assert!(
+            again
+                .next(&pieces)
+                .iter()
+                .all(|it| it.next(&pieces).is_empty())
         );
     }
 

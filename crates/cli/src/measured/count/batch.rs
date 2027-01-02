@@ -1,10 +1,11 @@
 //! Running several driver runs in one Valgrind Callgrind process.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use landaulet_protocol::Run;
+use landaulet_protocol::{Part, Run};
 
 use super::events::Counts;
 use super::trace::Trace;
@@ -30,9 +31,10 @@ pub(super) struct Target<'a> {
 }
 
 /// Runs `runs` in a single `driver batch` process under Callgrind, separating them with
-/// `--dump-before=<marker>` and `--zero-before=<marker>`.
+/// `--dump-before=<marker>` and `--zero-before=<marker>`. Each function is called once before them:
+/// what it readies only the first time would be counted in one of the runs and not in the others.
 ///
-/// Returns `Ok(None)` when the dump count does not match `2 * runs.len()` (for instance, if the
+/// Returns `Ok(None)` when the count of dumps does not match that of the runs (for instance, if the
 /// measured code itself called the marker or the symbol was stripped), allowing the caller to fall
 /// back to per-run measurement.
 pub(super) fn run(
@@ -43,7 +45,10 @@ pub(super) fn run(
     if runs.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    let payload = encode_runs(runs)?;
+    let mut all = first_calls(runs);
+    let readied = all.len();
+    all.extend_from_slice(runs);
+    let payload = encode_runs(&all)?;
     let mut child = Command::new("valgrind")
         .args([
             "--tool=callgrind",
@@ -81,11 +86,16 @@ pub(super) fn run(
         return Err(format!("`batch` failed: {said}"));
     }
     let text = std::fs::read(target.out).map_err(|error| error.to_string())?;
-    Ok(parse_dumps(
-        &String::from_utf8_lossy(&text),
-        runs.len(),
-        detail,
-    ))
+    let samples = parse_dumps(&String::from_utf8_lossy(&text), all.len(), detail);
+    Ok(samples.map(|mut samples| samples.split_off(readied)))
+}
+
+/// One call of each function among some runs.
+fn first_calls(runs: &[Run]) -> Vec<Run> {
+    let mut seen = BTreeSet::new();
+    let calls = runs.iter().filter(|run| run.part() == Part::Work);
+    let first = calls.filter(|run| seen.insert(run.function()));
+    first.map(|run| run.again(Part::Work, 1)).collect()
 }
 
 pub(super) fn encode_runs(runs: &[Run]) -> Result<String, String> {
@@ -128,7 +138,27 @@ fn parse_section(section: &str, detail: Detail) -> Option<Sample> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Detail, parse_dumps};
+    use landaulet_core::{Case, Sizes};
+    use landaulet_protocol::{Part, Run};
+
+    use super::{Detail, first_calls, parse_dumps};
+
+    #[test]
+    fn each_function_is_called_once_before_all() {
+        let run = |name, part, rounds| {
+            let sizes = Sizes::default();
+            Run::new(name, Case::Average, part, rounds, sizes)
+        };
+        let runs = [
+            run("a", Part::Fresh, 4),
+            run("a", Part::Work, 4),
+            run("a", Part::Work, 8),
+            run("b", Part::Work, 2),
+            run("c", Part::Fresh, 2),
+        ];
+        let first = [run("a", Part::Work, 1), run("b", Part::Work, 1)];
+        assert_eq!(first_calls(&runs), first);
+    }
 
     #[test]
     fn parses_combined_dump_sections_and_ignores_setup_and_shutdown() {

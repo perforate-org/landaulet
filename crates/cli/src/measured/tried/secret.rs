@@ -26,10 +26,14 @@ use seen::{Compared, Seen};
 const SECRETS: usize = 192;
 /// How many more with numbers in them that stand in the program.
 const WITH_CONSTANTS: usize = 64;
+/// How many to try where each takes a process of its own, and how many more then.
+const ALONE: usize = 48;
+const ALONE_WITH_CONSTANTS: usize = 16;
 /// The most instructions of a call to follow on the smallest input, and on larger ones: these are to
 /// show what no small one does, and that takes few.
 const LONGEST: usize = 2_000_000;
 const LONGEST_OF_LARGER: usize = 100_000;
+
 /// What was found of an input that a function is to keep secret.
 pub(crate) struct Secrecy {
     pub(crate) secret: String,
@@ -156,11 +160,18 @@ fn on(
         sizes,
         longest,
         compared: Compared::All,
+        calls: Calls::InARow,
     };
-    let found = input.try_all(&look)?;
-    if !matches!(found, Found::Unchecked(Why::Restless)) {
+    let is_restless = |found: &Found| matches!(found, Found::Unchecked(Why::Restless));
+    let mut found = input.try_all(&look)?;
+    if is_restless(&found) {
+        look.calls = Calls::Alone;
+        found = input.try_all(&look)?;
+    }
+    if !is_restless(&found) {
         return Ok(found);
     }
+    look.calls = Calls::InARow;
     // That the way is the same says nothing of the places, but another way says enough.
     look.compared = Compared::OwnWay;
     let way = input.try_all(&look)?;
@@ -171,6 +182,25 @@ fn on(
     })
 }
 
+/// How the function is called on one secret after the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Calls {
+    /// In one process, which is fast.
+    InARow,
+    /// Each in a process of its own.
+    Alone,
+}
+
+impl Calls {
+    /// The most secrets to try, and the most with numbers in them that stand in the program.
+    const fn most(self) -> [usize; 2] {
+        match self {
+            Self::InARow => [SECRETS, WITH_CONSTANTS],
+            Self::Alone => [ALONE, ALONE_WITH_CONSTANTS],
+        }
+    }
+}
+
 /// How to look at the calls with an input.
 struct Look<'a> {
     followed: &'a Followed<'a>,
@@ -178,6 +208,26 @@ struct Look<'a> {
     /// The most instructions of a call.
     longest: usize,
     compared: Compared,
+    calls: Calls,
+}
+
+impl<'a> Look<'a> {
+    /// What is done with the driver's own secret and with others.
+    fn at(
+        &self,
+        longest: usize,
+        own: &[Patch],
+        others: &[Vec<Patch>],
+    ) -> Result<Seen<'a>, Failure> {
+        let mut seen = Seen::new(self.followed, longest, self.compared);
+        match self.calls {
+            Calls::InARow => self.followed.follow(own, others, |place, which, path| {
+                seen.add(place, which, path)
+            })?,
+            Calls::Alone => seen.add_alone(own, others)?,
+        }
+        Ok(seen)
+    }
 }
 
 /// An input with the numbers in it that are secret.
@@ -244,13 +294,14 @@ impl<'a> Input<'a> {
     /// What is done with other secrets, next to what is done with its own.
     fn try_all(&self, look: &Look<'_>) -> Result<Found, Failure> {
         let secrets = others(&self.own, &self.public);
-        let (found, constants) = self.try_these(look, secrets, SECRETS)?;
+        let [most, most_with_constants] = look.calls.most();
+        let (found, constants) = self.try_these(look, secrets, most)?;
         let Found::Same { tried } = found else {
             return Ok(found);
         };
         // What it did with those tells which numbers it may have been looking for.
         let secrets = with_constants(&self.own, &constants);
-        let (found, _) = self.try_these(look, secrets, WITH_CONSTANTS)?;
+        let (found, _) = self.try_these(look, secrets, most_with_constants)?;
         Ok(match found {
             Found::Leaks(_) => found,
             Found::Same { tried: more } => Found::Same {
@@ -282,10 +333,7 @@ impl<'a> Input<'a> {
         let good = others.zip(followed.good(&changes)?);
         let good = good.filter_map(|(it, is_good)| is_good.then_some(it));
         let (changes, secrets): (Vec<_>, Vec<_>) = good.unzip();
-        let mut seen = Seen::new(followed, look.longest, look.compared);
-        followed.follow(&own, &changes, |place, which, path| {
-            seen.add(place, which, path)
-        })?;
+        let mut seen = look.at(look.longest, &own, &changes)?;
         if let Some(why) = seen.why() {
             return unchecked(why);
         }
@@ -318,10 +366,7 @@ impl<'a> Input<'a> {
         let patches = two.map(|it| self.patches(it.secret).unwrap_or_default());
         let [one, other] = patches;
         let other = [other];
-        let mut both = Seen::new(look.followed, LONGEST, look.compared);
-        look.followed.follow(&one, &other, |place, which, path| {
-            both.add(place, which, path)
-        })?;
+        let mut both = look.at(LONGEST, &one, &other)?;
         both.divide(&one, &other)?;
         if both.is_same() {
             return Ok(None);

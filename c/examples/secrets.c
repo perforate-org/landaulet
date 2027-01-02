@@ -228,6 +228,46 @@ static void work_compress_by_shifting(void *input) {
     compress_by_shifting(poly);
 }
 
+/* What went wrong, the last few times: each one is written in another place than the one before, so that
+ * no two calls in a row do the same. */
+static struct {
+    uint32_t why[16];
+    size_t next;
+} k_wrong;
+
+static void wrong(uint32_t why) {
+    k_wrong.why[k_wrong.next] = why;
+    k_wrong.next = (k_wrong.next + 1) % 16;
+}
+
+/* Says at which byte the first other one is, as the padding of RSA was once checked. */
+APART static bool equal_or_wrong(const uint8_t *key, const uint8_t *guess, size_t n) {
+    for (size_t at = 0; at < n; ++at) {
+        if (key[at] != guess[at]) {
+            wrong((uint32_t)at);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Says something each time, and only that it was looked at. */
+APART static bool equal_and_told(const uint8_t *key, const uint8_t *guess, size_t n) {
+    bool equal = equal_in_all(key, guess, n);
+    wrong(1);
+    return equal;
+}
+
+static void work_or_wrong(void *input) {
+    compared *of = (compared *)input;
+    LANDAULET_BLACK_BOX(equal_or_wrong(of->key, of->guess, of->n));
+}
+
+static void work_and_told(void *input) {
+    compared *of = (compared *)input;
+    LANDAULET_BLACK_BOX(equal_and_told(of->key, of->guess, of->n));
+}
+
 static landaulet_bench bench(const char *name, const char *cost, landaulet_build_fn *build,
                              landaulet_state_fn *work, landaulet_state_fn *drop) {
     return (landaulet_bench){
@@ -265,6 +305,8 @@ int main(int argc, char **argv) {
         with_exponent("power_always", work_power_always),
         bench("compress", k_poly, build_poly, work_compress, free),
         bench("compress_by_shifting", k_poly, build_poly, work_compress_by_shifting, free),
+        bench("equal_or_wrong", k_key, build_compared, work_or_wrong, drop_compared),
+        bench("equal_and_told", k_key, build_compared, work_and_told, drop_compared),
     };
     landaulet_suite suite;
     landaulet_suite_init(&suite);

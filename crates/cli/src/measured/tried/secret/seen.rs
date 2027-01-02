@@ -30,6 +30,9 @@ pub(super) enum Compared {
     OwnWay,
 }
 
+/// How it stood with one secret.
+type Stood = (u64, usize, Vec<Difference>);
+
 /// What it did with the driver's own secret, and how what it did with others differs from that.
 pub(super) struct Seen<'a> {
     followed: &'a Followed<'a>,
@@ -78,24 +81,78 @@ impl<'a> Seen<'a> {
         }
         // The last of the first calls are the usual ones.
         let turn = place.checked_sub(WARM)?.checked_rem(self.usual.len())?;
-        let (usual, usual_digest) = self.usual.get(turn)?;
-        let is_usual = path.digest() == *usual_digest;
+        let long = self.usual.get(turn)?.0.len();
+        let stood = self.stood(turn, &path)?;
         if let Some(which) = which {
-            let mut digest = Self::USUAL;
-            if !is_usual {
-                let differences = usual.differences(&path, &self.kinds);
-                let mut hasher = DefaultHasher::new();
-                (&differences, path.len()).hash(&mut hasher);
-                digest = hasher.finish().max(1);
-                self.differences
-                    .extend(differences.into_iter().map(|(_, it)| it));
-            }
-            self.others.insert(which, (digest, path.len()));
-        } else if !is_usual {
+            self.insert(which, stood);
+        } else if stood.0 != Self::USUAL {
             self.why = Some(Why::Restless);
             return None;
         }
-        Some(longest(usual.len()))
+        Some(longest(long))
+    }
+
+    /// How a call differs from a usual one.
+    fn stood(&self, turn: usize, path: &Path) -> Option<Stood> {
+        let (usual, usual_digest) = self.usual.get(turn)?;
+        if path.digest() == *usual_digest {
+            return Some((Self::USUAL, path.len(), Vec::new()));
+        }
+        let differences = usual.differences(path, &self.kinds);
+        let mut hasher = DefaultHasher::new();
+        (&differences, path.len()).hash(&mut hasher);
+        let differences = differences.into_iter().map(|(_, it)| it);
+        Some((hasher.finish().max(1), path.len(), differences.collect()))
+    }
+
+    fn insert(&mut self, which: usize, (digest, long, differences): Stood) {
+        self.differences.extend(differences);
+        self.others.insert(which, (digest, long));
+    }
+
+    /// Adds what it does with each secret in a process of its own, so that nothing that one leaves
+    /// behind, as in a list of errors, changes what comes after it.
+    pub(super) fn add_alone(
+        &mut self,
+        own: &[Patch],
+        changes: &[Vec<Patch>],
+    ) -> Result<(), String> {
+        let (followed, most) = (self.followed, self.longest);
+        let usual = at_once(&[(); 2], |()| followed.alone(own, None, most))?;
+        let usual: Option<Vec<_>> = usual.into_iter().collect();
+        let usual = usual.filter(|all| all.iter().all(|path| path.len() <= most));
+        let Some(usual) = usual else {
+            self.why = Some(Why::Long);
+            return Ok(());
+        };
+        let usual: Vec<_> = usual
+            .into_iter()
+            .map(|path| {
+                let digest = path.digest();
+                (path, digest)
+            })
+            .collect();
+        if usual
+            .iter()
+            .any(|(_, digest)| usual.first().is_some_and(|(_, first)| first != digest))
+        {
+            self.why = Some(Why::Restless);
+            return Ok(());
+        }
+        let most = longest(usual.first().map_or(0, |(path, _)| path.len()));
+        self.usual = usual.into_iter().take(1).collect();
+        self.kinds = followed.kinds(&self.addresses());
+        let seen = &*self;
+        let each = at_once(changes, |change| {
+            let path = followed.alone(own, Some(change), most)?;
+            Ok(path.and_then(|path| seen.stood(0, &path)))
+        })?;
+        for (which, stood) in each.into_iter().enumerate() {
+            if let Some(stood) = stood {
+                self.insert(which, stood);
+            }
+        }
+        Ok(())
     }
 
     /// Adds one of the first calls, all with the driver's own.

@@ -28,6 +28,7 @@ use changes::fresh;
 pub(crate) use code::Kind;
 pub(crate) use debug::{By, Line};
 use debug::{Function, Language, Parameter, Place, Told, Whose};
+use input::Input;
 pub(crate) use process::start_of;
 use process::{Event, Process};
 use registers::{R14, RDI, Registers};
@@ -243,6 +244,16 @@ impl Shown<'_> {
         let sizes = counts(sizes);
         let input = self.input(&process, &registers, &sizes)?;
         Some(input.find(&process, Sought::Sequences))
+    }
+
+    /// The input that a run was stopped at.
+    fn input<'a>(
+        &'a self,
+        process: &Process,
+        registers: &Registers,
+        sizes: &'a [u64],
+    ) -> Option<Input<'a>> {
+        Input::shown(&self.program.bytes, &self.told, process, registers, sizes)
     }
 
     /// What is told of the functions with the symbols.

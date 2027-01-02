@@ -2,13 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use super::debug::{Holds, Taken, taken};
+use super::debug::{Holds, Taken, Told, taken};
 use super::heap::{Fit, Heap, Lent};
 use super::process::Process;
 use super::registers::{R8, RCX, RDI, RDX, RSI, Registers};
 use super::sequences::{Count, Finder, Sequence, Sought, Start};
 use super::types::{Shape, TypeId, Types};
-use super::{Program, Shown};
 
 /// Where an input lies, and what it is.
 pub(super) struct Input<'a> {
@@ -23,43 +22,43 @@ enum Known<'a> {
     Taken(Types),
 }
 
-impl Input<'_> {
+impl<'a> Input<'a> {
+    /// The input that a driver just called one of the functions with, given what its program is, what
+    /// that tells of them, and the sizes that the input was made of.
+    pub(super) fn shown(
+        program: &[u8],
+        told: &'a Told,
+        process: &Process,
+        registers: &Registers,
+        sizes: &'a [u64],
+    ) -> Option<Self> {
+        let own = process.own(registers.next());
+        let function = told.functions.iter().find(|it| it.start == own)?;
+        let at = registers.get(RDI)?;
+        let first = function.parameters.first()?;
+        let shape = &told.types.get(first.of)?.shape;
+        let (types, of, count) = if let Shape::Reference(of) = shape {
+            (Known::Told(&told.types), *of, Count::One)
+        } else if *shape == Shape::Address {
+            let takers = Takers::of(process, registers)?;
+            let (of, count, types) = takers.agree(program, at, sizes)?;
+            (Known::Taken(types), of, count)
+        } else {
+            return None;
+        };
+        Some(Self {
+            types,
+            sizes,
+            start: Start { of, at, count },
+        })
+    }
+
     pub(super) fn find(&self, process: &Process, sought: Sought) -> Vec<Sequence> {
         let types = match &self.types {
             Known::Told(types) => types,
             Known::Taken(types) => types,
         };
         Finder::all(types, process, sought, self.sizes, self.start)
-    }
-}
-
-impl Shown<'_> {
-    /// The input that a driver just called its function with, given the sizes that it was made of.
-    pub(super) fn input<'a>(
-        &'a self,
-        process: &Process,
-        registers: &Registers,
-        sizes: &'a [u64],
-    ) -> Option<Input<'a>> {
-        let own = process.own(registers.next());
-        let function = self.told.functions.iter().find(|it| it.start == own)?;
-        let at = registers.get(RDI)?;
-        let first = function.parameters.first()?;
-        let shape = &self.told.types.get(first.of)?.shape;
-        let (types, of, count) = if let Shape::Reference(of) = shape {
-            (Known::Told(&self.told.types), *of, Count::One)
-        } else if *shape == Shape::Address {
-            let takers = Takers::of(process, registers)?;
-            let (of, count, types) = takers.agree(self.program, at, sizes)?;
-            (Known::Taken(types), of, count)
-        } else {
-            return None;
-        };
-        Some(Input {
-            types,
-            sizes,
-            start: Start { of, at, count },
-        })
     }
 }
 
@@ -86,10 +85,10 @@ impl<'a> Takers<'a> {
         })
     }
 
-    /// What they take it for. What was lent there has to be as large, as they have other pointers too.
-    fn agree(&self, program: &Program, at: u64, sizes: &[u64]) -> Option<(TypeId, Count, Types)> {
+    /// What they take it for, as the program says. What was lent there has to be as large, as they have other pointers too.
+    fn agree(&self, program: &[u8], at: u64, sizes: &[u64]) -> Option<(TypeId, Count, Types)> {
         let starts = self.given.iter().copied().chain([self.maker]).collect();
-        let (all, types) = taken(&program.bytes, &starts)?;
+        let (all, types) = taken(program, &starts)?;
         // The one that makes it is given something else.
         let (is_given, others): (Vec<_>, Vec<_>) = all
             .iter()

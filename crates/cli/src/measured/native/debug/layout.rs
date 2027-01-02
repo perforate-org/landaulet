@@ -23,8 +23,13 @@ impl<'a> Layouts<'a> {
         }
     }
 
-    pub(super) fn types(&self) -> &Types {
-        &self.types
+    /// What a pointer of this type in C leads to. None if that is nothing in particular, which has no size.
+    pub(super) fn led_to(&mut self, pointer: At) -> Option<TypeId> {
+        let pointer = self.type_of(pointer);
+        let Shape::Block(of) = self.types.get(pointer)?.shape else {
+            return None;
+        };
+        (self.types.size(of) > 0).then_some(of)
     }
 
     pub(super) fn into_types(self) -> Types {

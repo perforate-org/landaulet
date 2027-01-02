@@ -543,8 +543,12 @@ three_way_quicksort_by_the_median
   others of the same length in their place: the same values sorted and then rearranged in a few steps, one
   value again and again, multiples of 65536, which fall on the same place in many a hash table, and values close to
   each other. From the dearest it goes on, step by step.
-- So what it finds is a recipe that makes such an input of any size. That is measured on up to 13 sizes, 256 at
-  most, and set against what you declare of the worst: `worst: ...`, or else the average.
+- A text is also made of a piece that often comes in yours, again and again, from the start or from the middle on,
+  or of two such, one after the other. A parser is slow on the marks that it knows, as the start of a comment, so
+  let the driver make texts that are full of them.
+- So what it finds is a recipe that makes such an input of any size. That is measured on sizes up to 2048, or up to
+  256 in Python, and none larger than your own, and set against what you declare of the worst: `worst: ...`, or else
+  the average. What is slow only on a larger input is not found.
 - Several sizes grow side by side there, as in the input of yours where they are closest to each other.
 - What is sorted in all of your inputs stays sorted, as for a search by halves. What else they have in common,
   no value twice and none out of some range, may go, but then landaulet says so, and it is a warning: whether the
@@ -553,7 +557,8 @@ three_way_quicksort_by_the_median
   the dearest inputs found grow.
 - That nothing was found does not show that there is nothing. Numbers that stand alone are not changed, nor how
   long a sequence is, and what two parts of an input have to do with each other is not looked for, as where points
-  have to lie on a circle. [How often it is right](crates/cli/tests/adversaries.md).
+  have to lie on a circle. [How often it is right](crates/cli/tests/adversaries.md), and how often in
+  [well-known programs in C and C++](real/README.md).
 - `--format json` has the whole example. A driver in Python can be run on it: `run ... with '{"xs": ...}'`.
 
 It works with drivers in Python 3.12 or later, Rust, C and C++. The others do not say where their inputs are
@@ -612,6 +617,8 @@ power
   `__attribute__((noinline))` in C and C++.
 - How long an input is counts as known to all, and only its contents are changed. A secret on which the function
   panics or takes more than 0.1 s is left out.
+- A function that leaves something behind, as a list of what went wrong, does not do the same twice in a row. Then
+  each secret is tried in a process of its own, and only 48 of them, as that takes longer.
 - The result is part of what it does: a function that builds an error only if the key is wrong goes another way
   then. Check the part that compares by itself, where whether it succeeded is no secret.
 - That nothing was found does not show that there is nothing. Values are tried that lie near the driver's own or
@@ -619,7 +626,8 @@ power
   missed. Nor does it look at what the processor does on its own, at other instructions that take longer for some
   numbers, as those on floats, or at divisions in libraries. It is about the program as it was compiled there:
   another compiler may make a branch where this one made none.
-- [How often it is right](crates/cli/tests/secrets.md).
+- [How often it is right](crates/cli/tests/secrets.md), and how often in
+  [well-known programs in C and C++](real/README.md).
 
 It works with drivers in Rust, C and C++, on x86-64 Linux, with `cargo landaulet`, `debug = true` in the
 profile, or `-g`. Elsewhere it says that it was not checked. In C and C++ the declaration is the text that the

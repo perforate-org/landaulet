@@ -6,17 +6,19 @@
 
 mod habits;
 mod ladder;
+mod pieces;
 mod plan;
 pub(crate) mod recipe;
 mod search;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use landaulet_core::{Point, Sizes};
 use landaulet_protocol::{Function, Given};
 
 use crate::Failure;
 use crate::measured::count::{By, Counting};
+use ladder::Reach;
 use search::{DEARER, Search};
 
 pub(crate) use habits::Unlike;
@@ -26,6 +28,8 @@ pub(crate) use plan::Plan;
 const NOTABLE: f64 = 1.5;
 /// The fewest inputs of different sizes to look at.
 const FEWEST: usize = 3;
+/// How many of those that grow the most to measure.
+const GROWN: usize = 3;
 
 /// What a search came to.
 pub(crate) struct Sought {
@@ -75,8 +79,6 @@ struct Own {
     sizes: Sizes,
     given: Given,
     cost: f64,
-    /// The same as the driver counts it.
-    steps: f64,
 }
 
 impl Lead {
@@ -100,36 +102,98 @@ impl Lead {
 /// Searches the inputs of a function.
 pub(crate) fn seek(counting: &Counting<'_>, function: &Function) -> Result<Sought, Failure> {
     let points: Vec<_> = function.points().collect();
-    let own = own(counting, function, &ladder::sizes(&points))?;
+    let reach = if counting.stops_long_calls() {
+        Reach::Far
+    } else {
+        Reach::Near
+    };
+    let own = own(counting, function, &ladder::sizes(&points, reach))?;
     let givens: Vec<_> = own.iter().map(|own| own.given.clone()).collect();
     let usual = plan::Usual::of(&givens);
-    let Some(probe) = own.get(own.len() / 2).filter(|_| own.len() >= FEWEST) else {
-        return Ok(Sought {
-            tried: 0,
-            hard: Vec::new(),
-        });
+    let (near, far): (Vec<_>, Vec<_>) = own.iter().partition(|it| ladder::is_near(&it.sizes));
+    let mut sought = Sought {
+        tried: 0,
+        hard: Vec::new(),
     };
-    let costs = |by, inputs: &[Given]| {
-        let inputs = inputs.iter().map(|it| (&probe.sizes, Some(it)));
-        Ok(counting.costs_with(by, function, &inputs.collect::<Vec<_>>())?)
-    };
-    // The driver counts far faster than Valgrind, though not all: so it leads the way, and what it
-    // comes to is weighed in the end.
-    let mut search = Search::new(&usual, &probe.given, |inputs| costs(By::Fastest, inputs));
-    search.start([])?;
-    search.go_on()?;
-    let tried = search.count();
-    let mut plans = search.bests(probe.steps)?;
-    if counting.leads() {
-        let mut search = Search::new(&usual, &probe.given, |inputs| costs(By::Asked, inputs));
-        search.start(plans)?;
-        plans = search.bests(probe.cost)?;
+    if own.len() < FEWEST {
+        return Ok(sought);
     }
-    let mut hard = Vec::new();
+    // On a small input, whatever explodes still ends. On a large one, what each letter costs does not
+    // hide what grows faster.
+    let probes = [near, far];
+    let probes = probes.iter().filter_map(|it| it.get(it.len() / 2));
+    let looks = probes.map(|probe| Look::at(counting, function, &usual, probe));
+    let looks = looks.collect::<Result<Vec<_>, _>>()?;
+    let mut plans: Vec<_> = looks.iter().flat_map(|it| it.dearest.clone()).collect();
+    if let [near, far] = looks.as_slice() {
+        plans.extend(far.grown_since(near));
+    }
+    for look in &looks {
+        sought.tried = sought.tried.saturating_add(look.costs.len());
+    }
+    let mut seen = BTreeSet::new();
+    plans.retain(|plan| seen.insert(plan.clone()));
     for plan in plans {
-        hard.extend(measured(counting, function, &own, &usual, plan)?);
+        let hard = measured(counting, function, &own, &usual, plan)?;
+        sought.hard.extend(hard);
     }
-    Ok(Sought { tried, hard })
+    Ok(sought)
+}
+
+/// What was tried in the place of one input.
+struct Look {
+    costs: BTreeMap<Plan, f64>,
+    dearest: Vec<Plan>,
+}
+
+impl Look {
+    fn at(
+        counting: &Counting<'_>,
+        function: &Function,
+        usual: &plan::Usual,
+        probe: &Own,
+    ) -> Result<Self, Failure> {
+        let steps = counting.costs_with(By::Fastest, function, &[(&probe.sizes, None)])?;
+        let Some(steps) = steps.into_iter().next().flatten() else {
+            return Ok(Self {
+                costs: BTreeMap::new(),
+                dearest: Vec::new(),
+            });
+        };
+        let costs = |by, inputs: &[Given]| {
+            let inputs = inputs.iter().map(|it| (&probe.sizes, Some(it)));
+            Ok(counting.costs_with(by, function, &inputs.collect::<Vec<_>>())?)
+        };
+        // The driver counts far faster than Valgrind, though not all: so it leads the way, and what
+        // it comes to is weighed in the end.
+        let mut search = Search::new(usual, &probe.given, |inputs| costs(By::Fastest, inputs));
+        search.start([])?;
+        search.go_on()?;
+        let all = search.costs();
+        let mut dearest = search.bests(steps)?;
+        if counting.leads() {
+            let mut search = Search::new(usual, &probe.given, |inputs| costs(By::Asked, inputs));
+            search.start(dearest)?;
+            dearest = search.bests(probe.cost)?;
+        }
+        Ok(Self {
+            costs: all,
+            dearest,
+        })
+    }
+
+    /// The plans whose cost has grown the most since a look at a smaller input. One may still be
+    /// cheaper there than another that only costs more for each letter, and overtake it later.
+    fn grown_since(&self, smaller: &Self) -> impl Iterator<Item = Plan> {
+        let both = self.costs.iter().filter_map(|(plan, cost)| {
+            let before = smaller.costs.get(plan)?;
+            Some((plan, cost / before.max(1.0)))
+        });
+        let mut both: Vec<_> = both.collect();
+        both.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        let most = both.into_iter().take(GROWN);
+        most.map(|(plan, _)| plan.clone())
+    }
 }
 
 /// The driver's inputs with what they cost, the cheapest first, without those that it cannot make.
@@ -137,14 +201,12 @@ fn own(counting: &Counting<'_>, function: &Function, sizes: &[Sizes]) -> Result<
     let givens = counting.given(function, sizes)?;
     let inputs: Vec<_> = sizes.iter().map(|sizes| (sizes, None)).collect();
     let costs = counting.costs_with(By::Asked, function, &inputs)?;
-    let steps = counting.costs_with(By::Fastest, function, &inputs)?;
-    let all = sizes.iter().zip(givens).zip(costs.into_iter().zip(steps));
-    let own = all.filter_map(|((sizes, given), (cost, steps))| {
+    let all = sizes.iter().zip(givens).zip(costs);
+    let own = all.filter_map(|((sizes, given), cost)| {
         Some(Own {
             sizes: sizes.clone(),
             given: given?,
             cost: cost?,
-            steps: steps?,
         })
     });
     let mut own: Vec<_> = own.collect();

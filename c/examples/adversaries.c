@@ -8,6 +8,7 @@
 
 #include "landaulet.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -243,6 +244,168 @@ static void longest_palindrome(void *input) {
     LANDAULET_BLACK_BOX(longest);
 }
 
+/* A text with marks in it, as where a comment begins. */
+static void *build_marked(const landaulet_sizes *sizes) {
+    static const char *const k_pieces[] = {"<?x", "b?>", " a ", "c"};
+    size_t n = landaulet_size_count(sizes, "n");
+    uint64_t drawn = n * 2 + 1;
+    words *of = (words *)malloc(sizeof(words));
+    of->text = (char *)malloc(n + 1);
+    for (size_t at = 0; at < n;) {
+        const char *piece = k_pieces[draw(&drawn) % 4];
+        for (; *piece != '\0' && at < n; ++piece) {
+            of->text[at++] = *piece;
+        }
+    }
+    of->text[n] = '\0';
+    return of;
+}
+
+/* What is done with each letter that is kept. */
+static uint64_t keep(uint64_t hash, char letter) {
+    for (int round = 0; round < 32; ++round) {
+        hash = (hash ^ (uint64_t)letter) * 1099511628211u;
+    }
+    return hash;
+}
+
+static uint64_t without_comments(const char *text, bool remembers) {
+    uint64_t hash = 1;
+    bool ends = true;
+    while (*text != '\0') {
+        if (ends && text[0] == '<' && text[1] == '?') {
+            const char *end = text + 2;
+            while (*end != '\0' && !(end[0] == '?' && end[1] == '>')) {
+                ++end;
+            }
+            if (*end != '\0') {
+                text = end + 2;
+                continue;
+            }
+            ends = !remembers;
+        }
+        hash = keep(hash, *text++);
+    }
+    return hash;
+}
+
+/* Looks for the end of each comment, though there is none after the one before either. */
+static void strip_comments(void *input) {
+    LANDAULET_BLACK_BOX(without_comments(((words *)input)->text, false));
+}
+
+static void strip_comments_and_remember(void *input) {
+    LANDAULET_BLACK_BOX(without_comments(((words *)input)->text, true));
+}
+
+/* A name, and a pattern such as `*ab*c`. */
+typedef struct {
+    char *name;
+    char *pattern;
+} named;
+
+static void *build_named(const landaulet_sizes *sizes) {
+    size_t n = landaulet_size_count(sizes, "n");
+    uint64_t drawn = n * 2 + 1;
+    named *of = (named *)malloc(sizeof(named));
+    of->name = (char *)malloc(n + 1);
+    of->pattern = (char *)malloc(n / 2 + 1);
+    for (size_t at = 0; at < n; ++at) {
+        of->name[at] = "abc"[draw(&drawn) % 3];
+    }
+    for (size_t at = 0; at < n / 2; ++at) {
+        of->pattern[at] = at % 4 == 0 ? '*' : "abc"[draw(&drawn) % 3];
+    }
+    of->name[n] = '\0';
+    of->pattern[n / 2] = '\0';
+    return of;
+}
+
+static void drop_named(void *input) {
+    named *of = (named *)input;
+    free(of->name);
+    free(of->pattern);
+    free(of);
+}
+
+/* Goes back to every star before, each time that the rest does not match. */
+static bool matches(const char *pattern, const char *name) {
+    for (; *pattern != '*'; ++pattern, ++name) {
+        if (*pattern != *name) {
+            return false;
+        }
+        if (*pattern == '\0') {
+            return true;
+        }
+    }
+    for (;; ++name) {
+        if (matches(pattern + 1, name)) {
+            return true;
+        }
+        if (*name == '\0') {
+            return false;
+        }
+    }
+}
+
+/* Goes back to the last star only. */
+static bool matches_soon(const char *pattern, const char *name) {
+    const char *star = NULL;
+    const char *from = name;
+    while (*name != '\0') {
+        if (*pattern == '*') {
+            star = pattern++;
+            from = name;
+        } else if (*pattern == *name) {
+            ++pattern;
+            ++name;
+        } else if (star != NULL) {
+            pattern = star + 1;
+            name = ++from;
+        } else {
+            return false;
+        }
+    }
+    while (*pattern == '*') {
+        ++pattern;
+    }
+    return *pattern == '\0';
+}
+
+static void glob(void *input) {
+    named *of = (named *)input;
+    LANDAULET_BLACK_BOX(matches(of->pattern, of->name));
+}
+
+static void glob_by_the_last_star(void *input) {
+    named *of = (named *)input;
+    LANDAULET_BLACK_BOX(matches_soon(of->pattern, of->name));
+}
+
+static landaulet_bench on_marked(const char *name, landaulet_state_fn *work) {
+    return (landaulet_bench){
+        .name = name,
+        .cost = "n",
+        .rounds = 1,
+        .points = landaulet_points_doubling("n", 16, 2048),
+        .build = build_marked,
+        .work = work,
+        .drop = drop_text,
+    };
+}
+
+static landaulet_bench on_names(const char *name, landaulet_state_fn *work) {
+    return (landaulet_bench){
+        .name = name,
+        .cost = "n^2",
+        .rounds = 1,
+        .points = landaulet_points_doubling("n", 16, 256),
+        .build = build_named,
+        .work = work,
+        .drop = drop_named,
+    };
+}
+
 static landaulet_bench on_numbers(const char *name, const char *cost, landaulet_state_fn *work) {
     return (landaulet_bench){
         .name = name,
@@ -284,9 +447,13 @@ int main(int argc, char **argv) {
     beaten(&suite, on_numbers("count_different", "n", count_different));
     beaten(&suite, on_numbers("tree_insert", "n * log(n)", tree_insert));
     beaten(&suite, on_text("longest_palindrome", "n", longest_palindrome));
+    beaten(&suite, on_marked("strip_comments", strip_comments));
+    beaten(&suite, on_names("glob", glob));
     holds(&suite, on_numbers("insertion_sort", "n^2", insertion_sort));
     holds(&suite, on_numbers("heap_sort", "n * log(n)", heap_sort));
     holds(&suite, on_numbers("largest", "n", largest));
+    holds(&suite, on_marked("strip_comments_and_remember", strip_comments_and_remember));
+    holds(&suite, on_names("glob_by_the_last_star", glob_by_the_last_star));
     int code = landaulet_suite_main(&suite, argc, argv);
     landaulet_suite_free(&suite);
     return code;

@@ -7,7 +7,7 @@ use landaulet_protocol::{Given, Values};
 use serde::{Deserialize, Serialize};
 
 use crate::finding::adversary::{Adversary, Found, Stands};
-use crate::measured::tried::adversary::recipe::{Fill, Move, Recipe, Scope, Step};
+use crate::measured::tried::adversary::recipe::{Fill, Move, Recipe, Scope, Start, Step};
 use crate::measured::tried::adversary::{Plan, Unlike};
 
 /// The most values of a sequence to show.
@@ -241,12 +241,26 @@ fn where_(plan: &Plan) -> String {
     each.collect::<Vec<_>>().join(" and ")
 }
 
+/// `"<?" again and again`.
+fn again(start: &Start, piece: &str) -> String {
+    match start {
+        Start::Same => format!("{piece:?} again and again"),
+        Start::Own => {
+            format!("as it was for the first half, and then {piece:?} again and again")
+        }
+        Start::Other(first) => {
+            format!("{first:?} again and again, and from the middle on {piece:?}")
+        }
+    }
+}
+
 fn made(recipe: &Recipe) -> String {
     const LAST_FIRST: Step = Step {
         scope: Scope::All,
         how: Move::Reverse,
     };
-    let (fill, steps) = match (recipe.fill, recipe.steps.as_slice()) {
+    let (fill, steps) = match (&recipe.fill, recipe.steps.as_slice()) {
+        (Fill::Again(start, piece), _) => return again(start, piece),
         (Fill::Own, [LAST_FIRST, steps @ ..]) => ("in descending order", steps),
         (Fill::Own, steps) => ("in ascending order", steps),
         (Fill::Same, steps) => ("all the same", steps),

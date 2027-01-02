@@ -6,6 +6,10 @@ use landaulet_core::{Point, Sizes};
 const RUNGS: [f64; 13] = [
     16.0, 24.0, 32.0, 48.0, 64.0, 80.0, 96.0, 112.0, 128.0, 160.0, 192.0, 224.0, 256.0,
 ];
+/// Those beyond, for where a call that does not end soon is stopped. What a parser does once for
+/// each letter takes hundreds of instructions, and hides at the sizes before that it also looks at
+/// all the rest of the text again.
+const FAR: [f64; 6] = [384.0, 512.0, 768.0, 1024.0, 1536.0, 2048.0];
 /// Inputs as small as this are taken as they are: the driver has a reason to make no larger ones.
 const SMALL: f64 = 64.0;
 /// How many times as large the largest is as the smallest that says how the cost grows.
@@ -13,11 +17,18 @@ const SPAN: f64 = 4.0;
 /// How many inputs are enough to see that.
 const ENOUGH: usize = 5;
 
+/// Which sizes to go up to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    Near,
+    Far,
+}
+
 /// Inputs like those that the driver measures, but none too large.
 ///
 /// Several sizes grow side by side, as in the input where they are closest to each other. What grows
 /// faster than an order there does so in general.
-pub(super) fn sizes(points: &[Sizes]) -> Vec<Sizes> {
+pub(super) fn sizes(points: &[Sizes], reach: Reach) -> Vec<Sizes> {
     let most = points.iter().map(largest).fold(0.0, f64::max);
     if most <= SMALL && points.len() >= ENOUGH {
         return points.to_vec();
@@ -28,8 +39,18 @@ pub(super) fn sizes(points: &[Sizes]) -> Vec<Sizes> {
     else {
         return Vec::new();
     };
-    let rungs = RUNGS.into_iter().filter(|rung| *rung <= most);
+    let far = match reach {
+        Reach::Near => &[][..],
+        Reach::Far => &FAR,
+    };
+    let rungs = RUNGS.iter().chain(far).copied();
+    let rungs = rungs.filter(|rung| *rung <= most);
     rungs.map(|rung| scaled(shape, rung)).collect()
+}
+
+/// Whether it is one to start from: any that there is at [`Reach::Near`].
+pub(super) fn is_near(sizes: &Sizes) -> bool {
+    RUNGS.last().is_none_or(|last| largest(sizes) <= *last)
 }
 
 /// Those that say how the cost grows. What a call costs beside that matters less the larger the
@@ -77,13 +98,13 @@ fn scaled(shape: &Sizes, to: f64) -> Sizes {
 
 #[cfg(test)]
 mod tests {
-    use super::{RUNGS, sizes};
+    use super::{FAR, RUNGS, Reach, is_near, sizes};
     use landaulet_core::Sizes;
 
     #[test]
     fn small_inputs_stay_as_they_are() {
         let own: Vec<Sizes> = (6..12).map(|n| of([("n", f64::from(n))])).collect();
-        assert_eq!(sizes(&own), own);
+        assert_eq!(sizes(&own, Reach::Far), own);
     }
 
     #[test]
@@ -92,7 +113,10 @@ mod tests {
             of([("text", 65_536.0), ("word", 4.0), ("hits", 0.5)]),
             of([("text", 1024.0), ("word", 256.0), ("hits", 0.5)]),
         ];
-        let sizes = sizes(&own);
+        let far = sizes(&own, Reach::Far);
+        assert_eq!(far.len(), RUNGS.len() + FAR.len());
+        let sizes = sizes(&own, Reach::Near);
+        assert!(far.starts_with(&sizes) && sizes.iter().all(is_near));
         assert_eq!(sizes.len(), RUNGS.len());
         let first = of([("text", 16.0), ("word", 4.0), ("hits", 0.5)]);
         assert_eq!(sizes.first(), Some(&first));

@@ -51,9 +51,11 @@ impl<'a, F: Fn(&[Given]) -> Result<Vec<Option<f64>>, Failure>> Search<'a, F> {
         }
     }
 
-    /// How many inputs the function was called on.
-    pub(super) fn count(&self) -> usize {
-        self.tried.values().flatten().count()
+    /// What each plan costs.
+    pub(super) fn costs(&self) -> BTreeMap<Plan, f64> {
+        let known = self.tried.iter();
+        let costs = known.filter_map(|(plan, tried)| Some((plan.clone(), tried.as_ref()?.cost)));
+        costs.collect()
     }
 
     /// Tries sorted sequences, and these plans.
@@ -67,7 +69,10 @@ impl<'a, F: Fn(&[Given]) -> Result<Vec<Option<f64>>, Failure>> Search<'a, F> {
         for _ in 0..DEPTH {
             let mut next: Vec<_> = self.dearest(Kind::Like).take(BEAM).collect();
             next.extend(self.dearest(Kind::Any).take(BEAM / 2));
-            let next = next.into_iter().flat_map(|(plan, _)| plan.next()).collect();
+            let next = next
+                .into_iter()
+                .flat_map(|(plan, _)| self.usual.next(plan))
+                .collect();
             self.try_all(next)?;
         }
         Ok(())

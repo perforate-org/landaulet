@@ -94,6 +94,12 @@ These are in [`secrets.c`](../../../c/examples/secrets.c).
 | `power_always` | no | no |  |
 | `compress` | yes | yes | division |
 | `compress_by_shifting` | no | no |  |
+| `equal_or_wrong` | yes | yes | way, place |
+| `equal_and_told` | no | no |  |
+
+The last two keep a list of what went wrong from one call to the next, as OpenSSL does. They were added once
+functions of OpenSSL had shown that nothing was told of such, as no two calls in a row do the same: now each
+is made in a process of its own.
 
 ## C: what was written later
 

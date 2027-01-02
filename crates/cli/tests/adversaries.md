@@ -79,7 +79,7 @@ The programs are in [`adversaries.rs`](../../rust/examples/adversaries.rs).
 | `overlaps` | yes | O(n²) | right |
 | `insertion_sort` | no | nothing | right |
 | `heap_sort` | no | nothing | right |
-| `sort` | no | not settled | unsettled |
+| `sort` | no | nothing | right |
 | `next_greater` | no | nothing | right |
 | `best_sum` | no | nothing | right |
 
@@ -119,9 +119,16 @@ The programs are in [`adversaries.c`](../../../c/examples/adversaries.c).
 | `count_different` | yes | O(n²), on unusual values | right |
 | `tree_insert` | yes | O(n²) | right |
 | `longest_palindrome` | yes | O(n²) | right |
+| `strip_comments` | yes | O(n²) | right |
+| `glob` | yes | more than declared | right |
 | `insertion_sort` | no | nothing | right |
 | `heap_sort` | no | nothing | right |
 | `largest` | no | nothing | right |
+| `strip_comments_and_remember` | no | nothing | right |
+| `glob_by_the_last_star` | no | nothing | right |
+
+Those of comments and of stars were added once searches in [well-known programs](../../../real/README.md) had
+shown that texts need the marks that a parser knows, and that what explodes follows no formula.
 
 ## C: what it was not made for
 

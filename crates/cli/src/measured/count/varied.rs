@@ -70,8 +70,14 @@ impl<'a> Variation<'a> {
 /// How long a call may keep the processor busy on values that are not the driver's own. Under
 /// Valgrind it takes some fifty times as long.
 const LONGEST: Duration = Duration::from_millis(100);
+/// The same where hundreds of inputs are tried. One on which a small input takes longer is not worth
+/// the minutes: there are others, hard enough to tell, that take less.
+const LONGEST_TRIED: Duration = Duration::from_millis(10);
 /// How long it may take in all, as one that waits for something does.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
+/// The longest that a call may take for more than one to be counted. What falls on one or the other
+/// weighs nothing in one that takes longer, and many of those take minutes under Valgrind.
+const LONGEST_REPEATED: Duration = Duration::from_micros(500);
 /// The most calls to count where Valgrind does so, to tell what one costs. What the allocator does
 /// now and then falls on one or the other.
 const MOST_CALLS: u32 = 16;
@@ -80,6 +86,11 @@ impl Counting<'_> {
     /// Whether the driver counts faster than what was asked for, if not as well.
     pub(crate) fn leads(&self) -> bool {
         matches!(self.varying.way, Some(Varying::Giver(_))) && self.backend != Backend::Driver
+    }
+
+    /// Whether a call that takes too long is stopped. One that the driver makes among others is not.
+    pub(crate) const fn stops_long_calls(&self) -> bool {
+        matches!(self.varying.way, Some(Varying::Marker(_)))
     }
 
     /// Fails if it cannot, with the reason.
@@ -189,11 +200,11 @@ impl Counting<'_> {
         let mut costs = match self.varying.way {
             Some(Varying::Giver(_)) => self.costs_by_driver(by, &good)?,
             Some(Varying::Marker(_)) | None => {
-                let calls = match by {
-                    By::Asked => function.rounds().clamp(1, MOST_CALLS),
-                    By::Fastest => 1,
+                let (calls, longest) = match by {
+                    By::Asked => (function.rounds().clamp(1, MOST_CALLS), LONGEST),
+                    By::Fastest => (1, LONGEST_TRIED),
                 };
-                self.costs_by_valgrind(calls, &good)?
+                self.costs_by_valgrind(calls, longest, &good)?
             }
         }
         .into_iter();
@@ -212,10 +223,19 @@ impl Counting<'_> {
         self.count_good(&repeated.collect::<Vec<_>>())
     }
 
-    fn costs_by_valgrind(&self, calls: u32, runs: &[&Runs]) -> Result<Vec<Option<f64>>, String> {
+    fn costs_by_valgrind(
+        &self,
+        calls: u32,
+        longest: Duration,
+        runs: &[&Runs],
+    ) -> Result<Vec<Option<f64>>, String> {
         let good = at_once(runs, |runs| {
-            let ends = self.driver.ends(&runs.with(Part::Work, 1));
-            Ok(ends.then(|| runs.repeated(calls)))
+            let took = self.driver.took(&runs.with(Part::Work, 1), longest);
+            let repeated = |took| {
+                let calls = if took > LONGEST_REPEATED { 1 } else { calls };
+                runs.repeated(calls)
+            };
+            Ok(took.map(repeated))
         })?;
         self.count_good(&good)
     }
@@ -275,26 +295,33 @@ fn busy(program: u32) -> Duration {
 impl Driver {
     /// Whether a run ends well and soon.
     pub(super) fn ends(&self, run: &Run) -> bool {
+        self.took(run, LONGEST).is_some()
+    }
+
+    /// How long a run kept the processor busy. None for one that does not end well and soon.
+    fn took(&self, run: &Run, longest: Duration) -> Option<Duration> {
         let mut command = self.command();
-        steady(command.args(run.to_args()))
+        let mut child = steady(command.args(run.to_args()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let Ok(mut child) = command.spawn() else {
-            return false;
-        };
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
         let start = Instant::now();
-        while start.elapsed() < LONGEST_WAIT && busy(child.id()) < LONGEST {
+        let mut took = Duration::ZERO;
+        while start.elapsed() < LONGEST_WAIT && took < longest {
             match child.try_wait() {
-                Ok(Some(status)) => return status.success(),
+                Ok(Some(status)) => return status.success().then_some(took),
                 Ok(None) => thread::sleep(Duration::from_millis(1)),
                 Err(_) => break,
             }
+            // Nothing is told of one that has ended.
+            took = took.max(busy(child.id()));
         }
         // It may have ended just now.
         _ = child.kill();
         _ = child.wait();
-        false
+        None
     }
 
     /// What the driver counts in each of the runs. None for one that fails.

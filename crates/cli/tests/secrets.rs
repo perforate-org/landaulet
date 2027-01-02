@@ -1,28 +1,49 @@
-//! Whether landaulet finds out which functions of `examples/secrets.rs` and `examples/secrets_more.rs`
-//! give their secret away, as `secrets.md` says. It needs Valgrind, and the examples as they are
+//! Whether landaulet finds out which functions of the examples `secrets` and `secrets_more`, in Rust, C
+//! and C++, give their secret away, as `secrets.md` says. It needs Valgrind, and the examples as they are
 //! released: without that, they do other things.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at the first surprise")]
+
+#[path = "shared/built.rs"]
+mod built;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
+use built::Compiler;
 use serde_json::Value;
 
 const TOLD: &str = include_str!("secrets.md");
 
-/// What landaulet says of each function of an example, by its name.
-fn measured(example: &str) -> BTreeMap<String, Value> {
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-landaulet"))
+/// How landaulet is asked about an example in Rust.
+fn in_rust(example: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-landaulet"));
+    command
         .args(["landaulet", "measure", "--batch", "--format", "json"])
         .args(["--package", "landaulet-cli", "--example", example])
         .env(
             "XDG_CACHE_HOME",
             Path::new(env!("CARGO_TARGET_TMPDIR")).join(example),
-        )
-        .output()
-        .unwrap();
+        );
+    command
+}
+
+/// The same about one in C or C++, built for that.
+fn built_by(compiler: Compiler, example: &str) -> Command {
+    compiler.build(example);
+    let driver = compiler.built(example);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_landaulet"));
+    command
+        .args(["measure", "--batch", "--format", "json", "--"])
+        .arg(&driver)
+        .env("XDG_CACHE_HOME", driver.with_extension("cache"));
+    command
+}
+
+/// What landaulet says of each function, by its name.
+fn measured(mut command: Command) -> BTreeMap<String, Value> {
+    let output = command.output().unwrap();
     let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         let said = String::from_utf8_lossy(&output.stderr);
         panic!("{error}: {said}")
@@ -65,8 +86,8 @@ fn found(secret: &Value) -> &'static str {
     }
 }
 
-fn check(example: &str, title: &str) {
-    let measured = measured(example);
+fn check(command: Command, title: &str) {
+    let measured = measured(command);
     let each = measured.iter();
     let found: BTreeMap<_, _> = each
         .map(|(name, secret)| (name.clone(), found(secret).to_owned()))
@@ -77,11 +98,44 @@ fn check(example: &str, title: &str) {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow unless with --release")]
 fn those_it_was_made_for() {
-    check("secrets", "What it was made for");
+    check(in_rust("secrets"), "Rust: what it was made for");
 }
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow unless with --release")]
 fn those_written_later() {
-    check("secrets_more", "What was written later");
+    check(in_rust("secrets_more"), "Rust: what was written later");
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow unless with --release")]
+fn those_it_was_made_for_in_c() {
+    check(built_by(Compiler::C, "secrets"), "C: what it was made for");
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow unless with --release")]
+fn those_written_later_in_c() {
+    check(
+        built_by(Compiler::C, "secrets_more"),
+        "C: what was written later",
+    );
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow unless with --release")]
+fn those_it_was_made_for_in_cpp() {
+    check(
+        built_by(Compiler::Cpp, "secrets"),
+        "C++: what it was made for",
+    );
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow unless with --release")]
+fn those_written_later_in_cpp() {
+    check(
+        built_by(Compiler::Cpp, "secrets_more"),
+        "C++: what was written later",
+    );
 }

@@ -3,14 +3,17 @@
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use landaulet_core::Sizes;
+
 use super::code;
-use super::debug::{Function, Parameter};
+use super::debug::{Function, Language, Parameter};
 use super::process::Event;
 use super::process::Process;
 use super::registers::Registers;
-use super::sequences::{Finder, Sequence, Sought};
-use super::types::{TypeId, Types};
-use super::{Shown, given};
+use super::sequences::{Count, Finder, Sequence, Sought, Start};
+use super::types::{Shape, TypeId, Types};
+use super::value::number;
+use super::{Shown, counts, given};
 
 /// What tells a driver to read which runs to do.
 const BATCH: &str = "batch";
@@ -21,9 +24,11 @@ const WORD: u64 = 8;
 
 impl Shown<'_> {
     /// All the numbers in the first input of a run.
-    pub(crate) fn numbers(&self, script: &str) -> Option<Vec<Sequence>> {
-        let (process, input) = self.stopped(&[BATCH.to_owned()], script)?;
-        Some(input.find(&self.told.types, &process, Sought::Numbers))
+    pub(crate) fn numbers(&self, script: &str, sizes: &Sizes) -> Option<Vec<Sequence>> {
+        let (process, registers) = self.stopped(&[BATCH.to_owned()], script)?;
+        let sizes = counts(sizes);
+        let input = self.input(&process, &registers, &sizes)?;
+        Some(input.find(&process, Sought::Numbers))
     }
 
     /// What each of the divisions at these addresses divides in a run, up to where one of the others
@@ -61,18 +66,20 @@ impl Shown<'_> {
         None
     }
 
-    /// The places among those of the numbers in the first input that one of the functions with
-    /// the symbols is given as
-    /// the parameter of this name.
+    /// The places among those of the numbers in the first input that one of the functions with the
+    /// symbols is given as the parameter of this name.
     pub(crate) fn given_as(
         &self,
         script: &str,
+        sizes: &Sizes,
         symbols: &BTreeSet<String>,
         parameter: &str,
     ) -> Option<Vec<usize>> {
         let functions = self.functions(symbols)?;
-        let (mut process, input) = self.stopped(&[BATCH.to_owned()], script)?;
-        let all = input.find(&self.told.types, &process, Sought::Numbers);
+        let (mut process, registers) = self.stopped(&[BATCH.to_owned()], script)?;
+        let sizes = counts(sizes);
+        let input = self.input(&process, &registers, &sizes)?;
+        let all = input.find(&process, Sought::Numbers);
         for function in &functions.functions {
             process.stop_at_own(function.start)?;
         }
@@ -93,13 +100,19 @@ impl Shown<'_> {
             registers: &process.registers()?,
             process: &process,
             input: all,
+            sizes: &sizes,
         };
         let parameter = function.parameters.iter().find(|it| it.name == parameter)?;
-        let in_registers = called.in_registers(function, parameter);
-        in_registers.or_else(|| {
+        let in_registers = || called.in_registers(function, parameter);
+        let as_told = || {
             let bytes = given(called.types, &process, parameter, called.registers)?;
             called.numbers(parameter.of, &bytes)
-        })
+        };
+        match function.language {
+            // It is told well, and a pointer says too little to go by.
+            Language::C => as_told().or_else(in_registers),
+            Language::Rust | Language::Go => in_registers().or_else(as_told),
+        }
     }
 }
 
@@ -110,6 +123,7 @@ struct Called<'a> {
     registers: &'a Registers,
     /// The numbers in the input of the driver.
     input: Vec<Sequence>,
+    sizes: &'a [u64],
 }
 
 impl Called<'_> {
@@ -140,23 +154,55 @@ impl Called<'_> {
 
     /// Which numbers of the input a value of a type holds. None if it has others too, or none.
     fn numbers(&self, of: TypeId, bytes: &[u8]) -> Option<Vec<usize>> {
+        let pointed = || number(bytes, 0, WORD);
+        let shape = &self.types.get(of)?.shape;
+        if *shape == Shape::Address {
+            let at = pointed()?;
+            return self.places(|it| it.starts_at(at));
+        }
+        if let Shape::Block(of) = shape {
+            // How many there are it does not say, but those that start there are meant.
+            return self.each(*of, pointed()?, |held| {
+                self.places(|it| it.starts_with(held))
+            });
+        }
         // It is looked at where it lies in memory.
         let at = (self.registers.stack() & !0xf).checked_sub(BELOW)?;
         self.process.write(at, bytes)?;
-        let held = Finder::all(self.types, self.process, Sought::Numbers, of, at);
+        self.each(of, at, |held| {
+            let itself = self.places(|it| it.lies_with(held));
+            itself.or_else(|| self.places(|it| it.is_copy_of(held)))
+        })
+    }
+
+    /// Which numbers of the input are meant by those in a value that lies at an address.
+    fn each(
+        &self,
+        of: TypeId,
+        at: u64,
+        meant: impl Fn(&Sequence) -> Option<Vec<usize>>,
+    ) -> Option<Vec<usize>> {
+        let start = Start {
+            of,
+            at,
+            count: Count::One,
+        };
+        let held = Finder::all(self.types, self.process, Sought::Numbers, self.sizes, start);
         let found = held.iter().map(|held| {
-            let places = |is_it: &dyn Fn(&Sequence) -> bool| -> Vec<usize> {
-                let all = self.input.iter().enumerate();
-                all.filter(|(_, it)| is_it(it)).map(|(at, _)| at).collect()
-            };
-            let itself = places(&|it| it.lies_with(held));
-            let copied = || places(&|it| it.is_copy_of(held));
-            let found = if itself.is_empty() { copied() } else { itself };
             // Of two that are the same there is no telling which it is.
-            <[usize; 1]>::try_from(found).ok().map(|[place]| place)
+            <[usize; 1]>::try_from(meant(held)?)
+                .ok()
+                .map(|[place]| place)
         });
         found
             .collect::<Option<Vec<_>>>()
             .filter(|it| !it.is_empty())
+    }
+
+    /// The places of those numbers of the input. None if there are none.
+    fn places(&self, is_it: impl Fn(&Sequence) -> bool) -> Option<Vec<usize>> {
+        let all = self.input.iter().enumerate();
+        let found: Vec<_> = all.filter(|(_, it)| is_it(it)).map(|(at, _)| at).collect();
+        (!found.is_empty()).then_some(found)
     }
 }

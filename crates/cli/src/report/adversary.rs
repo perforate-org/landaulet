@@ -62,13 +62,22 @@ impl Told {
         let tried = adversary.tried;
         let Some(found) = &adversary.found else {
             return Self {
-                verdict: Verdict::Holds,
+                verdict: if tried == 0 {
+                    Verdict::Unclear
+                } else {
+                    Verdict::Holds
+                },
                 tried,
                 inputs: BTreeMap::new(),
                 orders: Vec::new(),
                 times: None,
                 example: None,
-                found: format!("none of {tried} other inputs costs more than the driver's own"),
+                found: if tried == 0 {
+                    "nothing was seen in the driver's inputs that could be put in another order"
+                        .to_owned()
+                } else {
+                    format!("none of {tried} other inputs costs more than the driver's own")
+                },
                 details: Vec::new(),
             };
         };

@@ -1,16 +1,19 @@
 //! The sequences in the memory of a program, and what to write there to have others.
 
+mod blocks;
 mod numbers;
+mod values;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use landaulet_protocol::{Patch, Values};
-
+use super::heap::Heap;
 use super::process::{MOST, Process};
-use super::types::{DEEPEST, Field, Plain, Shape, TypeId, Types};
+use super::types::{DEEPEST, Plain, Shape, TypeId, Types};
 use super::value::number;
+use blocks::Beside;
 pub(crate) use numbers::Domain;
 use numbers::halves;
+use values::order_of;
 
 /// What to look for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +76,29 @@ pub(super) struct Finder<'a> {
     /// Where those found start: what two point to is one.
     starts: BTreeSet<u64>,
     found: Vec<Sequence>,
+    heap: Heap,
+    /// The sizes that the driver was given.
+    sizes: &'a [u64],
+    /// The numbers in each struct that it is in, the innermost last.
+    beside: Vec<Vec<Beside>>,
+    /// What was looked at that a pointer with no length points to.
+    blocks: HashSet<(u64, TypeId)>,
+}
+
+/// Where to start looking.
+#[derive(Clone, Copy)]
+pub(super) struct Start {
+    pub(super) of: TypeId,
+    pub(super) at: u64,
+    pub(super) count: Count,
+}
+
+/// How many there are where something starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Count {
+    One,
+    /// There may be more, if more was lent there.
+    Open,
 }
 
 impl Place {
@@ -94,13 +120,13 @@ impl Place {
 }
 
 impl<'a> Finder<'a> {
-    /// The sequences in a value of the type that starts there.
+    /// The sequences in a value of a type, or in several, given the sizes that the driver was.
     pub(super) fn all(
         types: &'a Types,
         process: &'a Process,
         sought: Sought,
-        of: TypeId,
-        at: u64,
+        sizes: &'a [u64],
+        Start { of, at, count }: Start,
     ) -> Vec<Sequence> {
         let mut finder = Self {
             types,
@@ -108,10 +134,19 @@ impl<'a> Finder<'a> {
             sought,
             starts: BTreeSet::new(),
             found: Vec::new(),
+            heap: Heap::of(process),
+            sizes,
+            beside: Vec::new(),
+            blocks: HashSet::new(),
         };
         let place = Place { at, path: vec![0] };
+        let is_lent = count == Count::Open && finder.count(of, at).is_some();
         // What cannot be read has none.
-        _ = finder.within("input", of, &place, DEEPEST);
+        _ = if is_lent {
+            finder.block("input", of, &place, DEEPEST)
+        } else {
+            finder.within("input", of, &place, DEEPEST)
+        };
         finder.found.truncate(sought.limits().1);
         finder.found
     }
@@ -121,15 +156,17 @@ impl<'a> Finder<'a> {
         let word = |by: u64| self.process.word(place.at.checked_add(by)?);
         match &self.types.get(of)?.shape {
             Shape::Struct(fields) => {
-                for Field {
-                    name: field,
-                    at,
-                    of,
-                } in fields
-                {
-                    _ = self.within(&named(name, field), *of, &place.on(*at)?, deep);
+                self.beside.push(self.numbers_of(fields, place));
+                for field in fields {
+                    if let (Some(name), Some(place)) =
+                        (named(name, &field.name), place.on(field.at))
+                    {
+                        _ = self.within(&name, field.of, &place, deep);
+                    }
                 }
+                self.beside.pop();
             }
+            Shape::Block(to) => self.block(name, *to, &place.to(0, self.process)?, deep)?,
             Shape::Reference(to) | Shape::Pointer(to) => {
                 self.within(name, *to, &place.to(0, self.process)?, deep)?;
             }
@@ -277,7 +314,9 @@ impl<'a> Finder<'a> {
         };
         match &it.shape {
             Shape::Plain(_) | Shape::Unreadable if it.size == 0 => Owns::Nothing,
-            Shape::Plain(Plain::Unsigned) if it.size == 16 && self.sought == Sought::Numbers => {
+            Shape::Plain(Plain::Unsigned | Plain::Signed)
+                if it.size == 16 && self.sought == Sought::Numbers =>
+            {
                 found.extend(halves(name, from));
                 Owns::Nothing
             }
@@ -290,7 +329,8 @@ impl<'a> Finder<'a> {
                 for field in fields {
                     let at = from.saturating_add(field.at);
                     let name = named(name, &field.name);
-                    if self.columns(&name, field.of, at, found) == Owns::Something {
+                    let inner = name.map(|name| self.columns(&name, field.of, at, found));
+                    if inner.is_none_or(|it| it == Owns::Something) {
                         owns = Owns::Something;
                     }
                 }
@@ -298,8 +338,21 @@ impl<'a> Finder<'a> {
             }
             // For each of its numbers by itself, elements are to be looked into one by one.
             Shape::Array { .. } if self.sought == Sought::Numbers => Owns::Something,
+            // So few are a point or the like.
+            Shape::Array { of, count } if *count <= SIDES => {
+                let size = self.types.size(*of);
+                let each = (0..*count).map(|at| {
+                    let from = from.saturating_add(at.saturating_mul(size));
+                    self.columns(&format!("{name}.{at}"), *of, from, found)
+                });
+                // Of each, so that all are found.
+                let owns: Vec<_> = each.collect();
+                let first = owns.first().copied();
+                first.unwrap_or(Owns::Nothing)
+            }
             Shape::Array { of, .. } => self.columns(name, *of, from, &mut Vec::new()),
             Shape::Address
+            | Shape::Block(_)
             | Shape::Reference(_)
             | Shape::Pointer(_)
             | Shape::Sequence { .. }
@@ -345,6 +398,15 @@ impl<'a> Finder<'a> {
                 let long = number(bytes, *length, 8)?.checked_mul(self.types.size(*of))?;
                 each(*of, &self.process.read(number(bytes, *pointer, 8)?, long)?)?;
             }
+            Shape::Block(to) => {
+                let at = number(bytes, 0, 8)?;
+                let size = self.types.size(*to);
+                let count = self.count(*to, at).unwrap_or_default();
+                let held = self.process.read(at, size.checked_mul(count)?)?;
+                // Of what this points to in turn, only what is near: it may lead back here.
+                let mut each = held.chunks(usize::try_from(size).ok()?.max(1));
+                _ = each.try_for_each(|bytes| self.order(*to, bytes, found, deep.min(NEAR)));
+            }
             Shape::Address
             | Shape::Pointer(_)
             | Shape::Span { .. }
@@ -358,227 +420,21 @@ impl<'a> Finder<'a> {
     }
 }
 
-/// The name of a part. A tuple has numbers for them.
-fn named(of: &str, part: &str) -> String {
-    format!("{of}.{}", part.trim_start_matches("__"))
-}
+/// The most elements of an array in an element to rearrange each by itself.
+const SIDES: u64 = 3;
+/// How far to follow pointers to compare elements by what is there: to the numbers in a struct.
+const NEAR: usize = 3;
+/// What C++'s standard library calls its own parts starts so.
+const RESERVED: &str = "_M_";
+/// Those of them that hold what a program put there, and nothing else.
+const HOLDERS: [&str; 3] = ["_M_elems", "_M_ptr", "_M_i"];
 
-/// A number that comes before those of greater ones.
-fn order_of(plain: Plain, bytes: &[u8]) -> Option<i128> {
-    let float = |value: f64| {
-        let bits = value.to_bits().cast_signed();
-        // The bits of a negative one say how far it is below 0.
-        i128::from(if bits < 0 { i64::MIN ^ !bits } else { bits })
-    };
-    match (plain, bytes.len()) {
-        (Plain::Float, _) => Some(float(float_of(bytes)?)),
-        (Plain::Signed, _) => signed(bytes),
-        (Plain::Unsigned | Plain::Letter | Plain::Truth | Plain::Choice, 0..=8) => {
-            let size = u64::try_from(bytes.len()).ok()?;
-            number(bytes, 0, size).map(i128::from)
-        }
-        (Plain::Unsigned | Plain::Letter | Plain::Truth | Plain::Choice, _) => None,
+/// The name of a part. A tuple has numbers for them. None for what keeps a container together, which
+/// is not to be changed.
+fn named(of: &str, part: &str) -> Option<String> {
+    if part.is_empty() || HOLDERS.contains(&part) {
+        return Some(of.to_owned());
     }
-}
-
-fn signed(bytes: &[u8]) -> Option<i128> {
-    let last = *bytes.last()?;
-    let mut whole = [if last < 0x80 { 0 } else { 0xff }; 16];
-    whole.get_mut(..bytes.len())?.copy_from_slice(bytes);
-    Some(i128::from_le_bytes(whole))
-}
-
-fn float_of(bytes: &[u8]) -> Option<f64> {
-    match bytes.len() {
-        4 => Some(f32::from_le_bytes(bytes.try_into().ok()?).into()),
-        8 => Some(f64::from_le_bytes(bytes.try_into().ok()?)),
-        _ => None,
-    }
-}
-
-impl Sequence {
-    /// What it holds. None if that cannot be told.
-    pub(crate) fn values(&self) -> Option<Values> {
-        let each = self.elements.iter();
-        match self.plain {
-            Some(Plain::Float) => {
-                let numbers = each.map(|it| float_of(&it.bytes).filter(|it| it.is_finite()));
-                return Some(Values::Numbers(numbers.collect::<Option<_>>()?));
-            }
-            Some(Plain::Letter) => {
-                let bytes = each.flat_map(|it| &it.bytes).copied().collect();
-                return Some(Values::Text(String::from_utf8(bytes).ok()?));
-            }
-            Some(Plain::Signed | Plain::Unsigned) => {
-                let whole = each.map(|it| i64::try_from(*it.order.first()?).ok());
-                if let Some(whole) = whole.collect::<Option<_>>() {
-                    return Some(Values::Integers(whole));
-                }
-            }
-            Some(Plain::Truth | Plain::Choice) | None => {}
-        }
-        let sorted = self.sorted();
-        let rank = |it: &Element| {
-            let before = sorted.partition_point(|other| other.order < it.order);
-            u32::try_from(before).ok()
-        };
-        let ranks = self.elements.iter().map(rank);
-        Some(Values::Ranks(ranks.collect::<Option<_>>()?))
-    }
-
-    fn sorted(&self) -> Vec<&Element> {
-        let mut sorted: Vec<_> = self.elements.iter().collect();
-        sorted.sort_by(|a, b| a.order.cmp(&b.order));
-        sorted
-    }
-
-    /// What to write to have these values there. None if they do not fit in.
-    pub(crate) fn patches(&self, values: &Values) -> Option<Vec<Patch>> {
-        let size = usize::try_from(self.size).ok()?;
-        let bytes = match values {
-            Values::Integers(values) => {
-                let each = values.iter().map(|value| self.integer(*value, size));
-                each.collect::<Option<Vec<_>>>()?.concat()
-            }
-            Values::Numbers(values) => {
-                let each = values.iter().map(|value| float_bytes(*value, size));
-                each.collect::<Option<Vec<_>>>()?.concat()
-            }
-            Values::Text(text) => text.as_bytes().to_vec(),
-            Values::Ranks(ranks) => self.ranked(ranks)?,
-        };
-        self.laid(bytes)
-    }
-
-    /// What to write to have these bytes there, one element after the other.
-    fn laid(&self, bytes: Vec<u8>) -> Option<Vec<Patch>> {
-        let size = usize::try_from(self.size).ok()?;
-        if bytes.len() != size.checked_mul(self.elements.len())? {
-            return None;
-        }
-        if self.every == self.size {
-            return Some(vec![(self.path.clone(), bytes)]);
-        }
-        let parts = (0_u64..).zip(bytes.chunks(size)).map(|(at, part)| {
-            let mut path = self.path.clone();
-            let last = path.last_mut()?;
-            *last = last.checked_add(at.checked_mul(self.every)?)?;
-            Some((path, part.to_vec()))
-        });
-        parts.collect()
-    }
-
-    fn integer(&self, value: i64, size: usize) -> Option<Vec<u8>> {
-        let bytes = i128::from(value).to_le_bytes().get(..size)?.to_vec();
-        // What does not fit is another number then.
-        (order_of(self.plain?, &bytes)? == value.into()).then_some(bytes)
-    }
-
-    fn ranked(&self, ranks: &[u32]) -> Option<Vec<u8>> {
-        let sorted = self.sorted();
-        let mut taken = vec![0_usize; sorted.len()];
-        let each = ranks.iter().map(|rank| {
-            let rank = usize::try_from(*rank).ok()?;
-            let first = sorted.get(rank)?;
-            let taken = taken.get_mut(rank)?;
-            // Of the same ones, each is taken in turn.
-            let next = sorted.get(rank.checked_add(*taken)?);
-            let next = next.filter(|it| it.order == first.order);
-            *taken = taken.saturating_add(1);
-            match self.owns {
-                Owns::Nothing => Some(next.unwrap_or(first).bytes.as_slice()),
-                Owns::Something => next.map(|it| it.bytes.as_slice()),
-            }
-        });
-        Some(each.collect::<Option<Vec<_>>>()?.concat())
-    }
-}
-
-fn float_bytes(value: f64, size: usize) -> Option<Vec<u8>> {
-    match size {
-        8 => Some(value.to_le_bytes().to_vec()),
-        4 => Some(narrow(value).to_le_bytes().to_vec()),
-        _ => None,
-    }
-}
-
-/// The nearest of the shorter kind.
-fn narrow(value: f64) -> f32 {
-    // As text it is told in full, and reading that rounds.
-    value.to_string().parse().unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use landaulet_protocol::Values;
-
-    use super::{Element, Owns, Plain, Sequence, order_of};
-
-    fn sequence<const N: usize>(plain: Option<Plain>, all: &[[u8; N]], owns: Owns) -> Sequence {
-        let elements = all.iter().map(|bytes| Element {
-            order: vec![order_of(plain.unwrap_or(Plain::Unsigned), bytes).unwrap()],
-            bytes: bytes.to_vec(),
-        });
-        let size = u64::try_from(N).unwrap();
-        Sequence {
-            name: "xs".to_owned(),
-            at: 0,
-            path: vec![0],
-            every: size,
-            size,
-            plain,
-            elements: elements.collect(),
-            owns,
-        }
-    }
-
-    fn written(sequence: &Sequence, values: &Values) -> Option<Vec<u8>> {
-        let patches = sequence.patches(values)?.into_iter();
-        Some(patches.flat_map(|(_, bytes)| bytes).collect())
-    }
-
-    #[test]
-    fn numbers_are_written_as_they_are_held() {
-        let all = [-2_i16, 300].map(i16::to_le_bytes);
-        let shorts = sequence(Some(Plain::Signed), &all, Owns::Nothing);
-        assert_eq!(shorts.values(), Some(Values::Integers(vec![-2, 300])));
-        let of = |values: [i64; 2]| written(&shorts, &Values::Integers(values.to_vec()));
-        assert_eq!(of([300, -2]), Some(vec![44, 1, 254, 255]));
-        assert_eq!(of([0, 1 << 16]), None);
-        let all = [0.5_f32, -1.0].map(f32::to_le_bytes);
-        let floats = sequence(Some(Plain::Float), &all, Owns::Nothing);
-        let values = floats.values().unwrap();
-        assert_eq!(values, Values::Numbers(vec![0.5, -1.0]));
-        assert_eq!(written(&floats, &values), Some(all.concat()));
-    }
-
-    #[test]
-    fn what_lies_apart_is_written_apart() {
-        let mut bytes = sequence(Some(Plain::Unsigned), &[[1], [2]], Owns::Nothing);
-        bytes.every = 8;
-        let patches = bytes.patches(&Values::Integers(vec![4, 3]));
-        assert_eq!(patches, Some(vec![(vec![0], vec![4]), (vec![8], vec![3])]));
-    }
-
-    #[test]
-    fn what_is_owned_is_there_once() {
-        let all = [[7], [3], [7]];
-        for (owns, twice) in [
-            (Owns::Nothing, Some(vec![3, 3, 7])),
-            (Owns::Something, None),
-        ] {
-            let others = sequence(None, &all, owns);
-            assert_eq!(others.values(), Some(Values::Ranks(vec![1, 0, 1])));
-            let of = |ranks: [u32; 3]| written(&others, &Values::Ranks(ranks.to_vec()));
-            assert_eq!(of([0, 1, 1]), Some(vec![3, 7, 7]));
-            assert_eq!(of([0, 0, 1]), twice);
-        }
-    }
-
-    #[test]
-    fn numbers_stand_in_order() {
-        let floats = [f64::NEG_INFINITY, -2.0, -0.5, 0.0, 1e-9, 3.0];
-        let order = floats.map(|it| order_of(Plain::Float, &it.to_le_bytes()));
-        assert!(order.is_sorted());
-    }
+    let is_own = !part.starts_with(RESERVED);
+    is_own.then(|| format!("{of}.{}", part.trim_start_matches("__")))
 }

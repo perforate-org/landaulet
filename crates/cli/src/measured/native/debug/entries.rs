@@ -254,11 +254,13 @@ impl<'a> Entries<'a> {
             | dw::DW_LANG_C99
             | dw::DW_LANG_C11
             | dw::DW_LANG_C17
+            | dw::DW_LANG_C23
             | dw::DW_LANG_C_plus_plus
             | dw::DW_LANG_C_plus_plus_11
             | dw::DW_LANG_C_plus_plus_14
             | dw::DW_LANG_C_plus_plus_17
-            | dw::DW_LANG_C_plus_plus_20 => Some(Language::C),
+            | dw::DW_LANG_C_plus_plus_20
+            | dw::DW_LANG_C_plus_plus_23 => Some(Language::C),
             _ => None,
         }
     }

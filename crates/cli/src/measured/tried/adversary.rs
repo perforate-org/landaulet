@@ -29,7 +29,7 @@ const FEWEST: usize = 3;
 
 /// What a search came to.
 pub(crate) struct Sought {
-    /// How many inputs were tried.
+    /// How many inputs were tried: 0 if nothing that can be changed was seen in the driver's own.
     pub(crate) tried: usize,
     /// The dearest, those like the driver's own first.
     pub(crate) hard: Vec<Hard>,
@@ -97,17 +97,17 @@ impl Lead {
     }
 }
 
-/// Searches the inputs of a function. None if there is nothing in them to change.
-pub(crate) fn seek(
-    counting: &Counting<'_>,
-    function: &Function,
-) -> Result<Option<Sought>, Failure> {
+/// Searches the inputs of a function.
+pub(crate) fn seek(counting: &Counting<'_>, function: &Function) -> Result<Sought, Failure> {
     let points: Vec<_> = function.points().collect();
     let own = own(counting, function, &ladder::sizes(&points))?;
     let givens: Vec<_> = own.iter().map(|own| own.given.clone()).collect();
     let usual = plan::Usual::of(&givens);
     let Some(probe) = own.get(own.len() / 2).filter(|_| own.len() >= FEWEST) else {
-        return Ok(None);
+        return Ok(Sought {
+            tried: 0,
+            hard: Vec::new(),
+        });
     };
     let costs = |by, inputs: &[Given]| {
         let inputs = inputs.iter().map(|it| (&probe.sizes, Some(it)));
@@ -129,7 +129,7 @@ pub(crate) fn seek(
     for plan in plans {
         hard.extend(measured(counting, function, &own, &usual, plan)?);
     }
-    Ok((tried > 0).then_some(Sought { tried, hard }))
+    Ok(Sought { tried, hard })
 }
 
 /// The driver's inputs with what they cost, the cheapest first, without those that it cannot make.

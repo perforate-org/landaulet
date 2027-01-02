@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gimli::{AttributeValue, constants as dw};
 
-use super::entries::{At, Entries, Language, Member, number};
+use super::entries::{At, Entries, Entry, Language, Member, number};
 use crate::measured::native::types::{Field, Plain, Shape, Tree, Type, TypeId, Types};
 
 /// The types asked for.
@@ -23,6 +23,15 @@ impl<'a> Layouts<'a> {
         }
     }
 
+    /// What a pointer of this type in C leads to. None if that is nothing in particular, which has no size.
+    pub(super) fn led_to(&mut self, pointer: At) -> Option<TypeId> {
+        let pointer = self.type_of(pointer);
+        let Shape::Block(of) = self.types.get(pointer)?.shape else {
+            return None;
+        };
+        (self.types.size(of) > 0).then_some(of)
+    }
+
     pub(super) fn into_types(self) -> Types {
         self.types
     }
@@ -39,12 +48,35 @@ impl<'a> Layouts<'a> {
         if let Some(known) = self.known.get(&at) {
             return *known;
         }
+        // It is the same under another name, also while it is still being told.
+        if let Some(of) = self.renamed(at) {
+            let id = self.type_of(of);
+            self.known.insert(at, id);
+            return id;
+        }
         let id = self.types.reserve();
         self.known.insert(at, id);
         if let Some(told) = self.new_type(at) {
             self.types.set(id, told);
         }
         id
+    }
+
+    /// What a type of C is another name for, or the same as but for who may change it.
+    fn renamed(&self, at: At) -> Option<At> {
+        let entry = self.entries.entry(at)?;
+        let is_name = matches!(
+            entry.tag(),
+            dw::DW_TAG_typedef
+                | dw::DW_TAG_const_type
+                | dw::DW_TAG_volatile_type
+                | dw::DW_TAG_restrict_type
+                | dw::DW_TAG_atomic_type
+        );
+        if !is_name || self.entries.language(at.0) != Some(Language::C) {
+            return None;
+        }
+        self.entries.named(at.0, &entry, dw::DW_AT_type)
     }
 
     fn new_type(&mut self, at: At) -> Option<Type> {
@@ -61,7 +93,8 @@ impl<'a> Layouts<'a> {
                 shape,
             })
         };
-        let is_go = self.entries.language(at.0) == Some(Language::Go);
+        let language = self.entries.language(at.0);
+        let is_go = language == Some(Language::Go);
         // Where the entries of a map lie, a seed that differs decides.
         if is_go && name.starts_with("map[") {
             return Some(Type {
@@ -78,19 +111,7 @@ impl<'a> Layouts<'a> {
                 size: 8,
                 shape: Shape::Address,
             }),
-            dw::DW_TAG_base_type => {
-                let encoding = match entry.attr_value(dw::DW_AT_encoding) {
-                    Some(AttributeValue::Encoding(encoding)) => Some(encoding),
-                    _ => None,
-                };
-                told(Shape::Plain(match encoding {
-                    Some(dw::DW_ATE_float) => Plain::Float,
-                    Some(dw::DW_ATE_signed | dw::DW_ATE_signed_char) => Plain::Signed,
-                    Some(dw::DW_ATE_unsigned | dw::DW_ATE_unsigned_char) => Plain::Unsigned,
-                    Some(dw::DW_ATE_boolean) => Plain::Truth,
-                    _ => Plain::Choice,
-                }))
-            }
+            dw::DW_TAG_base_type => told(Shape::Plain(plain(&entry, name, language))),
             dw::DW_TAG_enumeration_type => told(Shape::Plain(Plain::Choice)),
             dw::DW_TAG_typedef
             | dw::DW_TAG_const_type
@@ -106,15 +127,24 @@ impl<'a> Layouts<'a> {
                 let is_followed = entry.tag() != dw::DW_TAG_pointer_type
                     || name.starts_with('&')
                     || name.contains("Box<");
-                let shape = match of.filter(|_| is_followed) {
-                    Some(of) => Shape::Reference(self.type_of(of)),
-                    None => Shape::Address,
+                let shape = match of {
+                    Some(of) if is_followed => Shape::Reference(self.type_of(of)),
+                    Some(of) if language == Some(Language::C) => Shape::Block(self.type_of(of)),
+                    Some(_) | None => Shape::Address,
                 };
                 Some(Type { size: 8, shape })
             }
             dw::DW_TAG_array_type => self.array(at, of?),
             dw::DW_TAG_structure_type | dw::DW_TAG_class_type => {
-                told(self.structure(at, name).unwrap_or(Shape::Unreadable))
+                let shape = if language == Some(Language::C) {
+                    self.class(at, name)
+                } else {
+                    self.structure(at, name)
+                };
+                told(shape.unwrap_or(Shape::Unreadable))
+            }
+            dw::DW_TAG_union_type if language == Some(Language::C) => {
+                told(self.union(at).unwrap_or(Shape::Unreadable))
             }
             _ => told(Shape::Unreadable),
         }
@@ -157,18 +187,76 @@ impl<'a> Layouts<'a> {
             "RandomState" => Some(Shape::Struct(Vec::new())),
             "RcInner" | "ArcInner" => Some(self.fields(at, &["strong", "weak"])),
             "RefCell" => Some(self.fields(at, &["borrow"])),
-            "vector" => {
-                let start = self.entries.find(at, "_M_start")?;
-                let of = self.entries.given(at, "_Tp")?;
-                Some(Shape::Span {
-                    start: start.at,
-                    end: self.entries.find(at, "_M_finish")?.at,
-                    of: self.type_of(of),
-                })
-            }
-            "basic_string" => self.sequence(at, "_M_p", "_M_string_length", "_CharT"),
             _ => self.plain_structure(at),
         }
+    }
+
+    /// A struct of C, or a class of C++. Those of the standard library have parameters, and a program may
+    /// well call something of its own the same.
+    fn class(&mut self, at: At, name: &str) -> Option<Shape> {
+        let Some((of, given)) = name.split_once('<') else {
+            return self.plain_structure(at);
+        };
+        let known = match of {
+            // It keeps eight in a byte.
+            "vector" if given.starts_with("bool,") => return None,
+            "vector" => self.vector(at),
+            "basic_string" => self.sequence(at, "_M_p", "_M_string_length", "_CharT"),
+            "basic_string_view" => self.sequence(at, "_M_str", "_M_len", "_CharT"),
+            "unique_ptr" => self.only_pointer(at),
+            "_Head_base" => self.part_of_tuple(at, given),
+            _ => None,
+        };
+        known.or_else(|| self.plain_structure(at))
+    }
+
+    fn vector(&mut self, at: At) -> Option<Shape> {
+        let start = self.entries.find(at, "_M_start")?;
+        let of = self.entries.given(at, "_Tp")?;
+        Some(Shape::Span {
+            start: start.at,
+            end: self.entries.find(at, "_M_finish")?.at,
+            of: self.type_of(of),
+        })
+    }
+
+    /// One that frees what it points to in the usual way is nothing but a pointer.
+    fn only_pointer(&mut self, at: At) -> Option<Shape> {
+        if number(&self.entries.entry(at)?, dw::DW_AT_byte_size) != Some(8) {
+            return None;
+        }
+        let of = self.entries.given(at, "_Tp")?;
+        let entry = self.entries.entry(of)?;
+        let many = (entry.tag() == dw::DW_TAG_array_type)
+            .then(|| self.entries.named(of.0, &entry, dw::DW_AT_type));
+        Some(Shape::Block(self.type_of(many.flatten().unwrap_or(of))))
+    }
+
+    /// Goes by its place, which is the first thing that its type is given.
+    fn part_of_tuple(&mut self, at: At, given: &str) -> Option<Shape> {
+        let part = self.entries.find(at, "_M_head_impl")?;
+        let digits = given.find(|it: char| !it.is_ascii_digit())?;
+        let name = given.get(..digits)?.to_owned();
+        Some(Shape::Struct(vec![Field {
+            name,
+            at: part.at,
+            of: self.type_of(part.of),
+        }]))
+    }
+
+    /// Bytes that go by several names are those of the largest part, if none has anything but numbers.
+    fn union(&mut self, at: At) -> Option<Shape> {
+        let members = self.entries.members(at);
+        let fields: Vec<_> = members.iter().map(|member| self.field(member)).collect();
+        let is_plain = |it: &Field| self.types.elements(it.of).is_some();
+        if !fields.iter().all(is_plain) {
+            return None;
+        }
+        let largest = fields
+            .into_iter()
+            .rev()
+            .max_by_key(|it| self.types.size(it.of))?;
+        Some(Shape::Struct(vec![largest]))
     }
 
     fn plain_structure(&mut self, at: At) -> Option<Shape> {
@@ -351,5 +439,23 @@ impl<'a> Layouts<'a> {
             value: self.type_of(value),
         };
         Some(Shape::Tree(Box::new(tree)))
+    }
+}
+
+/// What a number is by how it is encoded.
+fn plain(entry: &Entry<'_>, name: &str, language: Option<Language>) -> Plain {
+    // `uint8_t` is another name for `unsigned char`, and a number.
+    if name == "char" && language == Some(Language::C) {
+        return Plain::Letter;
+    }
+    let Some(AttributeValue::Encoding(encoding)) = entry.attr_value(dw::DW_AT_encoding) else {
+        return Plain::Choice;
+    };
+    match encoding {
+        dw::DW_ATE_float => Plain::Float,
+        dw::DW_ATE_signed | dw::DW_ATE_signed_char => Plain::Signed,
+        dw::DW_ATE_unsigned | dw::DW_ATE_unsigned_char => Plain::Unsigned,
+        dw::DW_ATE_boolean => Plain::Truth,
+        _ => Plain::Choice,
     }
 }

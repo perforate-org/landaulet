@@ -85,7 +85,7 @@ Exit criterion: regressions that trade fewer instructions for worse locality, me
 
 Goal: move from checking hand-written inputs to automatically discovering worst cases, structural optimization opportunities, and optimal thresholds.
 
-**Where it stands:** exponential growth, the first signatures, the check of where to switch and a search for worst cases in Python and Rust are there. A check for timing leaks is there in Rust. Both in other languages, which the exit criterion turns on too, are missing.
+**Where it stands:** exponential growth, the first signatures, the check of where to switch, a search for worst cases in Python, Rust, C and C++, and a check for timing leaks in Rust, C and C++ are there. Both in Go and WebAssembly, and the check in Python, which the exit criterion turns on too, are missing.
 
 - **Richer growth models and parameters**
   - ✅ **Exponential and branching-factor models**: add exponential basis functions ($a \cdot b^n$) so `landaulet` can fit and track effective branching factors $b$ in search and backtracking algorithms, catching pruning regressions (e.g., $1.3^n \to 1.7^n$) deterministically in CI.
@@ -109,9 +109,9 @@ Goal: move from checking hand-written inputs to automatically discovering worst 
     _Status:_ not begun. `safegraph` and `lara-graph` were tried on the 110 problems: to follow every edge from every problem takes about 30 µs with either and with the plain list alike, so the list stays. At 30 times as many the list takes 24 ms and either of them 1 ms, and an index is worth it.
 - **Complexity fuzzing and constant-time security verification**
   - 🚧 Extend `crates/protocol` with structured input mutation hooks (integrating with `arbitrary` / `proptest` in Rust) and add an instruction-count-guided fuzzer. Given a bound such as `#[cost(n * log(n))]` or a pruned search bound, `landaulet` searches for and minimizes adversarial inputs (e.g., HashDoS, degenerate pivots, pruning-defeating inputs) that violate the declared order.\
-    _Status:_ `--search` does so in Python and Rust with nothing written for it: it looks for a recipe that makes hard inputs of any size, not for single inputs ([how](README.md#dearer-inputs-than-your-own)). Other languages are missing, and inputs whose parts have to fit each other.
+    _Status:_ `--search` does so in Python, Rust, C and C++ with nothing written for it: it looks for a recipe that makes hard inputs of any size, not for single inputs ([how](README.md#dearer-inputs-than-your-own)). Other languages are missing, and inputs whose parts have to fit each other.
   - 🚧 Invert the same fuzzer for **constant-time side-channel checks** (`constant_time: secret`): search for secret input pairs that differ by even a single instruction or memory-access trace to catch timing leaks in cryptographic and authentication code.\
-    _Status:_ done for Rust on x86-64 Linux, with what is divided too ([how](README.md#giving-a-secret-away), [how often it is right](crates/cli/tests/secrets.md)). Other languages are missing, other instructions that take longer for some numbers, and a proof that there is no leak.
+    _Status:_ done for Rust, C and C++ on x86-64 Linux, with what is divided too ([how](README.md#giving-a-secret-away), [how often it is right](crates/cli/tests/secrets.md)). Other languages are missing, other instructions that take longer for some numbers, and a proof that there is no leak.
 - ✅ **$n_{1/2}$-driven hybrid threshold tuning**
   Measure competing implementations (e.g., linear scan vs. binary search) to compute their crossover size automatically on the target toolchain, and warn in CI when hard-coded crossover constants become stale.\
   _Status:_ found with nothing written, from the cost before and after a function goes another way ([how](README.md#switching-at-the-wrong-size)). Where both ways are declared and measured by themselves, the size at which they cross is computed from both. It is by instructions alone, and two functions that no third one chooses between are not compared.

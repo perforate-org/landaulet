@@ -93,13 +93,14 @@ impl Followed<'_> {
 
     /// All the numbers in the input.
     pub(crate) fn numbers(&self) -> Option<Vec<Sequence>> {
-        self.shown.numbers(&self.script(&[])?)
+        self.shown.numbers(&self.script(&[])?, self.run.sizes())
     }
 
     /// Which of them the function is given as the parameter of this name.
     pub(crate) fn given_as(&self, parameter: &str) -> Option<Vec<usize>> {
         let script = self.script(&[])?;
-        self.shown.given_as(&script, &self.symbols, parameter)
+        self.shown
+            .given_as(&script, self.run.sizes(), &self.symbols, parameter)
     }
 
     /// Those changes with which the function ends well and soon.

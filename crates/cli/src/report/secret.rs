@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::measured::count::followed::path::Shows;
+use crate::measured::native::SHOWS;
 use crate::measured::native::{By, Line};
 use crate::measured::tried::secret::{Call, Found, Given, Leak, Secrecy, Why};
 
@@ -120,24 +121,25 @@ impl Told {
 }
 
 fn unchecked(secret: &str, why: &Why) -> String {
+    let not_checked = format!("not checked whether it keeps {secret}");
     let why = match why {
         Why::Unknown(names) => {
             return format!(
                 "NO INPUT IS {secret}: name one of {}, or a parameter of a function that the \
-                 compiler does not put into its callers, as with #[inline(never)]",
+                 compiler does not put into its callers, as with #[inline(never)] in Rust and \
+                 __attribute__((noinline)) in C and C++",
                 names.join(", ")
             );
         }
         Why::Unseen => {
-            "that takes Linux on x86-64, and a driver in Rust with its debug information: \
-             `debug = true` in the profile"
+            return format!("{not_checked}: that takes {SHOWS}, whose input has a type of its own");
         }
         Why::Alone => "there is no other value to put in its place",
         Why::Restless => "it does not do the same twice on the same input",
         Why::Long => "a call takes too many instructions, so measure smaller inputs too",
         Why::Fails => "it fails on all other values",
     };
-    format!("not checked whether it keeps {secret}: {why}")
+    format!("{not_checked}: {why}")
 }
 
 fn leaks(secret: &str, leak: &Leak) -> String {

@@ -8,12 +8,15 @@ use super::entries::{Bytes, Sections};
 
 /// Parts of the paths of files that are not the program's own: the standard library, crates from
 /// elsewhere, and the driver.
-const ELSEWHERE: [&str; 5] = [
+const ELSEWHERE: [&str; 8] = [
     "/rustc/",
     "/library/",
     "/.cargo/",
     "/rustlib/",
     "landaulet/crates/rust/src/",
+    "/usr/include/",
+    "/usr/lib/",
+    "/landaulet.h",
 ];
 
 /// A line of a program's text.

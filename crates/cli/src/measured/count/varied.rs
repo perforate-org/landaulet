@@ -13,7 +13,7 @@ use landaulet_protocol::{Counted, Description, Function, Given, Instead, Part, R
 use super::{
     Backend, Counting, Driver, Isolation, Runs, Written, at_once, batch, float, steady, workers,
 };
-use crate::measured::native::Sequence;
+use crate::measured::native::{SHOWS, Sequence};
 
 /// What counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,15 +91,17 @@ impl Counting<'_> {
                 if program.is_some_and(|program| program.shown(marker).is_some()) {
                     return Ok(());
                 }
-                "`--search` reads the inputs from the memory of the driver, which takes Linux on \
-                 x86-64 and its debug information: `debug = true` in the profile"
+                format!(
+                    "`--search` reads the inputs from the memory of the driver, which takes {SHOWS}"
+                )
             }
             None => {
                 "`--search` needs a driver that can put other values into its inputs, as one in \
-                 Rust, or in Python 3.12 or later, does"
+                 Rust, C, C++, or Python 3.12 or later, does"
+                    .to_owned()
             }
         };
-        Err(said.to_owned())
+        Err(said)
     }
 
     /// The sequences that the function is given on inputs of these sizes. None for one that the
@@ -113,7 +115,7 @@ impl Counting<'_> {
             let run = first(function, sizes);
             Ok(match self.varying.way {
                 Some(Varying::Giver(_)) => self.driver.ask("given", &run).ok(),
-                Some(Varying::Marker(_)) | None => self.sequences(&run).map(|sequences| {
+                Some(Varying::Marker(_)) | None => self.sequences(&run, sizes).map(|sequences| {
                     let named = sequences.iter();
                     let named = named.filter_map(|it| Some((it.name.clone(), it.values()?)));
                     named.collect()
@@ -123,7 +125,7 @@ impl Counting<'_> {
     }
 
     /// The sequences in the first input of a run, from memory.
-    fn sequences(&self, run: &[String]) -> Option<Arc<[Sequence]>> {
+    fn sequences(&self, run: &[String], sizes: &Sizes) -> Option<Arc<[Sequence]>> {
         let Some(Varying::Marker(marker)) = self.varying.way else {
             return None;
         };
@@ -134,7 +136,11 @@ impl Counting<'_> {
         if let Some(known) = seen().get(run) {
             return Some(Arc::clone(known));
         }
-        let found = self.program.as_ref()?.shown(marker)?.sequences(run)?;
+        let found = self
+            .program
+            .as_ref()?
+            .shown(marker)?
+            .sequences(run, sizes)?;
         let found: Arc<[Sequence]> = found.into();
         seen().insert(run.to_vec(), Arc::clone(&found));
         Some(found)
@@ -145,7 +151,7 @@ impl Counting<'_> {
         if matches!(self.varying.way, Some(Varying::Giver(_))) {
             return Some(Instead::Values(given.clone()));
         }
-        let sequences = self.sequences(&first(function, sizes))?;
+        let sequences = self.sequences(&first(function, sizes), sizes)?;
         let patches = given.iter().map(|(name, values)| {
             let sequence = sequences.iter().find(|it| it.name == *name)?;
             sequence.patches(values)

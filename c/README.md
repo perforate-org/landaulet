@@ -42,6 +42,17 @@ static void search(board *b) {
 }
 ```
 
+## Finding dearer inputs and secrets given away
+
+On x86-64 Linux, `landaulet measure --search` changes the inputs that the driver readies to find some on which a function costs more than it declares ([README](../README.md#dearer-inputs-than-your-own)), and a cost such as `"n, constant_time: key"` has `landaulet measure` look for two keys that the function treats differently ([README](../README.md#giving-a-secret-away)). Nothing has to be written for either but that. What the state is, landaulet finds out by the variables that your functions keep it in ([how](../README.md#pointers-in-c)).
+
+```sh
+gcc -std=c11 -O2 -g -Ic c/examples/adversaries.c -o /tmp/adversaries -lm
+landaulet measure --search -- /tmp/adversaries
+gcc -std=c11 -O2 -g -Ic c/examples/secrets.c -o /tmp/secrets -lm
+landaulet measure -- /tmp/secrets
+```
+
 ## Running driver tests
 
 ```sh

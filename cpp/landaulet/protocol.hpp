@@ -151,9 +151,10 @@ inline Part parse_part(const std::string& token) {
     throw std::runtime_error("unknown part: " + token);
 }
 
-inline Sizes parse_sizes(const std::vector<std::string>& args, std::size_t start) {
+inline Sizes parse_sizes(const std::vector<std::string>& args, std::size_t start,
+                         std::size_t end) {
     Sizes sizes;
-    for (std::size_t i = start; i < args.size(); ++i) {
+    for (std::size_t i = start; i < end; ++i) {
         const auto pos = args[i].find('=');
         if (pos == std::string::npos || pos == 0 || pos + 1 >= args[i].size()) {
             throw std::runtime_error("bad size argument: " + args[i]);
@@ -161,57 +162,6 @@ inline Sizes parse_sizes(const std::vector<std::string>& args, std::size_t start
         sizes.set(args[i].substr(0, pos), std::stod(args[i].substr(pos + 1)));
     }
     return sizes;
-}
-
-inline char decode_escape(char esc) {
-    if (esc == 'n') return '\n';
-    if (esc == 't') return '\t';
-    if (esc == 'r') return '\r';
-    return esc;
-}
-
-inline std::string parse_json_string_token(const std::string& line, std::size_t& pos) {
-    if (pos >= line.size() || line[pos] != '"') {
-        throw std::runtime_error("expected '\"' in batch line");
-    }
-    ++pos;
-    std::string out;
-    while (pos < line.size() && line[pos] != '"') {
-        const bool escaped = line[pos] == '\\' && pos + 1 < line.size();
-        out.push_back(escaped ? decode_escape(line[++pos]) : line[pos]);
-        ++pos;
-    }
-    if (pos >= line.size()) {
-        throw std::runtime_error("unterminated string in batch line");
-    }
-    ++pos;
-    return out;
-}
-
-inline void skip_ws(const std::string& line, std::size_t& pos) {
-    while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t' || line[pos] == '\r')) {
-        ++pos;
-    }
-}
-
-inline std::vector<std::string> parse_json_string_array(const std::string& line) {
-    std::size_t pos = 0;
-    skip_ws(line, pos);
-    if (pos >= line.size() || line[pos] != '[') {
-        throw std::runtime_error("expected '[' in batch line");
-    }
-    ++pos;
-    std::vector<std::string> items;
-    skip_ws(line, pos);
-    while (pos < line.size() && line[pos] != ']') {
-        items.push_back(parse_json_string_token(line, pos));
-        skip_ws(line, pos);
-        if (pos < line.size() && line[pos] == ',') {
-            ++pos;
-            skip_ws(line, pos);
-        }
-    }
-    return items;
 }
 
 }  // namespace detail

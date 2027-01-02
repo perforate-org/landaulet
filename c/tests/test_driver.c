@@ -85,6 +85,7 @@ static void test_describe_run_and_batch(void) {
     assert(strstr(buf, "\"name\":\"demo\"") != NULL);
     assert(strstr(buf, "\"cost\":\"n\"") != NULL);
     assert(strstr(buf, "\"batch_marker\":\"*landaulet_batch_boundary*\"") != NULL);
+    assert(strstr(buf, "\"input_marker\":\"landaulet_input\"") != NULL);
     assert(strstr(buf, "\"counter\":\"driver\"") != NULL);
     fclose(out);
 
@@ -256,7 +257,69 @@ static void test_nodes_on_the_way_to_a_result_are_live(void) {
     landaulet_suite_free(&suite);
 }
 
+typedef struct {
+    size_t n;
+    uint16_t *values;
+} shorts;
+
+static uint64_t g_seen = 0;
+
+static void *build_shorts(const landaulet_sizes *sizes) {
+    shorts *of = (shorts *)malloc(sizeof(shorts));
+    of->n = landaulet_size_count(sizes, "n");
+    of->values = (uint16_t *)calloc(of->n, sizeof(uint16_t));
+    return of;
+}
+
+static void see_shorts(void *ptr) {
+    const shorts *of = (const shorts *)ptr;
+    for (size_t at = 0; at < of->n; ++at) {
+        g_seen = g_seen * 10 + of->values[at];
+    }
+}
+
+static void drop_shorts(void *ptr) {
+    shorts *of = (shorts *)ptr;
+    free(of->values);
+    free(of);
+}
+
+static void test_other_bytes_are_put_into_the_input(void) {
+    landaulet_suite suite;
+    landaulet_suite_init(&suite);
+    landaulet_suite_add(&suite, (landaulet_bench){.name = "see",
+                                                  .cost = "n",
+                                                  .points = landaulet_points_doubling("n", 3, 3),
+                                                  .build = build_shorts,
+                                                  .work = see_shorts,
+                                                  .drop = drop_shorts});
+    const char *argv[] = {"run", "see", "average", "work", "1", "n=3", "with",
+                          "[[[8,0],\"01000200\"],[[8,4],\"0300\"]]"};
+    g_seen = 0;
+    assert(landaulet_suite_answer(&suite, 8, argv, stdout, stdin) == 0);
+    assert(g_seen == 123);
+
+    FILE *batch_in = tmpfile();
+    assert(batch_in != NULL);
+    const char *head = "[\"run\",\"see\",\"average\",\"work\",\"1\"";
+    /* One that is longer than what is read at once, and one without anything else to put there. */
+    fprintf(batch_in, "%s,\"n=3000\",\"with\",\"[[[8,0],\\\"", head);
+    for (int at = 0; at < 2999; ++at) {
+        fputs("0000", batch_in);
+    }
+    fprintf(batch_in, "0700\\\"]]\"]\n%s,\"n=3\",\"with\",\"[]\"]\n", head);
+    fprintf(batch_in, "%s,\"n=3\",\"with\",\"[[[8,2],\\\"0400\\\"]]\"]", head);
+    rewind(batch_in);
+    const char *batch_argv[] = {"batch"};
+    g_seen = 0;
+    assert(landaulet_suite_answer(&suite, 1, batch_argv, stdout, batch_in) == 0);
+    assert(g_seen == 7000040);
+    fclose(batch_in);
+    landaulet_suite_free(&suite);
+}
+
 int main(void) {
+    test_other_bytes_are_put_into_the_input();
     test_nodes_on_the_way_to_a_result_are_live();
     test_states_are_counted_for_each_call_by_itself();
     test_a_result_looked_up_is_not_solved_again();

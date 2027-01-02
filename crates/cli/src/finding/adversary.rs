@@ -13,8 +13,11 @@ const BEHIND: f64 = 2.0;
 /// The same where the measurements seem to agree with what is declared, or where some of the inputs
 /// do not cost as much as smaller ones do.
 const FAR_BEHIND: f64 = 8.0;
-/// How many times as far it has to be at least where a formula fits.
+/// How many times as far it has to be at least where a formula fits. A factor of log n cannot be told
+/// from what an allocator does now and then.
 const CLOSE: f64 = 1.3;
+/// Up to how many times as far it is not further at all, whatever formula fits.
+const EVEN: f64 = 1.05;
 /// The fewest inputs for that.
 const ENOUGH: usize = 3;
 /// The power of what is declared that the cost has to grow as at least beyond it, all the way.
@@ -60,7 +63,8 @@ impl Adversary {
         for hard in sought.hard {
             let findings = judge(hard.points.clone())?;
             let stands = findings.iter().find_map(Stands::of);
-            let stands = stands.map(|stands| stands.by_far(&hard.points).given(hard.lead));
+            let stands =
+                stands.map(|stands| stands.by_far(&hard.points).given(hard.lead, &hard.points));
             found.extend(stands.map(|stands| Found { hard, stands }));
         }
         Ok(Self {
@@ -107,7 +111,8 @@ impl Stands {
             Self::Within(order) if leaves_behind(&beside(&order), FAR_BEHIND) => {
                 Self::Faster(order, Vec::new())
             }
-            Self::Faster(order, _) if is_close(&beside(&order)) => Self::Unclear(order),
+            Self::Faster(order, _) if is_within(&beside(&order), EVEN) => Self::Within(order),
+            Self::Faster(order, _) if is_within(&beside(&order), CLOSE) => Self::Unclear(order),
             stands @ (Self::Faster(..)
             | Self::Within(_)
             | Self::Unclear(_)
@@ -116,10 +121,16 @@ impl Stands {
     }
 
     /// What grows faster than declared leaves the usual inputs behind. Where it does not, the
-    /// measurements contradict each other.
-    fn given(self, lead: Lead) -> Self {
+    /// measurements contradict each other, or only follow no formula: what stays as close to the
+    /// order as to the usual inputs is as they are.
+    fn given(self, lead: Lead, points: &[Point]) -> Self {
         match (self, lead) {
             (Self::Faster(order, _), Lead::Stays) => Self::Unclear(order),
+            (Self::Unclear(order), Lead::Stays)
+                if is_within(&Beside::all(points, &order), CLOSE) =>
+            {
+                Self::Within(order)
+            }
             (stands, Lead::Grows | Lead::Stays) => stands,
         }
     }
@@ -173,12 +184,12 @@ impl Beside {
     }
 }
 
-/// Whether the cost of the largest input is hardly further from an order than that of the smallest.
-/// A factor of log n cannot be told from what an allocator does now and then.
-fn is_close(all: &[Beside]) -> bool {
+/// Whether the cost of the largest input is less than so many times as far from an order as that of the
+/// smallest.
+fn is_within(all: &[Beside], most: f64) -> bool {
     let ends = all.first().zip(all.last());
     ends.is_some_and(|(first, last)| {
-        last.declared > first.declared && last.times() < first.times() * CLOSE
+        last.declared > first.declared && last.times() < first.times() * most
     })
 }
 
@@ -217,7 +228,7 @@ fn leaves_behind(all: &[Beside], least: f64) -> bool {
 mod tests {
     use landaulet_core::{Formula, Point};
 
-    use super::{BEHIND, Beside, FAR_BEHIND, is_close, leaves_behind};
+    use super::{BEHIND, Beside, CLOSE, FAR_BEHIND, Stands, is_within, leaves_behind};
 
     fn beside(order: &str, costs: &[(f64, f64)]) -> Vec<Beside> {
         let point = |&(n, cost): &(f64, f64)| Point::new([("n", n)].into_iter().collect(), cost);
@@ -231,13 +242,28 @@ mod tests {
     }
 
     #[test]
+    fn what_is_no_further_from_the_order_in_the_end_keeps_to_it() {
+        let costs = [(64.0, 32085.0), (128.0, 63873.0), (256.0, 126_117.0)];
+        let point = |(n, cost)| Point::new([("n", n)].into_iter().collect(), cost);
+        let order = "n".parse::<Formula>().unwrap().own_order();
+        let faster = Stands::Faster(order.clone(), Vec::new());
+        assert_eq!(faster.by_far(&costs.map(point)), Stands::Within(order));
+    }
+
+    #[test]
     fn a_logarithm_more_is_too_little_to_tell() {
         let costs = |of: fn(f64) -> f64| [2048.0, 512.0, 1024.0].map(|n| (n, of(n)));
-        assert!(is_close(&beside("n", &costs(|n| 40.0 * n * n.log2()))));
-        assert!(!is_close(&beside("n", &costs(|n| 40.0 * n * n.sqrt()))));
+        assert!(is_within(
+            &beside("n", &costs(|n| 40.0 * n * n.log2())),
+            CLOSE
+        ));
+        assert!(!is_within(
+            &beside("n", &costs(|n| 40.0 * n * n.sqrt())),
+            CLOSE
+        ));
         // Nothing is said of a cost that should not grow at all.
-        assert!(!is_close(&beside("1", &costs(f64::log2))));
-        assert!(!is_close(&beside("m", &costs(|n| n))));
+        assert!(!is_within(&beside("1", &costs(f64::log2)), CLOSE));
+        assert!(!is_within(&beside("m", &costs(|n| n)), CLOSE));
     }
 
     #[test]

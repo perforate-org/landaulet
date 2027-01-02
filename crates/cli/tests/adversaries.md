@@ -79,7 +79,7 @@ The programs are in [`adversaries.rs`](../../rust/examples/adversaries.rs).
 | `overlaps` | yes | O(n²) | right |
 | `insertion_sort` | no | nothing | right |
 | `heap_sort` | no | nothing | right |
-| `sort` | no | not settled | unsettled |
+| `sort` | no | nothing | right |
 | `next_greater` | no | nothing | right |
 | `best_sum` | no | nothing | right |
 
@@ -95,7 +95,7 @@ found now says nothing of others.
 | --- | --- | --- | --- |
 | `queue` | yes | O(n²) | right |
 | `select` | yes | O(n²) | right |
-| `chained` | yes | not settled | unsettled |
+| `chained` | yes | nothing | WRONG |
 | `runs` | yes | O(n²) | right |
 | `bubble_sort` | yes | O(n²) | right |
 | `colder_before` | yes | O(n²) | right |

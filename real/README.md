@@ -72,7 +72,7 @@ a process of its own then.
 | | Slow on some input | Found | Not settled | Nothing said, or not done | Not slow | Nothing | Not settled | False alarm |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | At first | 17 | 2 | 2 | 13 | 22 | 21 | 0 | 1 |
-| Now | 17 | 11 | 4 | 2 | 22 | 13 | 9 | 0 |
+| Now | 17 | 11 | 2 | 4 | 22 | 14 | 8 | 0 |
 
 | Program | Function | At first | Now |
 | --- | --- | --- | --- |
@@ -85,7 +85,7 @@ a process of its own then.
 | | `ends`: `www.` and then `)` | missed | not settled |
 | | `urls`: `<http://s` again and again | missed | found |
 | Redis 6.2.7 | `stringmatchlen` (CVE-2022-36021) | did not end | found |
-| Redis, both | `pqsort`, by an input made for its medians | missed | not settled |
+| Redis, both | `pqsort`, by an input made for its medians | missed | missed |
 | libgit2 0.24 | `p_fnmatch` | did not end | found |
 | klib in htslib 1.18 | `ks_ksmall` | found | found |
 | | `kh_put`, on multiples of 65536 | not settled | found |

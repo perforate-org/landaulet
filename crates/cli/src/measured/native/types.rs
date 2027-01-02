@@ -53,6 +53,8 @@ pub(super) enum Shape {
     Plain(Plain),
     /// Where something is that there is no telling the length of.
     Address,
+    /// Where some of a type are that there is no telling the number of.
+    Block(TypeId),
     /// What it points to is what counts.
     Reference(TypeId),
     /// The same, or nothing where it is 0.
@@ -193,6 +195,7 @@ impl Types {
                 })
             }
             Shape::Address
+            | Shape::Block(_)
             | Shape::Pointer(_)
             | Shape::Sequence { .. }
             | Shape::Span { .. }
@@ -230,7 +233,7 @@ impl Types {
         match &it.shape {
             Shape::Plain(_) | Shape::Unreadable if it.size == 0 => {}
             Shape::Plain(plain) => push(0, it.size, plain.kind()),
-            Shape::Address | Shape::Reference(_) | Shape::Pointer(_) => {
+            Shape::Address | Shape::Block(_) | Shape::Reference(_) | Shape::Pointer(_) => {
                 push(0, it.size, Kind::Integer);
             }
             // With its capacity it has three.

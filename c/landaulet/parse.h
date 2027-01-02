@@ -3,7 +3,7 @@
 #ifndef LANDAULET_PARSE_H
 #define LANDAULET_PARSE_H
 
-#include "protocol.h"
+#include "input.h"
 
 #include <ctype.h>
 
@@ -21,6 +21,9 @@ typedef struct {
     uint32_t rounds;
     landaulet_sizes sizes;
     char *owned_names[LANDAULET_MAX_SIZES];
+    /* What to put into the input, and the text that it was read from. */
+    landaulet_patches with;
+    char *owned_with;
 } landaulet_request;
 
 static inline char *landaulet_strdup_n(const char *src, size_t n) {
@@ -43,6 +46,8 @@ static inline void landaulet_tokens_free(landaulet_tokens *toks) {
 
 static inline void landaulet_request_free(landaulet_request *req) {
     free(req->name);
+    free(req->with.items);
+    free(req->owned_with);
     for (size_t i = 0; i < req->sizes.len; ++i) {
         free(req->owned_names[i]);
     }
@@ -74,6 +79,11 @@ static inline landaulet_request landaulet_parse_request(const char *const *args,
     req.which = landaulet_parse_case(args[1]);
     req.part = landaulet_parse_part(args[2]);
     req.rounds = (uint32_t)strtoul(args[3], NULL, 10);
+    if (count >= 6 && strcmp(args[count - 2], "with") == 0) {
+        req.owned_with = landaulet_strdup_n(args[count - 1], strlen(args[count - 1]));
+        req.with = landaulet_read_patches(req.owned_with);
+        count -= 2;
+    }
     for (size_t i = 4; i < count && req.sizes.len < LANDAULET_MAX_SIZES; ++i) {
         const char *eq = strchr(args[i], '=');
         if (!eq || eq == args[i] || eq[1] == '\0') {
@@ -94,6 +104,15 @@ static inline const char *landaulet_skip_ws(const char *p) {
     return p;
 }
 
+static inline char landaulet_unescaped(char esc) {
+    switch (esc) {
+        case 'n': return '\n';
+        case 'r': return '\r';
+        case 't': return '\t';
+        default: return esc;
+    }
+}
+
 static inline char *landaulet_parse_json_str(const char **cursor) {
     const char *p = *cursor;
     if (*p != '"') {
@@ -110,6 +129,11 @@ static inline char *landaulet_parse_json_str(const char **cursor) {
         exit(1);
     }
     char *out = landaulet_strdup_n(start, (size_t)(p - start));
+    char *to = out;
+    for (const char *from = start; from < p; ++from) {
+        *to++ = *from == '\\' ? landaulet_unescaped(*++from) : *from;
+    }
+    *to = '\0';
     *cursor = p + 1;
     return out;
 }
@@ -130,6 +154,21 @@ static inline landaulet_tokens landaulet_parse_batch_line(const char *line) {
         }
     }
     return toks;
+}
+
+/* Reads a whole line into a text that grows with it. False at the end. */
+static inline bool landaulet_read_line(FILE *in, char **line, size_t *cap) {
+    size_t len = 0;
+    do {
+        if (*cap - len < 2) {
+            *line = (char *)landaulet_grow(*line, cap, 1);
+        }
+        if (fgets(*line + len, (int)(*cap - len), in) == NULL) {
+            return len > 0;
+        }
+        len += strlen(*line + len);
+    } while ((*line)[len - 1] != '\n');
+    return true;
 }
 
 #endif /* LANDAULET_PARSE_H */

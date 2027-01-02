@@ -8,6 +8,7 @@
 #ifndef LANDAULET_H
 #define LANDAULET_H
 
+#include "landaulet/input.h"
 #include "landaulet/metrics.h"
 #include "landaulet/parse.h"
 #include "landaulet/protocol.h"
@@ -46,12 +47,12 @@ typedef struct {
     landaulet_points worst_points;
     const char *row_size;
     uint32_t row_calls;
-    void *(*build)(const landaulet_sizes *sizes);
-    void *(*worst_build)(const landaulet_sizes *sizes);
+    landaulet_build_fn *build;
+    landaulet_build_fn *worst_build;
     void *(*empty)(void);
-    void (*fresh)(void *state);
-    void (*work)(void *state);
-    void (*drop)(void *state);
+    landaulet_state_fn *fresh;
+    landaulet_state_fn *work;
+    landaulet_state_fn *drop;
 } landaulet_bench;
 
 typedef struct {
@@ -115,7 +116,8 @@ static inline void landaulet_suite_describe(const landaulet_suite *suite, FILE *
         }
         landaulet_write_bench(out, &suite->items[i]);
     }
-    fputs("],\"batch_marker\":\"*landaulet_batch_boundary*\",\"counter\":\"driver\"}\n", out);
+    fputs("],\"batch_marker\":\"*landaulet_batch_boundary*\",\"input_marker\":\"landaulet_input\","
+          "\"counter\":\"driver\"}\n", out);
 }
 
 static inline const landaulet_bench *landaulet_suite_find(const landaulet_suite *suite,
@@ -139,18 +141,34 @@ static inline void *landaulet_make_state(const landaulet_bench *b, const landaul
     return b->build(&req->sizes);
 }
 
+/* Shows the state to landaulet once it is ready, and puts into it what the run asks for. */
+static inline void landaulet_make_ready(const landaulet_bench *b,
+                                        void *state,
+                                        const landaulet_patches *with) {
+    if (b->fresh != NULL) {
+        b->fresh(state);
+    }
+    landaulet_input(state, b->work, b->fresh, b->build, b->drop);
+    if (with->is_given) {
+        landaulet_put(state, with);
+        /* As it is now: from here on nothing but the function is at work. */
+        landaulet_input(state, b->work, b->fresh, b->build, b->drop);
+    }
+}
+
 static inline void landaulet_run_request(const landaulet_suite *suite,
                                          const landaulet_request *req,
                                          bool marked) {
     const landaulet_bench *b = landaulet_suite_find(suite, req->name);
     void *state = landaulet_make_state(b, req);
+    if (marked && req->with.is_given) {
+        landaulet_tidy_up();
+    }
     if (marked) {
         landaulet_batch_boundary();
     }
     for (uint32_t i = 0; i < req->rounds; ++i) {
-        if (b->fresh != NULL) {
-            b->fresh(state);
-        }
+        landaulet_make_ready(b, state, &req->with);
         if (landaulet_is_counting()) {
             landaulet_forget_states();
             landaulet_forget_nodes();
@@ -167,32 +185,49 @@ static inline void landaulet_run_request(const landaulet_suite *suite,
     }
 }
 
+static inline landaulet_request landaulet_parse_batch_run(const landaulet_tokens *toks) {
+    if (toks->len == 0 || strcmp(toks->items[0], "run") != 0) {
+        fprintf(stderr, "landaulet: batch line must start with \"run\"\n");
+        exit(1);
+    }
+    return landaulet_parse_request((const char *const *)&toks->items[1], toks->len - 1);
+}
+
+typedef struct {
+    landaulet_tokens toks;
+    landaulet_request req;
+} landaulet_planned;
+
 static inline void landaulet_run_batch(const landaulet_suite *suite, FILE *in) {
     size_t len = 0;
-    size_t cap = 16;
-    landaulet_request *reqs = (landaulet_request *)malloc(cap * sizeof(landaulet_request));
-    char line[4096];
-    while (fgets(line, (int)sizeof(line), in) != NULL) {
+    size_t cap = 0;
+    landaulet_planned *plan = NULL;
+    char *line = NULL;
+    size_t line_cap = 0;
+    while (landaulet_read_line(in, &line, &line_cap)) {
         if (*landaulet_skip_ws(line) == '\0') {
             continue;
         }
-        landaulet_tokens toks = landaulet_parse_batch_line(line);
-        if (toks.len == 0 || strcmp(toks.items[0], "run") != 0) {
-            fprintf(stderr, "landaulet: batch line must start with \"run\"\n");
-            exit(1);
-        }
         if (len == cap) {
-            cap *= 2;
-            reqs = (landaulet_request *)realloc(reqs, cap * sizeof(landaulet_request));
+            plan = (landaulet_planned *)landaulet_grow(plan, &cap, sizeof(landaulet_planned));
         }
-        reqs[len++] = landaulet_parse_request((const char *const *)&toks.items[1], toks.len - 1);
-        landaulet_tokens_free(&toks);
+        plan[len].toks = landaulet_parse_batch_line(line);
+        plan[len].req = landaulet_parse_batch_run(&plan[len].toks);
+        ++len;
     }
     for (size_t i = 0; i < len; ++i) {
-        landaulet_run_request(suite, &reqs[i], true);
-        landaulet_request_free(&reqs[i]);
+        /* In one place, as it is read during the run too. */
+        landaulet_request req = plan[i].req;
+        landaulet_run_request(suite, &req, true);
     }
-    free(reqs);
+    /* All that was read is kept until the end. Small gaps in memory would be filled in turn, so that
+     * the same input lay elsewhere each time. */
+    for (size_t i = 0; i < len; ++i) {
+        landaulet_request_free(&plan[i].req);
+        landaulet_tokens_free(&plan[i].toks);
+    }
+    free(plan);
+    free(line);
 }
 
 static inline void landaulet_count_request(const landaulet_suite *suite,

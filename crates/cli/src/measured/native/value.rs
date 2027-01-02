@@ -91,7 +91,7 @@ impl<'a> Contents<'a> {
                 self.elements = self.elements.saturating_add(1);
                 self.held.extend(part(bytes, 0, it.size)?);
             }
-            Shape::Address => {
+            Shape::Address | Shape::Block(_) => {
                 self.seen = Seen::Partly;
                 self.held.extend(part(bytes, 0, it.size)?);
             }

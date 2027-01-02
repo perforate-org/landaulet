@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "landaulet/input.hpp"
+#include "landaulet/lines.hpp"
 #include "landaulet/metrics.hpp"
 #include "landaulet/protocol.hpp"
 #include "landaulet/search.hpp"
@@ -64,6 +66,16 @@ struct RowSpec {
     std::uint32_t calls;
 };
 
+/// One run of a function.
+struct Request {
+    std::string name;
+    Case c;
+    Part p;
+    std::uint32_t rounds;
+    Sizes sizes;
+    detail::With with;
+};
+
 /// Type-erased benchmark entry held by `Suite`.
 class Entry {
 public:
@@ -74,8 +86,8 @@ public:
         virtual const Points& worst_points() const = 0;
         virtual std::uint32_t rounds() const = 0;
         virtual const std::optional<RowSpec>& row() const = 0;
-        virtual void run(Case c, Part p, std::uint32_t rounds, const Sizes& sizes) const = 0;
-        virtual void run_marked(Case c, Part p, std::uint32_t rounds, const Sizes& sizes) const = 0;
+        virtual void run(const Request& req) const = 0;
+        virtual void run_marked(const Request& req) const = 0;
     };
 
     explicit Entry(std::unique_ptr<Runner> runner) : runner_(std::move(runner)) {}
@@ -146,33 +158,40 @@ private:
 
         /// `Counting` is known beforehand, so that forgetting states costs nothing under Valgrind.
         template <bool Counting>
-        void loop(Part p, std::uint32_t rounds, S& state) const {
+        void loop(const Request& req, S& state) const {
+            // In one place, as they are read during the run too.
+            const auto rounds = req.rounds;
+            const auto part = req.p;
             for (std::uint32_t i = 0; i < rounds; ++i) {
                 if (bench_.fresh_) {
                     bench_.fresh_(state);
                 }
+                detail::put(state, req.with);
                 if constexpr (Counting) {
                     detail::forget_states();
                 }
-                if (p == Part::Work) {
+                if (part == Part::Work) {
                     work_(state);
                 }
             }
         }
 
-        void run(Case c, Part p, std::uint32_t rounds, const Sizes& sizes) const override {
-            S state = make_state(c, sizes);
+        void run(const Request& req) const override {
+            S state = make_state(req.c, req.sizes);
             if (is_counting()) {
-                loop<true>(p, rounds, state);
+                loop<true>(req, state);
             } else {
-                loop<false>(p, rounds, state);
+                loop<false>(req, state);
             }
         }
 
-        void run_marked(Case c, Part p, std::uint32_t rounds, const Sizes& sizes) const override {
-            S state = make_state(c, sizes);
+        void run_marked(const Request& req) const override {
+            S state = make_state(req.c, req.sizes);
+            if (req.with) {
+                detail::tidy_up();
+            }
             landaulet_batch_boundary();
-            loop<false>(p, rounds, state);
+            loop<false>(req, state);
             landaulet_batch_boundary();
         }
     };
@@ -204,7 +223,8 @@ public:
             first = false;
             write_entry(out, entry.runner());
         }
-        out << "],\"batch_marker\":\"*landaulet_batch_boundary*\",\"counter\":\"driver\"}\n";
+        out << "],\"batch_marker\":\"*landaulet_batch_boundary*\",\"input_marker\":\"landaulet_input\","
+               "\"counter\":\"driver\"}\n";
     }
 
     void answer(const std::vector<std::string>& args, std::ostream& out, std::istream& in) const {
@@ -236,7 +256,9 @@ public:
             args.emplace_back(argv[i]);
         }
         try {
-            answer(args, std::cout, std::cin);
+            detail::LinesOfInput lines;
+            std::istream in(&lines);
+            answer(args, std::cout, in);
             return 0;
         } catch (const std::exception& ex) {
             std::cerr << "landaulet: " << ex.what() << '\n';
@@ -245,14 +267,6 @@ public:
     }
 
 private:
-    struct RunRequest {
-        std::string name;
-        Case c;
-        Part p;
-        std::uint32_t rounds;
-        Sizes sizes;
-    };
-
     static void write_entry(std::ostream& out, const Entry::Runner& r) {
         out << "{\"name\":";
         detail::write_json_string(out, r.declared().name);
@@ -276,16 +290,18 @@ private:
         out << '}';
     }
 
-    static RunRequest parse_run_args(const std::vector<std::string>& args, std::size_t offset) {
+    static Request parse_run_args(const std::vector<std::string>& args, std::size_t offset) {
         if (args.size() < offset + 4) {
             throw std::runtime_error("run requires: <function> <case> <part> <rounds> [sizes...]");
         }
-        return RunRequest{
+        const bool is_with = args.size() >= offset + 6 && args[args.size() - 2] == "with";
+        return Request{
             args[offset],
             detail::parse_case(args[offset + 1]),
             detail::parse_part(args[offset + 2]),
             static_cast<std::uint32_t>(std::stoul(args[offset + 3])),
-            detail::parse_sizes(args, offset + 4),
+            detail::parse_sizes(args, offset + 4, args.size() - (is_with ? 2 : 0)),
+            is_with ? detail::With(detail::PatchReader(args.back()).read()) : std::nullopt,
         };
     }
 
@@ -298,16 +314,16 @@ private:
         throw std::runtime_error("unknown function: " + name);
     }
 
-    void run_one(const RunRequest& req, bool marked) const {
+    void run_one(const Request& req, bool marked) const {
         const auto& runner = find(req.name);
         if (marked) {
-            runner.run_marked(req.c, req.p, req.rounds, req.sizes);
+            runner.run_marked(req);
         } else {
-            runner.run(req.c, req.p, req.rounds, req.sizes);
+            runner.run(req);
         }
     }
 
-    void count_one(const RunRequest& req, std::ostream& out) const {
+    void count_one(const Request& req, std::ostream& out) const {
         detail::MetricScope scope;
         run_one(req, false);
         auto& metrics = scope.metrics();
@@ -321,11 +337,15 @@ private:
     }
 
     void run_batch(std::istream& in) const {
-        std::vector<RunRequest> requests;
+        // All that was read is kept until the end. Small gaps in memory would be filled in turn, so
+        // that the same input lay elsewhere each time.
+        std::vector<std::vector<std::string>> read;
+        std::vector<Request> requests;
         std::string line;
         while (std::getline(in, line)) {
             if (line.empty()) continue;
-            const auto tokens = detail::parse_json_string_array(line);
+            read.push_back(detail::parse_json_string_array(line));
+            const auto& tokens = read.back();
             if (tokens.empty() || tokens[0] != "run") {
                 throw std::runtime_error("batch line must start with \"run\"");
             }

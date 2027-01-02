@@ -1,5 +1,7 @@
 //! Finding the way through a program's debug information.
 
+mod members;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
@@ -194,6 +196,28 @@ impl<'a> Entries<'a> {
         children
     }
 
+    /// The variables in a function and its parameters, those of what was put in place there included.
+    pub(super) fn variables(&self, at: At) -> Vec<At> {
+        let mut found = Vec::new();
+        let unit = self.units.get(at.0);
+        let Some(mut entries) = unit.and_then(|unit| unit.entries_at_offset(at.1).ok()) else {
+            return found;
+        };
+        let own = entries.next_dfs().ok().flatten().map(Entry::depth);
+        while let (Some(own), Ok(Some(entry))) = (own, entries.next_dfs()) {
+            if entry.depth() <= own {
+                break;
+            }
+            if matches!(
+                entry.tag(),
+                dw::DW_TAG_variable | dw::DW_TAG_formal_parameter
+            ) {
+                found.push((at.0, entry.offset()));
+            }
+        }
+        found
+    }
+
     /// Whether a parameter is one of Go's results.
     pub(super) fn is_result(&self, at: At) -> bool {
         let entry = self.entry(at);
@@ -254,11 +278,13 @@ impl<'a> Entries<'a> {
             | dw::DW_LANG_C99
             | dw::DW_LANG_C11
             | dw::DW_LANG_C17
+            | dw::DW_LANG_C23
             | dw::DW_LANG_C_plus_plus
             | dw::DW_LANG_C_plus_plus_11
             | dw::DW_LANG_C_plus_plus_14
             | dw::DW_LANG_C_plus_plus_17
-            | dw::DW_LANG_C_plus_plus_20 => Some(Language::C),
+            | dw::DW_LANG_C_plus_plus_20
+            | dw::DW_LANG_C_plus_plus_23 => Some(Language::C),
             _ => None,
         }
     }
@@ -283,57 +309,6 @@ impl<'a> Entries<'a> {
             }
         }
         None
-    }
-
-    pub(super) fn members(&self, at: At) -> Vec<Member<'a>> {
-        let children = self.children(at);
-        let children = children
-            .iter()
-            .filter(|entry| matches!(entry.tag(), dw::DW_TAG_member | dw::DW_TAG_inheritance));
-        // Without a place it belongs to the type and not to each value.
-        children
-            .filter_map(|entry| {
-                Some(Member {
-                    name: self.text(at.0, entry, dw::DW_AT_name).unwrap_or_default(),
-                    of: self.named(at.0, entry, dw::DW_AT_type)?,
-                    at: number(entry, dw::DW_AT_data_member_location)?,
-                })
-            })
-            .collect()
-    }
-
-    /// How far from its start a value has a member of the name, itself or in what it is made of.
-    pub(super) fn find(&self, at: At, name: &str) -> Option<Member<'a>> {
-        self.find_within(at, name, 8)
-    }
-
-    fn find_within(&self, at: At, name: &str, depth: u32) -> Option<Member<'a>> {
-        let depth = depth.checked_sub(1)?;
-        let mut members = self.members(at);
-        for part in self.children(at) {
-            if part.tag() == dw::DW_TAG_variant_part {
-                for variant in self.children((at.0, part.offset())) {
-                    members.extend(self.members((at.0, variant.offset())));
-                }
-            }
-        }
-        if let Some(found) = members.iter().position(|member| member.name == name) {
-            return Some(members.swap_remove(found));
-        }
-        members.iter().find_map(|member| {
-            let found = self.find_within(member.of, name, depth)?;
-            let at = member.at.checked_add(found.at)?;
-            Some(Member { at, ..found })
-        })
-    }
-
-    /// What a type is given: the `T` of `Vec<T>`.
-    pub(super) fn given(&self, at: At, name: &str) -> Option<At> {
-        self.children(at).iter().find_map(|entry| {
-            let is_it = entry.tag() == dw::DW_TAG_template_type_parameter
-                && self.text(at.0, entry, dw::DW_AT_name) == Some(name);
-            is_it.then(|| self.named(at.0, entry, dw::DW_AT_type))?
-        })
     }
 }
 

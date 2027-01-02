@@ -50,6 +50,7 @@ void test_describe_run_and_batch() {
     assert(json.find("\"cost\":\"n\"") != std::string::npos);
     assert(json.find("\"K\":8") != std::string::npos);
     assert(json.find("\"batch_marker\":\"*landaulet_batch_boundary*\"") != std::string::npos);
+    assert(json.find("\"input_marker\":\"landaulet_input\"") != std::string::npos);
     assert(json.find("\"counter\":\"driver\"") != std::string::npos);
 
     suite.answer({"run", "demo", "average", "fresh", "3", "n=8"}, out, empty_in);
@@ -156,7 +157,34 @@ void test_nodes_on_the_way_to_a_result_are_live() {
 
 }  // namespace
 
+void test_other_bytes_are_put_into_the_input() {
+    using Shorts = std::vector<std::uint16_t>;
+    std::uint64_t seen = 0;
+    landaulet::Suite suite;
+    suite.with(landaulet::Bench<Shorts>(
+                   landaulet::Declared("see", "n"), landaulet::Points::doubling("n", 3, 3),
+                   [](const landaulet::Sizes& s) { return Shorts(s.count("n")); })
+                   .run([&seen](const Shorts& values) {
+                       for (const auto value : values) {
+                           seen = seen * 10 + value;
+                       }
+                   }));
+    std::ostringstream out;
+    std::istringstream in;
+    suite.answer({"run", "see", "average", "work", "1", "n=3", "with",
+                  "[[[0,0],\"01000200\"],[[0,4],\"0300\"]]"},
+                 out, in);
+    assert(seen == 123);
+
+    const std::string head = R"(["run","see","average","work","1","n=3","with",)";
+    std::istringstream batch_in(head + R"("[]"])" + "\n" + head + R"("[[[0,2],\"0400\"]]"])" + "\n");
+    seen = 7;
+    suite.answer({"batch"}, out, batch_in);
+    assert(seen == 7000040);
+}
+
 int main() {
+    test_other_bytes_are_put_into_the_input();
     test_nodes_on_the_way_to_a_result_are_live();
     test_states_are_counted_for_each_call_by_itself();
     test_a_result_looked_up_is_not_solved_again();

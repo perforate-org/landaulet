@@ -1,14 +1,18 @@
 //! How often the search for dearer inputs finds one where there is one: over the programs named
-//! `adversaries` and `adversaries_more` in the examples of Python and Rust, which say what is known of
-//! each. What comes out is in `adversaries.md`.
+//! `adversaries` and `adversaries_more` in the examples of Python, Rust, C and C++, which say what is
+//! known of each. What comes out is in `adversaries.md`.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at the first surprise")]
+
+#[path = "shared/built.rs"]
+mod built;
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::thread;
 
+use built::Compiler;
 use serde_json::Value;
 
 /// How many functions to search at once.
@@ -19,6 +23,7 @@ const AT_ONCE: usize = 3;
 enum Language {
     Python,
     Rust,
+    Compiled(Compiler),
 }
 
 impl Language {
@@ -26,6 +31,7 @@ impl Language {
         let path = match self {
             Self::Python => format!("../../python/examples/{example}.py"),
             Self::Rust => format!("../rust/examples/{example}.rs"),
+            Self::Compiled(compiler) => compiler.source(example),
         };
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
         std::fs::read_to_string(path).unwrap()
@@ -50,6 +56,20 @@ impl Language {
                 });
                 calls.collect()
             }
+            Self::Compiled(_) => {
+                let lines = source.lines().filter_map(|line| {
+                    let is = |known: &str| line.trim_start().contains(known);
+                    let known = if is("beaten(") {
+                        Known::Beaten
+                    } else if is("holds(") {
+                        Known::Holds
+                    } else {
+                        return None;
+                    };
+                    Some((known, line.split('"').nth(1)?.to_owned()))
+                });
+                lines.collect()
+            }
         }
     }
 
@@ -71,6 +91,12 @@ impl Language {
                 .args(args)
                 // One after the other in a run of Valgrind, which is far faster.
                 .args(["--batch", "--example", example, "--package", "landaulet"])
+                .output()
+                .unwrap(),
+            Self::Compiled(compiler) => search()
+                .args(args)
+                .args(["--batch", "--"])
+                .arg(compiler.built(example))
                 .output()
                 .unwrap(),
         }
@@ -154,6 +180,9 @@ fn found(
 
 fn table(language: Language, example: &str) -> String {
     let known = language.all(example);
+    if let Language::Compiled(compiler) = language {
+        compiler.build(example);
+    }
     let mut rows = String::new();
     for some in known.chunks(AT_ONCE) {
         let results: Vec<_> = thread::scope(|scope| {
@@ -205,6 +234,30 @@ fn what_it_was_made_for_in_rust() {
 #[test]
 fn what_it_was_not_made_for_in_rust() {
     check(Language::Rust, "adversaries_more");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn what_it_was_made_for_in_c() {
+    check(Language::Compiled(Compiler::C), "adversaries");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn what_it_was_not_made_for_in_c() {
+    check(Language::Compiled(Compiler::C), "adversaries_more");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn what_it_was_made_for_in_cpp() {
+    check(Language::Compiled(Compiler::Cpp), "adversaries");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn what_it_was_not_made_for_in_cpp() {
+    check(Language::Compiled(Compiler::Cpp), "adversaries_more");
 }
 
 #[test]

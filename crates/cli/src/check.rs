@@ -211,7 +211,7 @@ fn adversary(
         };
         known.find(declaration, &worst, None)
     };
-    sought.map(|it| Adversary::of(it, judge)).transpose()
+    Adversary::of(sought, judge).map(Some)
 }
 
 /// Extra metrics requested on the CLI or declared by any measured function, and those of the

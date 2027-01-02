@@ -556,21 +556,31 @@ three_way_quicksort_by_the_median
   have to lie on a circle. [How often it is right](crates/cli/tests/adversaries.md).
 - `--format json` has the whole example. A driver in Python can be run on it: `run ... with '{"xs": ...}'`.
 
-It works with drivers in Python 3.12 or later and in Rust. The others do not say where their inputs are yet.
+It works with drivers in Python 3.12 or later, Rust, C and C++. The others do not say where their inputs are
+yet.
 
-In Rust the sequences are found in memory, in what `Bench` readies, with the help of the debug
-information, so this takes Linux on x86-64 and `cargo landaulet`, or `debug = true` in the profile. They go by
-their places there: `input.0.points` is the field `points` in the first part of the tuple.
+In Rust, C and C++ the sequences are found in memory, in what the driver readies, with the help of the debug
+information, so this takes Linux on x86-64 and `cargo landaulet`, `debug = true` in the profile, or `-g`. They
+go by their places there: `input.0.points` is the field `points` in the first part of the tuple.
 
 - Vectors, slices, arrays, strings and `VecDeque`s are changed, also within structs, but not hash tables,
-  trees and enums. A sequence of structs is rearranged as a whole, and each number in them as a sequence of its
-  own, `input.cost`: the invariants of a type are not known, so a value that its functions would never make may
+  trees and enums. In C++ these are `std::vector`, `std::array`, `std::string`, and what a pointer leads to. A
+  sequence of structs is rearranged as a whole, and each number in them as a sequence of its own,
+  `input.cost`: the invariants of a type are not known, so a value that its functions would never make may
   come up.
 - An input is left out if the function panics on it or keeps the processor busy for more than 0.1 s.
+- <a id="pointers-in-c"></a>In C nothing says what a `void *` is, nor how much there is where a pointer leads.
+  landaulet finds out what the state is by the variables that `work`, `fresh`, `drop` and `build` keep it in,
+  as in `heap *of = state;`. How many there are it finds out by how much `malloc` of glibc lent there, by the
+  numbers in the same struct and the sizes of the input, and for a `char *` by the zero at its end. A pointer
+  to what `malloc` did not give out, as to a static array or into the middle of another, is taken to lead to
+  one thing or none. Where nothing is seen that could be changed, landaulet says so.
 
 To try: `landaulet measure --search --backend driver -- python3 python/examples/adversaries.py`
 ([source](python/examples/adversaries.py)), which counts steps of Python, as above, and
 `cargo landaulet measure --search --example adversaries` ([source](crates/rust/examples/adversaries.rs)).
+There are some in [C](c/examples/adversaries.c) and [C++](cpp/examples/adversaries.cpp) too, which say how to
+build them.
 
 ### Giving a secret away
 
@@ -598,7 +608,8 @@ power
   check fails.
 - `constant_time` takes the name of a parameter, or of a place in what `Bench` readies: `input.1` is the second
   part of a tuple, and `key` the field of that name in any struct. Say it once for each secret. The function has
-  to be one that the compiler does not put into its callers, as with `#[inline(never)]`.
+  to be one that the compiler does not put into its callers, as with `#[inline(never)]`, or
+  `__attribute__((noinline))` in C and C++.
 - How long an input is counts as known to all, and only its contents are changed. A secret on which the function
   panics or takes more than 0.1 s is left out.
 - The result is part of what it does: a function that builds an error only if the key is wrong goes another way
@@ -610,11 +621,14 @@ power
   another compiler may make a branch where this one made none.
 - [How often it is right](crates/cli/tests/secrets.md).
 
-It works with drivers in Rust, on x86-64 Linux, with `cargo landaulet` or `debug = true` in the profile.
-Elsewhere it says that it was not checked.
+It works with drivers in Rust, C and C++, on x86-64 Linux, with `cargo landaulet`, `debug = true` in the
+profile, or `-g`. Elsewhere it says that it was not checked. In C and C++ the declaration is the text that the
+driver has anyway: `.cost = "n, constant_time: key"`. What a pointer in C leads to is found out
+[as above](#pointers-in-c).
 
 To try: `cargo landaulet measure --package landaulet-cli --example secrets`
-([source](crates/cli/examples/secrets.rs)).
+([source](crates/cli/examples/secrets.rs)). There are some in [C](c/examples/secrets.c) and
+[C++](cpp/examples/secrets.cpp) too.
 
 ## Checking for changes
 

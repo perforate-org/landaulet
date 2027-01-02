@@ -2,7 +2,7 @@
 
 use landaulet_protocol::Patch;
 
-use super::{Finder, Place, Plain, Sequence, Shape, TypeId, named};
+use super::{Finder, Place, Plain, Sequence, Shape, TypeId};
 
 /// Which numbers may be put into a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +20,7 @@ const PIECES: usize = 16;
 pub(super) fn halves(name: &str, from: u64) -> [(String, u64, Plain, u64); 2] {
     [("low", 0), ("high", 8)].map(|(half, by)| {
         let from = from.saturating_add(by);
-        (named(name, half), from, Plain::Unsigned, 8)
+        (format!("{name}.{half}"), from, Plain::Unsigned, 8)
     })
 }
 
@@ -49,7 +49,7 @@ impl Finder<'_> {
                 break;
             }
             let from = at.checked_mul(self.types.size(of))?;
-            _ = self.within(&named(name, &at.to_string()), of, &place.on(from)?, deep);
+            _ = self.within(&format!("{name}.{at}"), of, &place.on(from)?, deep);
         }
         Some(())
     }
@@ -75,7 +75,9 @@ impl Sequence {
             Plain::Truth => Domain::All(0, 1),
             // All of ASCII is text, wherever it stands.
             Plain::Letter if self.elements.iter().all(|it| it.bytes.is_ascii()) => {
-                Domain::All(0, 127)
+                // In C a zero ends it, and what was behind that is no longer looked at.
+                let has_end = self.elements.iter().any(|it| it.bytes == [0]);
+                Domain::All(i128::from(!has_end), 127)
             }
             Plain::Float | Plain::Letter | Plain::Choice => Domain::Held,
         };
@@ -102,6 +104,15 @@ impl Sequence {
     /// Whether it is the same as another: where that lies, or if it lies elsewhere, a copy.
     pub(crate) fn lies_with(&self, other: &Self) -> bool {
         self.at == other.at && self.elements.len() == other.elements.len()
+    }
+
+    /// Whether both start at the same place, however far they go.
+    pub(crate) fn starts_with(&self, other: &Self) -> bool {
+        self.at == other.at
+    }
+
+    pub(crate) fn starts_at(&self, at: u64) -> bool {
+        self.at == at
     }
 
     pub(crate) fn is_copy_of(&self, other: &Self) -> bool {

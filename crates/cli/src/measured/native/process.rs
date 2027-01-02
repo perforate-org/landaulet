@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
+use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -133,6 +134,16 @@ impl Process {
     pub(super) fn word(&self, at: u64) -> Option<u64> {
         let bytes = self.read(at, 8)?;
         Some(u64::from_le_bytes(bytes.try_into().ok()?))
+    }
+
+    /// Where the first part of its memory lies that has such a name.
+    pub(super) fn mapped(&self, is_named: impl Fn(&str) -> bool) -> Option<Range<u64>> {
+        let parts = std::fs::read_to_string(format!("/proc/{}/maps", self.pid)).ok()?;
+        let is_it = |line: &&str| line.split_whitespace().nth(5).is_some_and(&is_named);
+        let (start, end) = parts.lines().find(is_it)?.split_once('-')?;
+        let end = end.split(' ').next()?;
+        let number = |digits| u64::from_str_radix(digits, 16).ok();
+        Some(number(start)?..number(end)?)
     }
 
     pub(super) fn registers(&self) -> Option<Registers> {

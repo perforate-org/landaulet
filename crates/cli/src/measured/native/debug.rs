@@ -4,6 +4,7 @@ mod entries;
 mod layout;
 mod library;
 mod lines;
+mod taken;
 
 use std::collections::BTreeSet;
 
@@ -15,6 +16,7 @@ use entries::{At, Bytes, Entries, Sections};
 use layout::Layouts;
 pub(super) use lines::lines;
 pub(crate) use lines::{By, Line};
+pub(super) use taken::{Holds, Taken, taken};
 
 /// Where a part of a value is when a function starts.
 #[derive(Clone, Debug)]

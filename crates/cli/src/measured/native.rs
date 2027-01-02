@@ -6,6 +6,8 @@
 mod changes;
 mod code;
 mod debug;
+mod heap;
+mod input;
 mod process;
 mod registers;
 mod result;
@@ -17,6 +19,7 @@ mod value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
+use landaulet_core::Sizes;
 use object::{Object, ObjectSegment, ObjectSymbol};
 use sha2::{Digest, Sha256};
 
@@ -29,10 +32,14 @@ pub(crate) use process::start_of;
 use process::{Event, Process};
 use registers::{R14, RDI, Registers};
 use result::returned;
+use sequences::Sought;
 pub(crate) use sequences::{Domain, Sequence};
-use sequences::{Finder, Sought};
-use types::{Shape, TypeId, Types};
+use types::{TypeId, Types};
 use value::{Contents, Held, Seen};
+
+/// What it takes to read the inputs of a driver from its memory.
+pub(crate) const SHOWS: &str = "Linux on x86-64, and a driver in Rust, C or C++ with its debug \
+    information: `debug = true` in the profile, or `-g`";
 
 /// A number that is far too large for a size counts as endless.
 fn size(number: u64) -> f64 {
@@ -58,18 +65,6 @@ pub(crate) struct Shown<'a> {
     program: &'a Program,
     /// The functions given the address of one, each for a type of its own.
     told: Told,
-}
-
-/// Where an input lies, and what it is.
-struct Input {
-    of: TypeId,
-    at: u64,
-}
-
-impl Input {
-    fn find(&self, types: &Types, process: &Process, sought: Sought) -> Vec<Sequence> {
-        Finder::all(types, process, sought, self.of, self.at)
-    }
 }
 
 /// Those of its functions to look at.
@@ -241,10 +236,13 @@ impl Program {
 }
 
 impl Shown<'_> {
-    /// The sequences in the first input of a run. None if there is no telling.
-    pub(crate) fn sequences(&self, run: &[String]) -> Option<Vec<Sequence>> {
-        let (process, input) = self.stopped(run, "")?;
-        Some(input.find(&self.told.types, &process, Sought::Sequences))
+    /// The sequences in the first input of a run, given the sizes that it is made of. None if there is
+    /// no telling.
+    pub(crate) fn sequences(&self, run: &[String], sizes: &Sizes) -> Option<Vec<Sequence>> {
+        let (process, registers) = self.stopped(run, "")?;
+        let sizes = counts(sizes);
+        let input = self.input(&process, &registers, &sizes)?;
+        Some(input.find(&process, Sought::Sequences))
     }
 
     /// What is told of the functions with the symbols.
@@ -252,8 +250,8 @@ impl Shown<'_> {
         self.program.functions(symbols).map(|(told, _)| told)
     }
 
-    /// A run that stands where it shows its first input, and where that is.
-    fn stopped(&self, run: &[String], read: &str) -> Option<(Process, Input)> {
+    /// A run that stands where it shows its first input.
+    fn stopped(&self, run: &[String], read: &str) -> Option<(Process, Registers)> {
         let mut process = self.program.start(run, read)?;
         for function in &self.told.functions {
             process.stop_at_own(function.start)?;
@@ -261,18 +259,22 @@ impl Shown<'_> {
         let Event::At(address) = process.go_on()? else {
             return None;
         };
-        let own = process.own(address);
-        let functions = &mut self.told.functions.iter();
-        let [parameter] = functions.find(|it| it.start == own)?.parameters.as_slice() else {
-            return None;
-        };
-        let Shape::Reference(of) = self.told.types.get(parameter.of)?.shape else {
-            return None;
-        };
-        let at = process.registers()?.get(RDI)?;
+        let registers = process.registers()?;
         process.pass(address)?;
-        Some((process, Input { of, at }))
+        Some((process, registers))
     }
+}
+
+/// The sizes that may say how many there are of something.
+fn counts(sizes: &Sizes) -> Vec<u64> {
+    let whole = sizes
+        .iter()
+        .map(|(_, size)| size)
+        .filter(|size| size.fract() == 0.0);
+    // A whole number has no point.
+    whole
+        .filter_map(|size| size.to_string().parse().ok())
+        .collect()
 }
 
 impl Watched<'_> {

@@ -4,7 +4,7 @@ config_version = "0"
 
 # Not generated output, and not the functions that a guesser and the search for data gone through again
 # or for dearer inputs or secrets are checked with: they are written badly on purpose.
-exclude_patterns = ["**/target/**", "guess/functions.py", "python/examples/rescans*.py", "python/examples/adversaries*.py", "crates/cli/examples/secrets*.rs"]
+exclude_patterns = ["**/target/**", "guess/functions.py", "python/examples/rescans*.py", "python/examples/adversaries*.py", "crates/cli/examples/secrets*.rs", "c*/examples/adversaries*", "c*/examples/secrets*"]
 
 # Integration tests; unit tests inside `src` are analyzed like the code they test.
 test_patterns = ["crates/*/tests/**", "guess/tests/**", "prove/tests/**"]

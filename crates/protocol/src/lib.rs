@@ -114,7 +114,8 @@ pub enum Varying<'a> {
     /// that of what it reads its inputs with.
     Giver(&'a str),
     /// It runs `with` other bytes, and calls a function whose name contains this with the address of
-    /// each input that it has readied.
+    /// each input that it has readied. Where the type of that says nothing, as in C, the addresses of
+    /// the functions follow that work on it, ready it again, make it and drop it, or 0 for none.
     Marker(&'a str),
 }
 
